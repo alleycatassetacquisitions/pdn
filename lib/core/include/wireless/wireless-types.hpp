@@ -49,6 +49,8 @@ struct HttpRequest {
     int retryCount;
     std::string responseData;
     std::vector<std::pair<std::string, std::string>> requestHeaders;
+    /** Server this request goes to; empty means WifiConfig::baseUrl. */
+    std::string baseUrl;
 
     /**
      * `contentType` is the Content-Type header the ESP32 driver sends on POST and

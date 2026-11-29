@@ -1,0 +1,28 @@
+# nanopb limits for data_pet.proto. max_size for strings includes the NUL.
+# Plan limits: up to 6 stats, 6 actions, 16-character labels.
+
+alleycat.data_pet.v1.*.player_id        max_size:16 fixed_length:true
+alleycat.data_pet.v1.*.request_id       max_size:16 fixed_length:true
+alleycat.data_pet.v1.*.device_id        max_size:24
+
+alleycat.data_pet.v1.StatView.id        max_size:17
+alleycat.data_pet.v1.StatView.label     max_size:17
+
+alleycat.data_pet.v1.ActionView.id      max_size:17
+alleycat.data_pet.v1.ActionView.label   max_size:17
+
+alleycat.data_pet.v1.CreatureView.species_id   max_size:17
+alleycat.data_pet.v1.CreatureView.stage_id     max_size:17
+alleycat.data_pet.v1.CreatureView.stage_label  max_size:17
+alleycat.data_pet.v1.CreatureView.sprite_key   max_size:33
+alleycat.data_pet.v1.CreatureView.mood_key     max_size:17
+alleycat.data_pet.v1.CreatureView.stats        max_count:6
+alleycat.data_pet.v1.CreatureView.actions      max_count:6
+
+alleycat.data_pet.v1.ActionRequest.action_id   max_size:17
+
+alleycat.data_pet.v1.*.reaction_key     max_size:17
+alleycat.data_pet.v1.*.reaction_text    max_size:65
+alleycat.data_pet.v1.ActionResponse.evolved_to max_size:17
+
+# Admin/ops messages are not decoded on firmware; no limits needed there.

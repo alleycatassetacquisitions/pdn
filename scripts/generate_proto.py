@@ -1,4 +1,4 @@
-# Generate nanopb C sources from proto/alleycat/*.proto.
+# Generate nanopb C sources from lib/<name>/proto/*.proto, for every lib that has one.
 #
 # Prerequisites (one-time, host-only):
 #   pip install grpcio-tools
@@ -6,11 +6,11 @@
 # Usage (from repo root):
 #   python scripts/generate_proto.py
 #
-# Output:
-#   lib/alleycat-server/src/<name>.pb.c
-#   lib/alleycat-server/include/alleycat-server/<name>.pb.h
+# Output, per lib:
+#   lib/<name>/src/<proto>.pb.c
+#   lib/<name>/include/<name>/<proto>.pb.h
 #
-# Re-run after any change to proto/alleycat/*.proto or *.options.
+# Re-run after any change to a lib's proto/*.proto or *.options.
 # Commit the generated files alongside the schema changes.
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def findNanopbGenerator(root: Path) -> Path:
 
 
 def generate(protoFile: Path, optionsFile: Path | None, generatorScript: Path,
-             outSrcDir: Path, outIncludeDir: Path) -> None:
+             outSrcDir: Path, outIncludeDir: Path, includePrefix: str) -> None:
     with tempfile.TemporaryDirectory() as tmpStr:
         tmpDir = Path(tmpStr)
 
@@ -80,7 +80,7 @@ def generate(protoFile: Path, optionsFile: Path | None, generatorScript: Path,
         pbCText = pbC.read_text(encoding="utf-8")
         pbCText = pbCText.replace(
             f'#include "{stem}.pb.h"',
-            f'#include "alleycat-server/{stem}.pb.h"',
+            f'#include "{includePrefix}/{stem}.pb.h"',
         )
         (outSrcDir / pbC.name).write_text(pbCText, encoding="utf-8", newline="\n")
         shutil.copy(pbH, outIncludeDir / pbH.name)
@@ -95,24 +95,24 @@ def main() -> int:
     root = projectRoot()
     generator = findNanopbGenerator(root)
 
-    protoDir = root / "lib" / "alleycat-server" / "proto"
-    outSrcDir = root / "lib" / "alleycat-server" / "src"
-    outIncludeDir = root / "lib" / "alleycat-server" / "include" / "alleycat-server"
-
-    protoFiles = sorted(protoDir.glob("*.proto"))
-    if not protoFiles:
-        print("No .proto files found in proto/alleycat/", file=sys.stderr)
+    protoDirs = sorted(p for p in (root / "lib").glob("*/proto") if any(p.glob("*.proto")))
+    if not protoDirs:
+        print("No .proto files found in lib/*/proto/", file=sys.stderr)
         return 1
 
     print(f"Generator: {generator.relative_to(root)}")
-    for protoFile in protoFiles:
-        optionsFile = protoFile.with_suffix(".options")
-        print(f"Generating {protoFile.name}...")
-        try:
-            generate(protoFile, optionsFile, generator, outSrcDir, outIncludeDir)
-        except (RuntimeError, FileNotFoundError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+    for protoDir in protoDirs:
+        libDir = protoDir.parent
+        outSrcDir = libDir / "src"
+        outIncludeDir = libDir / "include" / libDir.name
+        for protoFile in sorted(protoDir.glob("*.proto")):
+            optionsFile = protoFile.with_suffix(".options")
+            print(f"Generating {libDir.name}/{protoFile.name}...")
+            try:
+                generate(protoFile, optionsFile, generator, outSrcDir, outIncludeDir, libDir.name)
+            except (RuntimeError, FileNotFoundError) as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
 
     return 0
 

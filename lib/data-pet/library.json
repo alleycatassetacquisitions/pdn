@@ -1,0 +1,10 @@
+{
+  "name": "data-pet",
+  "version": "1.0.0",
+  "description": "DataPet device API: nanopb contract and codec (local data-pet branch only)",
+  "dependencies": [
+    {
+      "name": "core"
+    }
+  ]
+}

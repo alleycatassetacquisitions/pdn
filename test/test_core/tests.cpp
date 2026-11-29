@@ -29,6 +29,9 @@
 #include "quickdraw-match-codec-tests.hpp"
 #include "uuid-bytes-tests.hpp"
 #include "page-manager-tests.hpp"
+#include "http-url-tests.hpp"
+#include "data-pet-codec-tests.hpp"
+#include "node-link-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -606,6 +609,53 @@ TEST(UUIDBytes, reportsNil) {
 TEST(UUIDBytes, comparesByValue) {
     uuidBytesComparesByValue();
 }
+
+// ============================================
+// HTTP URL TESTS
+// ============================================
+
+TEST(HttpUrl, joinsWithExactlyOneSlash) {
+    httpUrlJoinsWithExactlyOneSlash();
+}
+
+TEST(HttpUrl, keepsBasePathPrefix) {
+    httpUrlKeepsBasePathPrefix();
+}
+
+TEST(HttpUrl, addsSchemeOnlyWhenMissing) {
+    httpUrlAddsSchemeOnlyWhenMissing();
+}
+
+TEST(HttpUrl, emptyPathLeavesBase) {
+    httpUrlEmptyPathLeavesBase();
+}
+
+TEST(HttpUrl, requestDefaultsToConfiguredServer) {
+    httpRequestDefaultsToConfiguredServer();
+}
+
+// ============================================
+// DATA PET CODEC TESTS (server reference fixtures)
+// ============================================
+
+TEST(DataPetCodec, decodesSessionOk) { dataPetDecodesSessionOk(); }
+TEST(DataPetCodec, decodesSessionNeedsHatch) { dataPetDecodesSessionNeedsHatch(); }
+TEST(DataPetCodec, decodesSessionGameOutcomes) { dataPetDecodesSessionGameOutcomes(); }
+TEST(DataPetCodec, decodesEvolvedAction) { dataPetDecodesEvolvedAction(); }
+TEST(DataPetCodec, encodesRequestsLikeTheServer) { dataPetEncodesRequestsLikeTheServer(); }
+TEST(DataPetCodec, rejectsOversizedRequestFields) { dataPetRejectsOversizedRequestFields(); }
+TEST(DataPetCodec, rejectsGarbage) { dataPetRejectsGarbage(); }
+
+// ============================================
+// NODE LINK TESTS
+// ============================================
+
+TEST(NodeLink, helloRoundTrips) { nodeLinkHelloRoundTrips(); }
+TEST(NodeLink, rejectsWrongLengthAndCommand) { nodeLinkRejectsWrongLengthAndCommand(); }
+TEST(NodeLink, hostedCarriesNoPlayer) { nodeLinkHostedCarriesNoPlayer(); }
+TEST(NodeLink, hostKeepsHellosOnlyWhileHosting) { nodeLinkHostKeepsHellosOnlyWhileHosting(); }
+TEST(NodeLink, buttonRoundTripsAndRejectsUnknown) { nodeLinkButtonRoundTripsAndRejectsUnknown(); }
+TEST(NodeLink, hostQueuesButtonsPerSender) { nodeLinkHostQueuesButtonsPerSender(); }
 
 // ============================================
 // MAC ADDRESS TESTS

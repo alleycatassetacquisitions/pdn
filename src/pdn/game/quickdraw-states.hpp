@@ -8,6 +8,7 @@
 #include "state/connect-state.hpp"
 #include "wireless/quickdraw-wireless-manager.hpp"
 #include "wireless/symbol-wireless-manager.hpp"
+#include "wireless/node-link.hpp"
 #include "wireless/remote-debug-manager.hpp"
 #include "wireless/page-manager.hpp"
 #include "wireless/page-display.hpp"
@@ -50,6 +51,7 @@ enum QuickdrawStateId {
     SYMBOL_MATCHED = 29,
     PAGE_DISPLAY = 30,
     PAGE_DISPLAY_COOLDOWN = 31,
+    NODE_LINKED = 32,
 };
 
 class Sleep : public TypedState<PDN> {
@@ -519,7 +521,9 @@ private:
 
 class SymbolState : public ConnectState<PDN> {
 public:
-    SymbolState(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, SymbolWirelessManager* symbolWirelessManager);
+    SymbolState(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator,
+                SymbolWirelessManager* symbolWirelessManager, WirelessManager* wirelessManager,
+                NodeLinkClient* nodeLinkClient);
     ~SymbolState();
 
     void onStateMounted(PDN* pdn) override;
@@ -531,11 +535,17 @@ public:
 
     bool transitionToIdle();
     bool transitionToSymbolMatched();
+    /** True once the cabled FDN answers the node-link hello as a hosting node. */
+    bool transitionToNodeLinked();
 
 private:
     Player* player;
     MatchManager* matchManager;
     SymbolWirelessManager* symbolWirelessManager;
+    WirelessManager* wirelessManager;
+    NodeLinkClient* nodeLinkClient;
+    SimpleTimer helloTimer;
+    static constexpr int HELLO_INTERVAL_MS = 1000;
     PDN* mountedPdn = nullptr;
     uint8_t* fdnMac = nullptr;
     /// PDN jack cabled to the FDN (OUTPUT = primary side toward FDN, INPUT = aux side toward FDN).
@@ -562,6 +572,44 @@ private:
     void advanceSymbolRender(PDN* pdn);
     void sendSymbolToFDN();
     void onSymbolMatchCommandReceived(SymbolMatchCommand command);
+    void sendNodeLinkHello();
+};
+
+/**
+ * Cabled to an FDN that runs its own session (it answered the node-link hello).
+ * The FDN's screen shows the session; this PDN becomes its controller, forwarding
+ * each button press over the node link with a short buzz.
+ */
+class NodeLinked : public ConnectState<PDN> {
+public:
+    NodeLinked(RemoteDeviceCoordinator* remoteDeviceCoordinator, WirelessManager* wirelessManager);
+    ~NodeLinked();
+
+    void onStateMounted(PDN* pdn) override;
+    void onStateLoop(PDN* pdn) override;
+    void onStateDismounted(PDN* pdn) override;
+
+    bool isPrimaryRequired() override { return true; }
+    bool isAuxRequired() override { return false; }
+
+    /** True once the FDN has been unplugged (debounced). */
+    bool transitionToIdle();
+
+private:
+    static void onPrimaryClick(void* context);
+    static void onSecondaryClick(void* context);
+    static void onPrimaryLongPress(void* context);
+    static void onSecondaryLongPress(void* context);
+    void forward(PDN* pdn, NodeLinkButton button);
+
+    static constexpr int BUZZ_MS = 35;
+
+    WirelessManager* wirelessManager;
+    const uint8_t* fdnMac = nullptr;
+    // Bit n set: NodeLinkButton n was pressed since the last loop.
+    uint8_t pressed = 0;
+    SimpleTimer buzzTimer;
+    bool unplugged = false;
 };
 
 class SymbolMatched : public ConnectState<PDN> {

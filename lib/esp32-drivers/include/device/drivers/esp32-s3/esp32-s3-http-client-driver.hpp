@@ -17,6 +17,7 @@
 #include <sys/time.h>
 #include "device/drivers/driver-interface.hpp"
 #include "wireless/wireless-types.hpp"
+#include "wireless/http-url.hpp"
 #include "utils/http-date.hpp"
 #include "utils/simple-timer.hpp"
 
@@ -407,24 +408,11 @@ private:
         }
     }
 
+    // A request naming another server changes the host on the reused handle;
+    // esp_http_client_set_url closes the kept-alive connection when it does.
     std::string buildRequestUrl(const HttpRequest& request) const {
-        std::string fullUrl = wifiConfig->baseUrl;
-
-        if (fullUrl.find("http://") == std::string::npos &&
-            fullUrl.find("https://") == std::string::npos) {
-            fullUrl = "http://" + fullUrl;
-        }
-
-        if (!fullUrl.empty() && !request.path.empty()) {
-            if (fullUrl.back() == '/' && request.path.front() == '/') {
-                fullUrl += request.path.substr(1);
-            } else if (fullUrl.back() != '/' && request.path.front() != '/') {
-                fullUrl += "/" + request.path;
-            } else {
-                fullUrl += request.path;
-            }
-        }
-        return fullUrl;
+        return joinHttpUrl(request.baseUrl.empty() ? wifiConfig->baseUrl : request.baseUrl,
+                           request.path);
     }
 
     void processQueuedRequests() {

@@ -1,0 +1,184 @@
+// DataPet wire contract — SOURCE OF TRUTH.
+//
+// Plain proto3 over HTTP: bare bytes, Content-Type/Accept application/protobuf,
+// no prefix, no envelope. HTTP status carries transport success/failure; game
+// outcomes (not registered, event closed) are 200 + SessionStatus.
+//
+// Rules:
+//   - Only add fields. Never reuse a field number: retire with `reserved`.
+//   - Strings for anything the ruleset can change (stat/stage/action/sprite/
+//     reaction ids). Enums only for what the firmware implements.
+//   - UUIDs are 16 raw bytes. device_id is the MacToDeviceId string.
+//   - nanopb size limits live in data_pet.options; keep them in step.
+//
+// pdn copies this file in via upstream.lock.json.
+syntax = "proto3";
+
+package alleycat.data_pet.v1;
+
+// ---- Enums implemented by firmware --------------------------------------
+
+enum InteractionKind {
+  INTERACTION_KIND_UNSPECIFIED = 0;
+  INSTANT = 1;
+  TIMING_GAME = 2;
+}
+
+enum Result {
+  RESULT_NONE = 0;
+  HIT = 1;
+  MISS = 2;
+}
+
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  OK = 1;
+  NOT_REGISTERED = 2;
+  NO_ACTIVE_EVENT = 3;
+  EVENT_CLOSED = 4;
+}
+
+// ---- Views ---------------------------------------------------------------
+
+message StatView {
+  string id = 1;
+  string label = 2;
+  int32 value = 3;
+  int32 max = 4;
+}
+
+message TimingGame {
+  int32 zone_start = 1;
+  int32 zone_width = 2;
+  int32 speed = 3;
+  int32 rounds = 4;
+}
+
+message ActionView {
+  string id = 1;
+  string label = 2;
+  InteractionKind kind = 3;
+  TimingGame timing = 4;  // set only when kind == TIMING_GAME
+}
+
+message CreatureView {
+  bytes player_id = 1;               // 16-byte UUID
+  string species_id = 2;
+  string stage_id = 3;
+  string stage_label = 4;
+  string sprite_key = 5;             // unknown keys fall back to a placeholder on the FDN
+  string mood_key = 6;               // happy | hungry | bored | sleeping | neutral | ...
+  repeated StatView stats = 7;       // show: true stats only, ruleset order
+  repeated ActionView actions = 8;   // actions available at this stage
+  uint32 age_open_minutes = 9;
+  uint32 ruleset_version = 10;
+}
+
+// ---- Device API (FDN) ----------------------------------------------------
+
+// POST /v1/session — on plug-in. Applies catch-up and the visit bonus.
+message SessionRequest {
+  bytes player_id = 1;
+  string device_id = 2;
+}
+
+message SessionResponse {
+  SessionStatus status = 1;
+  bool needs_hatch = 2;
+  CreatureView creature = 3;
+  string reaction_key = 4;
+  string reaction_text = 5;
+}
+
+// POST /v1/hatch — idempotent on request_id. Responds with ActionResponse.
+message HatchRequest {
+  bytes player_id = 1;
+  string device_id = 2;
+  bytes request_id = 3;              // 16-byte UUID
+}
+
+// POST /v1/action — idempotent on request_id.
+message ActionRequest {
+  bytes player_id = 1;
+  string device_id = 2;
+  string action_id = 3;
+  Result result = 4;                 // TIMING_GAME only
+  bytes request_id = 5;              // 16-byte UUID
+}
+
+message ActionResponse {
+  CreatureView creature = 1;
+  string reaction_key = 2;
+  string reaction_text = 3;
+  string evolved_to = 4;             // set when this call changed the stage
+}
+
+// ---- Ops and admin (Home Assistant integration) --------------------------
+
+message RulesetInfo {
+  string name = 1;
+  uint32 version = 2;
+  bool active = 3;
+  repeated string errors = 4;        // validation errors; empty when valid
+}
+
+// GET /health — no auth.
+message Health {
+  bool ok = 1;
+  RulesetInfo ruleset = 2;
+  string ruleset_reason = 3;         // "event" | "default_fallback"
+  bool mcs_reachable = 4;
+  bytes active_event_id = 5;
+  bool event_open = 6;
+}
+
+// GET /admin/rulesets
+message RulesetList {
+  repeated RulesetInfo rulesets = 1;
+}
+
+// POST /admin/rulesets/copy — responds with RulesetInfo of the new copy.
+message RulesetCopyRequest {
+  string from_name = 1;
+  string to_name = 2;
+}
+
+// GET /admin/creatures/{player_id} — 404 means no pet.
+message AdminCreature {
+  CreatureView creature = 1;
+  uint32 visits = 2;
+  int64 hatched_at_unix_ms = 3;
+  int64 last_visit_unix_ms = 4;
+}
+
+// GET /admin/summary
+message AdminSummary {
+  uint32 creatures = 1;
+  uint32 hatched_today = 2;
+  map<string, uint32> by_stage = 3;
+}
+
+// POST /admin/config — pushed by the DataPet HA integration from Core Configurator,
+// so MCS never has to know about DataPet. Empty fields leave the current value.
+message ServerConfig {
+  string mcs_url = 1;
+  string mcs_token = 2;
+}
+
+// GET /admin/reports/actions[?since_unix_ms=N] — balancing after playtests (from action_log).
+message ActionStat {
+  string action_id = 1;
+  uint32 uses = 2;
+  uint32 hits = 3;
+  uint32 misses = 4;
+  uint32 refused = 5;
+}
+
+message ActionReport {
+  int64 since_unix_ms = 1;
+  uint32 total_actions = 2;
+  uint32 players = 3;               // distinct players with at least one action
+  repeated ActionStat actions = 4;  // by uses, descending
+  map<string, uint32> evolutions = 5;  // stage reached -> times
+  double avg_visits = 6;            // over all creatures
+}

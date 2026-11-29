@@ -99,6 +99,14 @@ Quickdraw::Quickdraw(PlayerProvider* playerProvider, Device* pdn,
         );
     }
 
+    wirelessManager->setEspNowPacketHandler(
+        PktType::kNodeLink,
+        [](const uint8_t* macAddress, const uint8_t* data, const size_t dataLen, void* ctx) {
+            static_cast<NodeLinkClient*>(ctx)->processPacket(macAddress, data, dataLen);
+        },
+        &nodeLinkClient
+    );
+
     // Clear boost/confirmed-supporters when the supporter chain drains to
     // empty while a duel is still running. Without this, a champion keeps
     // a boost from supporters that have since unplugged.
@@ -327,7 +335,9 @@ void Quickdraw::populateStateMap() {
     auto* shFinalStandings = new ShootoutFinalStandings(sht, chainDuelManager);
     auto* shAborted = new ShootoutAborted(sht);
 
-    SymbolState* symbol = new SymbolState(player, matchManager, remoteDeviceCoordinator, symbolWirelessManager);
+    SymbolState* symbol = new SymbolState(player, matchManager, remoteDeviceCoordinator, symbolWirelessManager,
+                                          wirelessManager, &nodeLinkClient);
+    NodeLinked* nodeLinked = new NodeLinked(remoteDeviceCoordinator, wirelessManager);
     SymbolMatched* symbolMatched = new SymbolMatched(player, remoteDeviceCoordinator, symbolWirelessManager);
 
     playerFetch->addTransition(
@@ -608,6 +618,17 @@ void Quickdraw::populateStateMap() {
             std::bind(&SymbolMatched::transitionToIdle, symbolMatched),
             idle));
 
+    // An FDN that hosts its own session answers the node-link hello; the PDN steps aside.
+    symbol->addTransition(
+        new StateTransition(
+            std::bind(&SymbolState::transitionToNodeLinked, symbol),
+            nodeLinked));
+
+    nodeLinked->addTransition(
+        new StateTransition(
+            std::bind(&NodeLinked::transitionToIdle, nodeLinked),
+            idle));
+
     // State map - order matters: first entry is the initial state
     stateMap.push_back(playerFetch);
     stateMap.push_back(awakenSequence);
@@ -630,6 +651,7 @@ void Quickdraw::populateStateMap() {
     stateMap.push_back(shAborted);
     stateMap.push_back(symbol);
     stateMap.push_back(symbolMatched);
+    stateMap.push_back(nodeLinked);
     stateMap.push_back(pageDisplay);
     stateMap.push_back(cooldownPageDisplay);
 }

@@ -39,6 +39,10 @@ constexpr unsigned long WIFI_CONCURRENT_WAIT_MS = 20000;
 #include "apps/hacking/hacked-players-manager.hpp"
 #include "apps/symbol-match/symbol-match.hpp"
 #include "apps/fdn-app-ids.hpp"
+#ifdef DATA_PET_ENABLED
+#include "apps/data-pet/data-pet.hpp"
+#include "wireless/node-link.hpp"
+#endif
 
 // WiFi configuration - injected at compile time from wifi_credentials.ini
 // See wifi_credentials.ini.example for template
@@ -63,6 +67,14 @@ constexpr unsigned long WIFI_CONCURRENT_WAIT_MS = 20000;
 #endif
 #ifndef MQTT_PASSWORD
 #error "MQTT_PASSWORD not defined. Please add [mqtt] to wifi_credentials.ini from wifi_credentials.ini.example"
+#endif
+// DataPet server - injected from the [data_pet] section of wifi_credentials.ini (DataPet build only)
+#ifdef DATA_PET_ENABLED
+#if !defined(DATA_PET_URL) || !defined(DATA_PET_DEVICE_TOKEN)
+#error "DATA_PET_URL / DATA_PET_DEVICE_TOKEN not defined. Build with env esp32-s3_fdn_data_pet"
+#endif
+static_assert(sizeof(DATA_PET_URL) > 1,
+              "DATA_PET_URL is empty. Please add [data_pet] to wifi_credentials.ini from wifi_credentials.ini.example");
 #endif
 
 WifiConfig* wifiConfig = nullptr;
@@ -104,6 +116,11 @@ MainMenu*    mainMenu        = nullptr;
 Idle*        idleApp         = nullptr;
 Hacking*     hackingApp      = nullptr;
 SymbolMatch* symbolMatchApp  = nullptr;
+#ifdef DATA_PET_ENABLED
+DataPet*     dataPetApp      = nullptr;
+// Answers the PDNs' node-link hellos so they step aside from Symbol Match.
+NodeLinkHost nodeLinkHost;
+#endif
 
 static constexpr unsigned long PLAYER_BROADCAST_INTERVAL_MS = 12000;
 
@@ -128,6 +145,15 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
             static_cast<SymbolWirelessManager*>(arg)->processSymbolMatchCommand(src, data, len);
         },
         symbolWirelessManager);
+
+#ifdef DATA_PET_ENABLED
+    peerComms->setPacketHandler(
+        PktType::kNodeLink,
+        [](const uint8_t* src, const uint8_t* data, size_t len, void* arg) {
+            static_cast<NodeLinkHost*>(arg)->processPacket(src, data, len);
+        },
+        &nodeLinkHost);
+#endif
 }
 
 static void bringUpConcurrentRadio() {
@@ -273,6 +299,11 @@ static void setup() {
 
     symbolMatchApp = new SymbolMatch(fdn, symbolWirelessManager);
 
+#ifdef DATA_PET_ENABLED
+    nodeLinkHost.initialize(fdn->getWirelessManager());
+    dataPetApp = new DataPet(fdn, DataPetServerConfig{DATA_PET_URL, DATA_PET_DEVICE_TOKEN}, &nodeLinkHost);
+#endif
+
     // Splash screen
     fdn->getDisplay()
         ->invalidateScreen()
@@ -285,9 +316,17 @@ static void setup() {
         {StateId(MAIN_MENU_APP_ID),    mainMenu},
         {StateId(HACKING_APP_ID),      hackingApp},
         {StateId(IDLE_APP_ID),         idleApp},
+#ifdef DATA_PET_ENABLED
+        {StateId(DATA_PET_APP_ID),     dataPetApp},
+#endif
     };
+#ifdef DATA_PET_ENABLED
+    // The DataPet FDN is a dedicated unit: it boots into DataPet instead of Idle.
+    fdn->loadAppConfig(apps, StateId(DATA_PET_APP_ID));
+#else
     // Mission Control pages only show from the Idle app, so the FDN starts there.
     fdn->loadAppConfig(apps, StateId(IDLE_APP_ID));
+#endif
 }
 
 void loop() {

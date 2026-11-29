@@ -25,6 +25,9 @@ void Sleep::onStateMounted(PDN* pdn) {
     pausedForPage = false;
     pageManager = pdn->getPageManager();
 
+    // UploadMatches leaves the radio in WiFi mode; pages arrive over ESP-NOW.
+    pdn->getWirelessManager()->enablePeerCommsMode();
+
     pdn->getDisplay()->
         invalidateScreen()->
         drawImage(getImageForAllegiance(player->getAllegiance(), ImageType::LOGO_LEFT))->

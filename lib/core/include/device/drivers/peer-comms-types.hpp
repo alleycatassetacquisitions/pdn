@@ -23,6 +23,7 @@ enum class PktType : uint8_t {
     kCrashLog = 15,
     kFirmwareUpdate = 16,
     kPageCommand = 17,  // Opaque PageCmd MQTT JSON bytes (FDN → PDN)
+    kNodeLink = 18,     // PDN ↔ FDN introduction (wireless/node-link.hpp)
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
 

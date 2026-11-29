@@ -1,0 +1,22 @@
+{
+  "lockfileVersion": 1,
+  "artifacts": [
+    {
+      "id": "alleycat.data_pet.v1",
+      "repository": {
+        "owner": "local",
+        "name": "MissionControl",
+        "note": "Apps/Data_Pet is excluded from git (secret project), so this pins by content hash, not by commit."
+      },
+      "upstream": {
+        "path": "Apps/Data_Pet/docs/data_pet.proto",
+        "sha256": "2ca8beecbacaa3af1304348eb1ef19db2e338390bfc5420d1684b6870ba6f7d8",
+        "optionsPath": "Apps/Data_Pet/docs/data_pet.options",
+        "optionsSha256": "ba20f2128062a5aea0608e5eabc1f390428aad19c35466008ee2d63da0423ac1"
+      },
+      "local": {
+        "path": "lib/data-pet/proto/data_pet.proto"
+      }
+    }
+  ]
+}

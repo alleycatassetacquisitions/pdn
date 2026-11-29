@@ -8,6 +8,12 @@
 # until it gets one.
 file(GLOB_RECURSE device_sources ${CMAKE_SOURCE_DIR}/src/${PDN_DEVICE}/*.cpp)
 
+# The DataPet app compiles only into the build that registers it
+# (board_build.cmake_extra_args adds -DPDN_DATA_PET=ON), so no other binary carries it.
+if(NOT PDN_DATA_PET)
+    list(FILTER device_sources EXCLUDE REGEX "/apps/data-pet/")
+endif()
+
 if(NOT device_sources)
     message(FATAL_ERROR "No sources found under src/${PDN_DEVICE}")
 endif()

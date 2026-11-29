@@ -7,7 +7,12 @@
 
 static const char* TAG = "SymbolState";
 
-SymbolState::SymbolState(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, SymbolWirelessManager* symbolWirelessManager) : ConnectState<PDN>(remoteDeviceCoordinator, SYMBOL) {
+SymbolState::SymbolState(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator,
+                         SymbolWirelessManager* symbolWirelessManager, WirelessManager* wirelessManager,
+                         NodeLinkClient* nodeLinkClient)
+    : ConnectState<PDN>(remoteDeviceCoordinator, SYMBOL)
+    , wirelessManager(wirelessManager)
+    , nodeLinkClient(nodeLinkClient) {
     this->player = player;
     this->matchManager = matchManager;
     this->symbolWirelessManager = symbolWirelessManager;
@@ -17,6 +22,8 @@ SymbolState::~SymbolState() {
     this->player = nullptr;
     this->matchManager = nullptr;
     this->symbolWirelessManager = nullptr;
+    this->wirelessManager = nullptr;
+    this->nodeLinkClient = nullptr;
 }
 
 void SymbolState::onStateMounted(PDN* pdn) {
@@ -36,6 +43,8 @@ void SymbolState::onStateMounted(PDN* pdn) {
     if (fdnMac != nullptr) {
         bufferTimer.setTimer(BUFFER_TIMEOUT);
         symbolWirelessManager->setMacPeer(fdnMac);
+        nodeLinkClient->clear();
+        sendNodeLinkHello();
     } else {
         transitionToIdleState = true;
     }
@@ -67,6 +76,11 @@ void SymbolState::onStateMounted(PDN* pdn) {
 }
 
 void SymbolState::onStateLoop(PDN* pdn) {
+    // Until the FDN answers or the player leaves; a Symbol Match FDN never answers.
+    if (fdnMac != nullptr && helloTimer.expired()) {
+        sendNodeLinkHello();
+    }
+
     if (symbolSent) {
         if (!hapticPulseActive) {
             pdn->getHaptics()->setIntensity(VIBRATION_MAX);
@@ -118,6 +132,7 @@ void SymbolState::onStateDismounted(PDN* pdn) {
     symbolSent = false;
     hapticPulseActive = false;
     bufferTimer.invalidate();
+    helloTimer.invalidate();
     hapticPulseTimer.invalidate();
     pdn->getHaptics()->off();
     if (renderTimer.isRunning()) {
@@ -156,6 +171,17 @@ bool SymbolState::transitionToIdle() {
 
 bool SymbolState::transitionToSymbolMatched() {
     return transitionToSymbolMatchedState;
+}
+
+bool SymbolState::transitionToNodeLinked() {
+    return fdnMac != nullptr && nodeLinkClient->isHostedBy(fdnMac);
+}
+
+void SymbolState::sendNodeLinkHello() {
+    const bool registered = player->hasRegistrationProfile();
+    const UUIDBytes playerId = registered ? player->getServerPlayerId() : UUIDBytes();
+    NodeLink::send(wirelessManager, fdnMac, NodeLink::makeHello(playerId, registered));
+    helloTimer.setTimer(HELLO_INTERVAL_MS);
 }
 
 void SymbolState::renderSymbolScreen(PDN* pdn) {

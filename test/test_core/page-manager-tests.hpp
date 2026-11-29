@@ -428,6 +428,12 @@ protected:
     Sleep sleep{&player};
 };
 
+TEST_F(SleepPageTestSuite, cooldownListensOnEspNowAfterMatchUpload) {
+    device.getWirelessManager()->enableWifiMode();  // as UploadMatches leaves it
+    sleep.onStateMounted(&device);
+    EXPECT_EQ(device.getWirelessManager()->getCurrentMode(), WirelessMode::ESPNOW);
+}
+
 TEST_F(SleepPageTestSuite, cooldownKeepsCountingAcrossAPage) {
     sleep.onStateMounted(&device);
     clock.advance(20000);

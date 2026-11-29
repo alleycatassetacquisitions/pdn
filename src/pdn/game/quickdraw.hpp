@@ -14,6 +14,7 @@
 #include "game/chain-duel-manager.hpp"
 #include "game/shootout-manager.hpp"
 #include "wireless/symbol-wireless-manager.hpp"
+#include "wireless/node-link.hpp"
 
 class FirmwareUpdateManager;
 
@@ -56,6 +57,7 @@ private:
     RemoteDeviceCoordinator* remoteDeviceCoordinator;
     QuickdrawWirelessManager* quickdrawWirelessManager;
     SymbolWirelessManager* symbolWirelessManager;
+    NodeLinkClient nodeLinkClient;
     RemoteDebugManager* remoteDebugManager;
     SupporterReady* supporterReadyState = nullptr;
     ChainDuelManager* chainDuelManager = nullptr;
