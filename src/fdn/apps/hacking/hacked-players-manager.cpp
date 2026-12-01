@@ -12,7 +12,7 @@ void HackedPlayersManager::playerHackSuccessful(const std::string& playerId) {
     storage->writeUChar(FDN_PREF_NAMESPACE, playerId, HACK_STATUS_LOCAL);
 }
 
-// A status of 2 written by older firmware (uploaded) still reads as hacked.
+// A status of 2 from older firmware (uploaded) still means hacked.
 bool HackedPlayersManager::hasPlayerHacked(const std::string& playerId) const {
     return storage->readUChar(FDN_PREF_NAMESPACE, playerId, HACK_STATUS_NONE) >= HACK_STATUS_LOCAL;
 }

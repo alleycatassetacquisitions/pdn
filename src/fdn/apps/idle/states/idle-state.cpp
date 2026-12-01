@@ -43,6 +43,8 @@ void IdleState::onStateMounted(FDN* fdn) {
 }
 
 void IdleState::onStateLoop(FDN* fdn) {
+    remotePlayerManager->Update();
+
     bool nowConnected = isConnected();
     if (nowConnected && !wasConnected) {
         connectionResolved = true;
@@ -61,4 +63,6 @@ bool IdleState::transitionToPlayerDetected() {
     return remotePlayerManager->consumePacketReceived();
 }
 
-bool IdleState::transitionToConnectionDetected() { return connectionResolved; }
+bool IdleState::transitionToConnectionDetected() {
+    return connectionResolved;
+}

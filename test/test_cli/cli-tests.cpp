@@ -101,6 +101,10 @@ TEST_F(NativeHttpClientDriverTestSuite, DisconnectFailsQueuedRequests) {
     httpClientDisconnectFailsQueuedRequests(this);
 }
 
+TEST_F(NativeHttpClientDriverTestSuite, ReportsHttpStatus) {
+    httpClientReportsHttpStatus(this);
+}
+
 TEST_F(NativeHttpClientDriverTestSuite, HandlesOfflineServer) {
     httpClientHandlesOfflineServer(this);
 }
@@ -429,10 +433,6 @@ TEST_F(CliSimulationTestSuite, CabledDevicesConnect) { cliSimulationCabledDevice
 
 TEST_F(CliSimulationTestSuite, DuelStoresOneRecordOnEachPdn) {
     cliDuelStoresOneRecordOnEachPdn(this);
-}
-
-TEST_F(CliSimulationTestSuite, FdnBeaconCollectsBothDuelRecords) {
-    cliFdnBeaconCollectsBothDuelRecords(this);
 }
 
 // ============================================

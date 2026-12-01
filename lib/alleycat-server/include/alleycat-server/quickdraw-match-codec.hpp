@@ -56,7 +56,7 @@ constexpr size_t MAX_MATCHES_PER_BATCH = 100;
 
 /**
  * Fills @p record with the stored match at @p index; returns false to abort
- * encoding. Hunter is player A, bounty player B; a nil team ID is omitted.
+ * encoding. Hunter maps to player A and bounty to player B.
  */
 using MatchSource = std::function<bool(size_t index, MatchRecord& record)>;
 

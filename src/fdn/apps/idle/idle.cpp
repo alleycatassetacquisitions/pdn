@@ -13,15 +13,15 @@ IdleApp::IdleApp(RemotePlayerManager* remotePlayerManager,
     , remoteDeviceCoordinator(remoteDeviceCoordinator) {}
 
 void IdleApp::populateStateMap() {
-    auto* idleState =
-    new IdleState(remotePlayerManager, fdnConnectWirelessManager, remoteDeviceCoordinator);
+    auto* idleState = new IdleState(
+        remotePlayerManager, fdnConnectWirelessManager, remoteDeviceCoordinator);
     auto* playerDetectedState = new PlayerDetectedState(
         remotePlayerManager, hackedPlayersManager,
         fdnConnectWirelessManager, remoteDeviceCoordinator);
     auto* authDetectedState         = new AuthDetectedState(remoteDeviceCoordinator, fdnConnectWirelessManager);
     auto* unauthorizedDetectedState = new UnauthorizedDetectedState(remoteDeviceCoordinator);
-    auto* connectionDetectedState = new ConnectionDetectedState(
-    hackedPlayersManager, fdnConnectWirelessManager, remoteDeviceCoordinator);
+    auto* connectionDetectedState   = new ConnectionDetectedState(
+        hackedPlayersManager, fdnConnectWirelessManager, remoteDeviceCoordinator);
 
     // Shared connect handler: forwards the player ID to ConnectionDetectedState.
     auto connectHandler = [connectionDetectedState](
@@ -34,7 +34,7 @@ void IdleApp::populateStateMap() {
     idleState->addTransition(new StateTransition(
         std::bind(&IdleState::transitionToPlayerDetected, idleState), playerDetectedState));
     idleState->addTransition(new StateTransition(
-    std::bind(&IdleState::transitionToConnectionDetected, idleState), connectionDetectedState));
+        std::bind(&IdleState::transitionToConnectionDetected, idleState), connectionDetectedState));
 
     playerDetectedState->addTransition(new StateTransition(
         std::bind(&PlayerDetectedState::transitionToIdle, playerDetectedState), idleState));

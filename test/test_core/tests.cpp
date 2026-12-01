@@ -29,9 +29,6 @@
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
 #include "device-player-codec-tests.hpp"
-#include "fdn-record-store-tests.hpp"
-#include "fdn-record-uploader-tests.hpp"
-#include "record-relay-tests.hpp"
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
 #include "quickdraw-match-codec-tests.hpp"
@@ -1014,12 +1011,12 @@ TEST_F(CrashCodecTestSuite, omitsMissingExceptionCause) {
     crashCodecOmitsMissingExceptionCause(this);
 }
 
-TEST_F(CrashCodecTestSuite, encodesStoredPacketUnderSenderMac) {
-    crashCodecEncodesStoredPacketUnderSenderMac(this);
+TEST_F(CrashCodecTestSuite, encodesCompactPacketForDevice) {
+    crashCodecEncodesCompactPacketForDevice(this);
 }
 
-TEST_F(CrashCodecTestSuite, storedPacketWithoutDetailsOmitsThem) {
-    crashCodecStoredPacketWithoutDetailsOmitsThem(this);
+TEST_F(CrashCodecTestSuite, preservesMissingPacketDetails) {
+    crashCodecPreservesMissingPacketDetails(this);
 }
 
 TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
