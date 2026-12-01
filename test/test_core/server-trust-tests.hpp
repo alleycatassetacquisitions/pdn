@@ -4,6 +4,7 @@
 
 #include <optional>
 
+#include "device-mock.hpp"
 #include "utility-tests.hpp"
 #include "wireless/tls-clock-gate.hpp"
 #include "wireless/wireless-types.hpp"
@@ -35,6 +36,15 @@ inline void httpStatusFailureRefusesRedirects() {
     EXPECT_EQ(httpStatusFailure(500)->code, WirelessError::SERVER_ERROR);
 }
 
+TEST(ServerTrust, refusedRequestLeavesEspNowActive) {
+    testing::NiceMock<MockPeerComms> peerComms;
+    testing::NiceMock<MockHttpClient> httpClient;
+    WirelessManager wirelessManager(&peerComms, &httpClient);
+    ON_CALL(httpClient, queueRequest(testing::_)).WillByDefault(testing::Return(false));
+    EXPECT_FALSE(wirelessManager.queueHttpRequest(HttpRequest{}));
+    EXPECT_EQ(wirelessManager.getCurrentMode(), WirelessMode::ESPNOW);
+}
+
 class TlsClockGateTests : public testing::Test {
 public:
     /** Starts with the clock of a cold-booted FDN: uptime 0, wall clock at 1970. */
@@ -52,9 +62,7 @@ public:
     TlsClockGate gate;
 };
 
-// Catches a TLS request sent before SNTP sets the clock, and a hold with no
-// end: the request is held for the whole wait and then given up, so an upload
-// fails and keeps its records instead of waiting forever.
+// The client must not attempt TLS before SNTP sets the clock, or hold a request forever.
 TEST_F(TlsClockGateTests, holdsWithoutAClockThenGivesUp) {
     EXPECT_EQ(gate.check(), TlsClockGate::Decision::HOLD);
     clock.advance(TlsClockGate::CLOCK_WAIT_MS);

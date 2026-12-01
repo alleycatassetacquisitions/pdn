@@ -21,7 +21,7 @@ Over HTTPS the FDN SHALL trust the server only when its certificate chains to a 
 The FDN SHALL send a request only to a server address starting with `https://`. Any other address, including one with no scheme, SHALL make every request fail at once as untrusted, before the radio joins Wi-Fi and with no network traffic. No response carries a trust verdict of its own: each was verified or its request failed.
 
 #### Scenario: http address sends nothing
-- **WHEN** an FDN built with the server address `http://localhost:3000` starts an upload cycle
+- **WHEN** an FDN configured with the server address `http://localhost:3000` requests a player lookup
 - **THEN** the request fails at once as untrusted, the radio stays on ESP-NOW and nothing is sent
 
 #### Scenario: Address without a scheme sends nothing
@@ -38,31 +38,23 @@ The FDN SHALL follow no redirect, since one could lead away from `https://`: an 
 
 ### Requirement: Clock set before the first TLS connection
 
-The FDN SHALL start no TLS connection until its wall clock is set (2025 or later), since certificate dates are checked against it. A request SHALL wait at most `10000 ms` with Wi-Fi up for the clock and then fail, not as untrusted. An upload cycle that starts with the clock unset SHALL add that wait to its `15,000 ms` window.
+The FDN SHALL start no TLS connection until its wall clock is set (2025 or later), since certificate dates are checked against it. A request SHALL wait at most `10000 ms` with Wi-Fi up for the clock and then fail, not as untrusted.
 
 #### Scenario: No clock, no TLS request
-- **WHEN** an upload cycle starts after a cold boot and SNTP has not set the clock
-- **THEN** no TLS connection is made, the request fails after the wait and every record stays stored
+- **WHEN** the desk requests a player lookup after a cold boot and SNTP has not set the clock
+- **THEN** no TLS connection is made and the request fails after the wait
 
 #### Scenario: Clock set, request proceeds
 - **WHEN** SNTP sets the clock while a request waits
 - **THEN** the request is sent at once
 
-#### Scenario: First cycle after a cold boot gets the clock wait
-- **WHEN** an upload cycle starts before SNTP has set the clock
-- **THEN** the cycle keeps Wi-Fi for up to `25,000 ms` before it gives the radio back
+### Requirement: Player lookup uses verified HTTPS
 
-### Requirement: Every server request uses the same trust
+The optional FDN registration desk SHALL use the verified HTTPS client and configured server address for player lookup.
 
-Every request the FDN sends to the server, today the match and crash uploads and later the player lookup, SHALL use one HTTP client, server address and verification. An upload that is refused, reaches an untrusted server, waits out the clock or is answered with a redirect SHALL fail and keep its records for the next upload cycle.
-
-#### Scenario: Upload to an untrusted server keeps the records
-- **WHEN** an upload cycle reaches a server that fails certificate verification
-- **THEN** the upload fails and the FDN keeps every pending record for the next cycle
-
-#### Scenario: Lookup uses the same trust
-- **WHEN** a later FDN feature sends a request to the server
-- **THEN** it goes through the same client and is refused, verified, held or redirected by the same rules as an upload
+#### Scenario: Untrusted lookup response is not used
+- **WHEN** the desk requests a lookup and server certificate verification fails
+- **THEN** the request fails and the desk uses no player data from that response
 
 ### Requirement: Simulator makes no trusted request
 

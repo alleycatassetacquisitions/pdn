@@ -5,7 +5,7 @@
 An FDN SHALL set its system UTC wall clock by SNTP from the NTP server in its build configuration (default `pool.ntp.org`), starting at its first Wi-Fi connection and asking again on a later connection while the clock is unset. A closed venue network SHALL provide an NTP server the FDN can reach.
 
 #### Scenario: First Wi-Fi connection starts SNTP
-- **WHEN** a cold-booted FDN joins Wi-Fi for its first upload cycle
+- **WHEN** a cold-booted FDN joins Wi-Fi for a desk lookup
 - **THEN** it asks the configured NTP server for the time and sets its UTC wall clock from the answer
 
 ### Requirement: Wall-clock updates leave the monotonic clock alone
@@ -28,7 +28,7 @@ Setting the UTC wall clock SHALL NOT alter the monotonic millisecond clock, whic
 
 **Reason**: The FDN no longer reads the server's `Date` header, so nothing parses one.
 
-**Migration**: The clock comes from SNTP ("System clock set by SNTP"); the 2025–9999 validity range stays for FDN-to-PDN propagation.
+**Migration**: The clock comes from SNTP ("System clock set by SNTP").
 
 ### Requirement: System clock update on HTTP Date header
 

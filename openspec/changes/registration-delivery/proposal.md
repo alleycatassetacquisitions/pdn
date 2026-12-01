@@ -9,8 +9,8 @@ A PDN today takes any PIN and plays as a nil or test identity, the first upload 
 - The PDN idle screens start with the registered player's name.
 - One opaque application frame on the serial jack, and HMAC-SHA-256.
 - Standalone match frames are signed with a 16-byte per-match secret sent over the cable; early signed results are held; there is no reaction-time floor.
-- Match records carry a 16-byte tag made with the player's derived key, held in RAM only; the relay frame, acknowledgement and FDN store carry it.
-- The FDN reads a band UID through a reader interface (no hardware driver yet), looks the player up by band over verified HTTPS, hands the key over the jack, then the profile. No key, no registration.
+- Match records carry a 16-byte tag made with the player's derived key, held in RAM only.
+- An optional FDN desk reads a band UID through a reader interface (no hardware driver yet), looks the player up by band over verified HTTPS, and hands the key and then the profile over the jack. No key, no registration.
 - The PDN's first screen becomes the band waiting screen; a 5 s hold enters the demo.
 
 ## Non-goals
@@ -23,4 +23,4 @@ Test-only. Not flashed to event devices until #485, #486 and #487 have landed to
 
 ## Capabilities
 
-New: `fdn-server-trust`, `fdn-band-reader`, `record-authentication`. Modified: `chain-roster`, `pdn-session-routing`, `quickdraw-match`, `match-collection`, `record-relay`, `player-provisioning`, `player-provider`, `fdn-apps`, `device-player-lookup`, `player-types`, `http-date-clock-sync`.
+New: `fdn-server-trust`, `fdn-band-reader`, `record-authentication`. Modified: `chain-roster`, `pdn-session-routing`, `quickdraw-match`, `match-collection`, `player-provisioning`, `player-provider`, `fdn-apps`, `device-player-lookup`, `player-types`, `http-date-clock-sync`.
