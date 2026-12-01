@@ -1,12 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdio>
 
 #include "device/drivers/logger.hpp"
 #include "device/drivers/storage-interface.hpp"
-#include "game/ndn-record-wire.hpp"
-
-inline constexpr char NDN_MATCH_NAMESPACE[] = "ndn_matches";
+#include "game/ndn-custody-guard.hpp"
 
 /** An independent queue for representable matches; never modifies the legacy queue. */
 class NdnMatchStore {
@@ -21,6 +20,15 @@ public:
     bool append(const NdnMatchRecord& record) {
         Queue queue{};
         if (!readQueue(queue)) return false;
+        NdnCustodyGuard::OfferReplicas replicas;
+        const StorageReadResult guard =
+        NdnCustodyGuard::readOffer(storage, SavedRecordKind::MATCH, replicas);
+        if (guard == StorageReadResult::ERROR ||
+            (guard == StorageReadResult::FOUND &&
+             queue.newest < std::max(replicas.latest.number, replicas.latest.legacyNewest))) {
+            LOG_E("NDN_MATCH", "Cannot append behind retained custody intent");
+            return false;
+        }
         if (queue.newest == UINT32_MAX || queue.newest - queue.saved >= CAPACITY) {
             LOG_E("NDN_MATCH", "Match queue cannot accept another record");
             return false;
@@ -43,6 +51,14 @@ public:
             return false;
         }
         writeIndex("seq", number);
+        return true;
+    }
+
+    /** Returns the known queue extent, distinguishing recovery failure from an empty queue. */
+    bool readNewest(uint32_t& number) {
+        Queue queue{};
+        if (!readQueue(queue)) return false;
+        number = queue.newest;
         return true;
     }
 

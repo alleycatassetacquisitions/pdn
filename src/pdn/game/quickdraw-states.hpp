@@ -116,7 +116,6 @@ private:
     Player *player;
     MatchManager* matchManager;
     PosseManager* posseManager;
-    bool matchInitialized = false;
     bool displayIsDirty = false;
     int statsIndex = 0;
     int statsCount = 7;
@@ -124,13 +123,6 @@ private:
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
-
-    SimpleTimer matchInitializationTimer;
-    // Space repeated attempts without clearing an in-progress handshake owned by MatchManager.
-    static constexpr int MATCH_INITIALIZATION_RETRY_DELAY_MS =
-    2 * static_cast<int>(Resender::RETRANSMIT_SPAN_MS) + 250;
-
-    // void serialEventCallbacks(const std::string& message);
 };
 
 class SupporterReady : public ConnectState<PDN> {

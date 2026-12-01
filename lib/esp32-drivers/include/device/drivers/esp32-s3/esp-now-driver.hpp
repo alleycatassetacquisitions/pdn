@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <atomic>
 #include <vector>
-#include <deque>
 #include <queue>
 #include <unordered_map>
 #include <limits>
@@ -20,6 +19,7 @@
 #include "device/drivers/driver-interface.hpp"
 #include "wireless/mac-functions.hpp"
 #include "device/drivers/peer-comms-types.hpp"
+#include "device/drivers/peer-send-queue.hpp"
 #include "esp32-driver-constants.hpp"
 
 // sendData allocates every outbound packet with MALLOC_CAP_SPIRAM, so a build
@@ -69,16 +69,7 @@ public:
 
     /** Drops blocked queued sends without releasing a slot still owed a callback. */
     void discardBlockedSends() {
-        if (inFlight.ptr != nullptr && !canSend(inFlight)) inFlightCancelled = true;
-        xSemaphoreTake(sendMutex, portMAX_DELAY);
-        sendQueue.erase(std::remove_if(sendQueue.begin(), sendQueue.end(),
-                                       [this](const DataSendBuffer& frame) {
-                                           if (canSend(frame)) return false;
-                                           free(frame.ptr);
-                                           return true;
-                                       }),
-                        sendQueue.end());
-        xSemaphoreGive(sendMutex);
+        discardSendsIf([this](const PeerSendFrame& frame) { return !canSend(frame); });
     }
 
     // === PEER COMMS INTERFACE === //
@@ -272,6 +263,12 @@ public:
      * waits for a later exec().
      */
     int sendData(const uint8_t* dst, PktType packetType, const uint8_t* data, const size_t length) override {
+        return sendDataWithDeadline(dst, packetType, data, length, {});
+    }
+
+    /** Queues a frame with an absolute software submission deadline. */
+    int sendDataWithDeadline(const uint8_t* dst, PktType packetType, const uint8_t* data,
+                             size_t length, SimpleTimer deadline) override {
         // Refused rather than queued while the radio is down. A queued frame
         // would outlive the excursion and go out afterwards as stale traffic,
         // and an excursion long enough to matter would grow the queue by one
@@ -279,6 +276,7 @@ public:
         // has its own timer.
         if (peerCommsState != PeerCommsState::ENABLED) return -1;
         if (sendGate != nullptr && !sendGate(packetType)) return -1;
+        if (deadline.expired()) return -1;
         if (length > MAX_PKT_DATA_SIZE) {
             LOG_W("ENC", "ESP-NOW: Tried to send too large of buffer: %u of max %u\n",
                   length,
@@ -300,13 +298,14 @@ public:
         hdr->packetType = packetType;
         memcpy(buf + sizeof(DataPktHdr), data, length);
 
-        DataSendBuffer buffer;
+        PeerSendFrame buffer;
         memcpy(buffer.dstMac, dst, ESP_NOW_ETH_ALEN);
         buffer.ptr = buf;
         buffer.len = sizeof(DataPktHdr) + length;
+        buffer.deadline = deadline;
 
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        sendQueue.push_back(buffer);
+        sendQueue.enqueue(buffer);
         xSemaphoreGive(sendMutex);
 
         // Offered now rather than at the next exec(), so a send does not wait a
@@ -314,6 +313,13 @@ public:
         // keeps its single owner.
         startNextSend();
         return 0;
+    }
+
+    /** Drops exact software copies but retains an occupied slot until its callback arrives. */
+    void cancelPendingSends(const uint8_t* dst, PktType packetType, const uint8_t* data,
+                            size_t length) override {
+        discardSendsIf(
+        [=](const PeerSendFrame& frame) { return frame.matches(dst, packetType, data, length); });
     }
 
     // Set the packet handler for a particular packet type
@@ -356,9 +362,9 @@ public:
     /** True when no frame is queued or awaiting its send report. */
     bool isSendQueueEmpty() override {
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        const bool empty = sendQueue.empty();
+        const bool empty = sendQueue.isEmpty();
         xSemaphoreGive(sendMutex);
-        return empty && inFlight.ptr == nullptr;
+        return empty;
     }
 
     // Called by DriverManager at startup - we don't initialize ESP-NOW here
@@ -400,20 +406,17 @@ private:
         std::vector<uint8_t> data;
     };
 
-    struct DataSendBuffer
-    {
-        uint8_t dstMac[6];
-        uint8_t* ptr;
-        size_t len;
-    };
+    template <class Matches> void discardSendsIf(Matches matches) {
+        xSemaphoreTake(sendMutex, portMAX_DELAY);
+        sendQueue.cancelIf(matches);
+        xSemaphoreGive(sendMutex);
+    }
 
-    bool canSend(const DataSendBuffer& frame) const {
-        const DataPktHdr* header = reinterpret_cast<const DataPktHdr*>(frame.ptr);
-        return sendGate == nullptr || sendGate(header->packetType);
+    bool canSend(const PeerSendFrame& frame) const {
+        return sendGate == nullptr || sendGate(frame.getType());
     }
 
     bool (*sendGate)(PktType) = nullptr;
-    bool inFlightCancelled = false;
 
     explicit EspNowDriver(const std::string& name)
         : PeerCommsDriverInterface(name)
@@ -538,8 +541,8 @@ private:
         // as it releases the slot, not call ordering: a stale verdict
         // is always consumed against an empty slot before the next frame is
         // claimed, so it can never be charged to a successor.
-        if (inFlight.ptr == nullptr) return;
-        if (inFlightCancelled || !canSend(inFlight)) {
+        if (!sendQueue.hasInFlight()) return;
+        if (sendQueue.isInFlightCancelled() || !canSend(sendQueue.getInFlight())) {
             finishInFlight(false);
             return;
         }
@@ -547,6 +550,12 @@ private:
         if (outcome == Completion::SUCCEEDED) {
             LOG_D("ENC", "Send SUCCESS");
             finishInFlight(true);
+            return;
+        }
+        // An already-submitted success is real, but a failed attempt cannot
+        // start another submission after the software deadline.
+        if (!sendQueue.canSubmitInFlight()) {
+            finishInFlight(false);
             return;
         }
         // Bounded by attempts, not wall clock. A retry is issued from exec(), so
@@ -578,25 +587,15 @@ private:
         // exec() runs whatever the state, and esp_now_send must not follow a
         // deinit.
         if (peerCommsState != PeerCommsState::ENABLED) return;
-        if (inFlight.ptr != nullptr) return;
+        if (sendQueue.hasInFlight()) return;
 
         // The lock covers sendQueue and nothing else; the slot is this task's.
-        DataSendBuffer next{};
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        while (!sendQueue.empty() && !canSend(sendQueue.front())) {
-            free(sendQueue.front().ptr);
-            sendQueue.pop_front();
-        }
-        if (sendQueue.empty()) {
-            xSemaphoreGive(sendMutex);
-            return;
-        }
-        next = sendQueue.front();
-        sendQueue.pop_front();
+        const bool claimed =
+        sendQueue.claimNext([this](const PeerSendFrame& frame) { return canSend(frame); });
         xSemaphoreGive(sendMutex);
+        if (!claimed) return;
 
-        inFlight = next;
-        inFlightCancelled = false;
         inFlightRetries = 0;
         if (transmitInFlight()) return;
 
@@ -613,8 +612,10 @@ private:
      * is owed. Main loop only.
      */
     bool transmitInFlight() {
+        const PeerSendFrame& inFlight = sendQueue.getInFlight();
         if (memcmp(inFlight.dstMac, PEER_BROADCAST_ADDR, ESP_NOW_ETH_ALEN) != 0)
             EnsurePeerIsRegistered(inFlight.dstMac);
+        if (!sendQueue.canSubmitInFlight()) return false;
 
         const esp_err_t err = esp_now_send(inFlight.dstMac, inFlight.ptr, inFlight.len);
         if (err == ESP_OK) return true;
@@ -630,8 +631,7 @@ private:
      * line. An outcome class is the driver's to report, not to decide against.
      */
     void finishInFlight(bool success) {
-        const DataSendBuffer frame = inFlight;
-        inFlight = {};
+        const PeerSendFrame frame = sendQueue.releaseInFlight();
         if (frame.ptr == nullptr) return;
 
         // Emptied before dispatch so a handler that tears the radio down cannot
@@ -652,10 +652,7 @@ private:
 
     void clearSendQueue() {
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        while (!sendQueue.empty()) {
-            free(sendQueue.front().ptr);
-            sendQueue.pop_front();
-        }
+        sendQueue.clearWaiting();
         xSemaphoreGive(sendMutex);
     }
 
@@ -666,8 +663,7 @@ private:
      * pointer into this buffer.
      */
     void discardInFlight() {
-        free(inFlight.ptr);
-        inFlight = {};
+        free(sendQueue.releaseInFlight().ptr);
         // Any verdict the radio recorded belongs to the frame just released.
         // Clearing it stops the next frame being charged with it.
         pendingCompletion.store(Completion::NONE, std::memory_order_relaxed);
@@ -792,12 +788,6 @@ private:
     uint8_t macAddress[6];
 
     static constexpr uint8_t MAX_SEND_RETRIES = 5;
-    // The frame the radio currently owns; a null ptr means it is idle. Held out of
-    // sendQueue so the queue only ever contains unclaimed frames. Main loop only —
-    // claim, transmit, retry and release — which is why it needs no lock, and the
-    // rule extends to anything that touches it. Add a lock before calling those
-    // off the main loop.
-    DataSendBuffer inFlight{};
     uint8_t inFlightRetries = 0;
 
     // The send path's only lock-free cross-task state: what the radio said about
@@ -806,10 +796,9 @@ private:
     // rejected on a mismatch would strand the slot with no way to release it.
     std::atomic<Completion> pendingCompletion{Completion::NONE};
 
-    // Frames nobody has claimed yet. sendData is the one entry point a caller off
-    // the main loop could reach, so the queue takes a lock even though every
-    // caller today is on it.
-    std::deque<DataSendBuffer> sendQueue;
+    // The queue is locked; the in-flight slot is main-loop only even though it
+    // lives here. The WiFi callback writes only pendingCompletion.
+    PeerSendQueue sendQueue;
 
     // Storage for rssi, filled from each ESP-NOW receive callback (rx_ctrl).
     // Written on the WiFi task and read from the main loop, so it shares

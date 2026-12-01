@@ -121,6 +121,45 @@ public:
     FakePlatformClock* fakeClock;
 };
 
+TEST_F(IdleStateTests, failedRegisteredHandshakeLeavesAnIdleWindowBeforeEachRetry) {
+    UUIDBytes id{};
+    ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", id));
+    player->applyRegistrationProfile(id, "Hunter", {}, {});
+    player->setIsHunter(true);
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    rdc.setJackStatus(SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    static_cast<StateLifecycle*>(idleState)->mount(&device);
+
+    // The game-session tick runs before Idle, and relay observes the result after both.
+    const auto tick = [this]() {
+        matchManager->sync();
+        idleState->onStateLoop(&device);
+    };
+    const unsigned long replyWindow = 2 * Resender::STALE_AFTER_MS + 250;
+    const unsigned long retryDelay = 2 * Resender::RETRANSMIT_SPAN_MS + 250;
+    tick();
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        fakeClock->advance(replyWindow);
+        tick();
+        ASSERT_TRUE(matchManager->getCurrentMatch());
+
+        fakeClock->advance(1);
+        tick();
+        EXPECT_FALSE(matchManager->getCurrentMatch());
+
+        fakeClock->advance(retryDelay);
+        tick();
+        EXPECT_FALSE(matchManager->getCurrentMatch());
+
+        fakeClock->advance(1);
+        tick();
+        EXPECT_TRUE(matchManager->getCurrentMatch());
+    }
+    static_cast<StateLifecycle*>(idleState)->dismount(&device);
+}
+
 // Test: Idle state mounts and registers button callbacks
 inline void idleMountRegistersButtonCallbacks(IdleStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
@@ -1754,6 +1793,13 @@ inline void idleEntersSymbolOnlyFromTheOutputJack(StateCleanupTests* suite) {
        "bounces straight back to Idle";
 
     rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::FDN);
+    EXPECT_TRUE(idleState.transitionToSymbol());
+
+    uint8_t opponent[6] = {2, 1, 2, 3, 4, 5};
+    suite->matchManager->initializeMatch(opponent);
+    EXPECT_FALSE(idleState.transitionToSymbol());
+    suite->fakeClock->advance(2 * Resender::RETRANSMIT_SPAN_MS + 251);
+    suite->matchManager->sync();
     EXPECT_TRUE(idleState.transitionToSymbol());
 }
 

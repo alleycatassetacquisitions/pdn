@@ -90,12 +90,19 @@ def check(binary, root):
         assert not traffic and not list(first.iterdir())
         assert "Enrolled PDN" in enroll(root, port, event=EVENT.replace("-", "").upper())
     first_command, stale_reply = traffic[0]
+    registry = root / "event.json"
+    saved_registry = json.loads(registry.read_bytes())
+    saved_registry["event"] = EVENT.upper()
+    registry.write_text(json.dumps(saved_registry), encoding="utf-8")
+    legacy_registry = registry.read_bytes()
+    run(root, "export", event=OTHER_UUID, expected="belongs to another event")
     with console(binary, first) as (port, traffic):
         assert "Confirmed existing PDN" in enroll(root, port)
         enroll(root, port, OTHER_UUID, 2345, expected="device refused")
         assert first_command.split()[3] != traffic[0][0].split()[3]
         assert stale_reply.split()[1] == traffic[0][1].split()[1]
         assert len(stale_reply.split()) == 3 and len(stale_reply.split()[1]) == 182
+    assert registry.read_bytes() == legacy_registry
     with console(binary, first, stale_reply) as (port, _):
         enroll(root, port, expected="invalid proof of possession")
     with console(binary, second) as (port, _):
@@ -106,7 +113,7 @@ def check(binary, root):
         assert not list(blank.iterdir()), "a known-device check created a key"
     before = (root / "event.json").read_bytes()
     export = json.loads(run(root, "export"))
-    assert export == json.loads(before)
+    assert export["devices"] == saved_registry["devices"]
     assert export["event"] == EVENT
     public = export["devices"][UUID]
     assert public["label"] == 1234 and public["role"] == "PDN"

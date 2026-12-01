@@ -9,6 +9,7 @@
 
 #include "device/crash/crash-record-store.hpp"
 #include "device/wireless-manager.hpp"
+#include "game/ndn-custody-guard.hpp"
 #include "game/ndn-match-store.hpp"
 #include "game/ndn-origin-store.hpp"
 #include "utils/simple-timer.hpp"
@@ -21,17 +22,21 @@ public:
     /** The radio and local stores must outlive the relay. */
     NdnRecordRelay(WirelessManager& wirelessManager, NdnMatchStore& matches,
                    CrashRecordStore& crashes, NdnOriginStore& originStore, const char* eventId,
-                   std::string_view macHex, std::string_view keyHex, StorageInterface& storage)
+                   std::string_view macHex, std::string_view keyHex, StorageInterface& storage,
+                   bool allowBootstrap = false, bool matchQueueReady = true,
+                   bool crashQueueReady = true)
         : wirelessManager(wirelessManager)
         , matches(matches)
         , crashes(crashes)
         , originStore(originStore)
         , resender(&wirelessManager)
         , crashChannel(&wirelessManager, &resender, PktType::kCrashRecord, nullptr)
-        , matchChannel(&wirelessManager, &resender, PktType::kMatchRecord, nullptr) {
+        , matchChannel(&wirelessManager, &resender, PktType::kMatchRecord, nullptr)
+        , matchQueueReady(matchQueueReady)
+        , crashQueueReady(crashQueueReady) {
         mbedtls_ecp_group_init(&group);
         mbedtls_ecp_point_init(&key);
-        configured = configureRoute(storage, eventId, macHex, keyHex);
+        configured = configureRoute(storage, eventId, macHex, keyHex, allowBootstrap);
         if (!configured) return;
         // Authenticated binding below, not the unauthenticated seqId, decides duplicates.
         wirelessManager.setEspNowPacketHandler(
@@ -66,21 +71,25 @@ public:
             match.window.invalidate();
             return;
         }
-        const bool crashReceived = processReceipt(
-        crash, crashChannel, [this](uint32_t number) { return crashes.markNdnSaved(number); });
-        const bool matchReceived = processReceipt(
-        match, matchChannel, [this](uint32_t number) { return matches.markSaved(number); });
+        const bool crashReceived =
+        processReceipt(crash, crashChannel, SavedRecordKind::CRASH,
+                       [this](uint32_t number) { return crashes.markNdnSaved(number); });
+        const bool matchReceived =
+        processReceipt(match, matchChannel, SavedRecordKind::MATCH,
+                       [this](uint32_t number) { return matches.markSaved(number); });
         resender.sync();
-        if (!crashReceived && canOffer(crash)) {
+        if (crashQueueReady && !crashReceived && canOffer(crash)) {
             crash.nextOffer.setTimer(IDLE_RETRY_MS);
             uint32_t number = 0;
             CrashRecord record{};
-            if (crashes.readPending(number, record)) {
+            uint32_t protectedOffer = 0;
+            if (originStore.readLatestOfferNumber(SavedRecordKind::CRASH, protectedOffer) &&
+                crashes.readPending(number, record, protectedOffer)) {
                 offer(crash, crashChannel, SavedRecordKind::CRASH, number,
                       encodeNdnCrashRecord(record));
             }
         }
-        if (!matchReceived && canOffer(match)) {
+        if (matchQueueReady && !matchReceived && canOffer(match)) {
             match.nextOffer.setTimer(IDLE_RETRY_MS);
             uint32_t number = 0;
             NdnMatchRecord record{};
@@ -94,33 +103,71 @@ private:
     static constexpr unsigned long RECEIPT_WINDOW_MS = 1500;
     static constexpr unsigned long IDLE_RETRY_MS = 12000;
 
+    static bool hasNoOfferHistory(StorageInterface& storage) {
+        for (SavedRecordKind kind : {SavedRecordKind::MATCH, SavedRecordKind::CRASH}) {
+            NdnCustodyGuard::OfferReplicas replicas;
+            const StorageReadResult result = NdnCustodyGuard::readOffer(storage, kind, replicas);
+            if (result == StorageReadResult::ERROR || replicas.latest.number != 0) return false;
+        }
+        std::string legacy;
+        for (const char* name : {"offer_match", "offer_m_seq", "offer_crash", "offer_c_seq"}) {
+            if (storage.readString(NDN_MATCH_NAMESPACE, name, legacy) !=
+                StorageReadResult::NOT_FOUND)
+                return false;
+        }
+        return true;
+    }
+
     bool configureRoute(StorageInterface& storage, std::string_view imageEvent,
-                        std::string_view imageMac, std::string_view imageKey) {
+                        std::string_view imageMac, std::string_view imageKey, bool allowBootstrap) {
         constexpr char ROUTE_KEY[] = "route_v1";
         constexpr char ROUTE_WITNESS[] = "route_set";
+        constexpr char ROUTE_FIRST[] = "route_a";
+        constexpr char ROUTE_SECOND[] = "route_b";
         constexpr size_t EVENT_LENGTH = 36;
         constexpr size_t MAC_LENGTH = 12;
         constexpr size_t KEY_LENGTH = 130;
-        std::string route;
-        std::string witness;
-        const StorageReadResult witnessResult =
-        storage.readString(NDN_MATCH_NAMESPACE, ROUTE_WITNESS, witness);
-        const StorageReadResult result = storage.readString(NDN_MATCH_NAMESPACE, ROUTE_KEY, route);
-        if (result == StorageReadResult::ERROR || witnessResult == StorageReadResult::ERROR ||
-            (witnessResult == StorageReadResult::FOUND &&
-             (witness != "1" || result != StorageReadResult::FOUND))) {
-            LOG_E("NDN", "Could not read the persisted custody route");
+        std::string first;
+        std::string second;
+        const StorageReadResult firstResult = NdnCustodyGuard::read(storage, ROUTE_FIRST, first);
+        const StorageReadResult secondResult = NdnCustodyGuard::read(storage, ROUTE_SECOND, second);
+        if (firstResult == StorageReadResult::ERROR || secondResult == StorageReadResult::ERROR ||
+            (firstResult == StorageReadResult::FOUND && secondResult == StorageReadResult::FOUND &&
+             first != second)) {
+            LOG_E("NDN", "Custody route replicas disagree or are unreadable");
             return false;
         }
-        if (result == StorageReadResult::NOT_FOUND) {
-            if (imageEvent.empty() && imageMac.empty() && imageKey.empty()) return false;
-            if (imageEvent.size() != EVENT_LENGTH || imageMac.size() != MAC_LENGTH ||
-                imageKey.size() != KEY_LENGTH) {
-                LOG_E("NDN", "Incomplete or invalid custody route");
+        std::string route;
+        if (firstResult == StorageReadResult::FOUND || secondResult == StorageReadResult::FOUND) {
+            route.swap(firstResult == StorageReadResult::FOUND ? first : second);
+        } else {
+            std::string witness;
+            const StorageReadResult witnessResult =
+            storage.readString(NDN_MATCH_NAMESPACE, ROUTE_WITNESS, witness);
+            const StorageReadResult routeResult =
+            storage.readString(NDN_MATCH_NAMESPACE, ROUTE_KEY, route);
+            if (witnessResult == StorageReadResult::ERROR ||
+                routeResult == StorageReadResult::ERROR ||
+                (witnessResult == StorageReadResult::FOUND &&
+                 (witness != "1" || routeResult != StorageReadResult::FOUND))) {
+                LOG_E("NDN", "Uncertain legacy custody route");
                 return false;
             }
-            route.append(imageEvent).append(imageMac).append(imageKey);
+            if (routeResult == StorageReadResult::NOT_FOUND) {
+                if (!allowBootstrap) return false;
+                if (!hasNoOfferHistory(storage)) {
+                    LOG_E("NDN", "Cannot bootstrap a lost route over prior custody state");
+                    return false;
+                }
+                if (imageEvent.size() != EVENT_LENGTH || imageMac.size() != MAC_LENGTH ||
+                    imageKey.size() != KEY_LENGTH) {
+                    LOG_E("NDN", "Incomplete or invalid custody route");
+                    return false;
+                }
+                route.append(imageEvent).append(imageMac).append(imageKey);
+            }
         }
+
         if (route.size() != EVENT_LENGTH + MAC_LENGTH + KEY_LENGTH) {
             LOG_E("NDN", "Invalid custody route length");
             return false;
@@ -138,21 +185,17 @@ private:
             LOG_E("NDN", "Invalid custody route or verification key");
             return false;
         }
-        if (result == StorageReadResult::NOT_FOUND) {
-            if (storage.write(NDN_MATCH_NAMESPACE, ROUTE_KEY, route) != route.size()) {
-                LOG_E("NDN", "Could not commit the custody route");
-                return false;
-            }
-        } else if ((!imageEvent.empty() && imageEvent != routeView.substr(0, EVENT_LENGTH)) ||
-                   (!imageMac.empty() && imageMac != mac) ||
-                   (!imageKey.empty() && imageKey != receiptKey)) {
-            LOG_W("NDN", "Ignoring image custody route changes; keeping the persisted route");
-        }
-        // A route used for custody must never be re-seeded if its value later disappears.
-        if (witnessResult == StorageReadResult::NOT_FOUND &&
-            storage.write(NDN_MATCH_NAMESPACE, ROUTE_WITNESS, "1") != 1) {
-            LOG_E("NDN", "Could not commit the custody route witness");
+        if ((firstResult == StorageReadResult::NOT_FOUND &&
+             !NdnCustodyGuard::write(storage, ROUTE_FIRST, route)) ||
+            (secondResult == StorageReadResult::NOT_FOUND &&
+             !NdnCustodyGuard::write(storage, ROUTE_SECOND, route))) {
+            LOG_E("NDN", "Could not commit both custody route replicas");
             return false;
+        }
+        if ((!imageEvent.empty() && imageEvent != routeView.substr(0, EVENT_LENGTH)) ||
+            (!imageMac.empty() && imageMac != mac) ||
+            (!imageKey.empty() && imageKey != receiptKey)) {
+            LOG_W("NDN", "Ignoring image custody route changes; keeping the persisted route");
         }
         return true;
     }
@@ -161,6 +204,7 @@ private:
         uint32_t number = 0;
         uint16_t crc = 0;
         uint8_t digest[32]{};
+        uint8_t signedDigest[32]{};
         SimpleTimer window;
         SimpleTimer nextOffer;
         std::optional<NdnSavedReceipt> candidate;
@@ -181,13 +225,13 @@ private:
         if (std::memcmp(origin, ndnMac.data(), ndnMac.size()) == 0 ||
             !originStore.prepare(frame, kind, number, event, origin, content))
             return;
-        uint8_t signedDigest[32];
-        if (mbedtls_sha256(frame.canonicalBytes(), frame.SIGNED_SIZE, signedDigest, 0) != 0) {
+        if (mbedtls_sha256(frame.canonicalBytes(), frame.SIGNED_SIZE, pending.signedDigest, 0) !=
+            0) {
             LOG_E("NDN", "Could not hash signed record");
             return;
         }
         const NdnOrigin::ReceiptPreimage message =
-        NdnOrigin::receiptPreimage(ndnMac.data(), signedDigest);
+        NdnOrigin::receiptPreimage(ndnMac.data(), pending.signedDigest);
         if (mbedtls_sha256(message.data(), message.size(), pending.digest, 0) != 0) {
             LOG_E("NDN", "Could not hash pending record");
             return;
@@ -215,7 +259,8 @@ private:
     }
 
     template <class Frame, class MarkSaved>
-    bool processReceipt(Pending& pending, ReliableChannel<Frame>& channel, MarkSaved markSaved) {
+    bool processReceipt(Pending& pending, ReliableChannel<Frame>& channel, SavedRecordKind kind,
+                        MarkSaved markSaved) {
         if (!pending.candidate) return false;
         pending.window.updateTime();
         if (pending.window.expired()) {
@@ -227,7 +272,10 @@ private:
         if (!valid) return false;
         pending.window.invalidate();
         channel.cancel(ndnMac.data());
-        if (markSaved(pending.number)) pending.nextOffer.invalidate();
+        if (originStore.hasCommittedOffer(kind, pending.number, pending.signedDigest) &&
+            markSaved(pending.number)) {
+            pending.nextOffer.invalidate();
+        }
         return true;
     }
 
@@ -275,5 +323,7 @@ private:
     std::array<uint8_t, 6> ndnMac{};
     Pending crash;
     Pending match;
+    const bool matchQueueReady;
+    const bool crashQueueReady;
     bool configured = false;
 };

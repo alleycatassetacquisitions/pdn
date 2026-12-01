@@ -19,15 +19,18 @@ static constexpr unsigned long LEGACY_HANDSHAKE_TIMEOUT_MS =
 2 * Resender::RETRANSMIT_SPAN_MS + HANDSHAKE_MARGIN_MS;
 static constexpr unsigned long REGISTERED_ROUND_TRIP_TIMEOUT_MS =
 2 * Resender::STALE_AFTER_MS + HANDSHAKE_MARGIN_MS;
+static constexpr unsigned long MATCH_RETRY_DELAY_MS =
+2 * Resender::RETRANSMIT_SPAN_MS + HANDSHAKE_MARGIN_MS;
 
 static const char* const MATCH_MANAGER_TAG = "MATCH_MANAGER";
 
-uint8_t MatchFrameChannel::sendReliable(const uint8_t* mac, RegisteredMatchPacket& packet) {
+uint8_t MatchFrameChannel::sendReliable(const uint8_t* mac, RegisteredMatchPacket& packet,
+                                        Resender::SendMode mode) {
     packet.gameplay.seqId = nextSeqId();
     const size_t length =
     MatchCmd::isRegistered(packet.gameplay.command) ? sizeof(packet) : sizeof(MatchPacket);
     resender->send(mac, packetType, packet.gameplay.seqId,
-                   reinterpret_cast<const uint8_t*>(&packet), length, sendMode);
+                   reinterpret_cast<const uint8_t*>(&packet), length, mode);
     return packet.gameplay.seqId;
 }
 
@@ -75,16 +78,19 @@ MatchManager::MatchManager(WirelessManager* wirelessManager)
     });
     // The responder starts only after its actual ACK is reported delivered.
     matchChannel.setOnDelivered([this](uint8_t sequence, const uint8_t* mac) {
-        if (sequence != activeMatchState.pendingAckSeqId ||
+        if (activeMatchState.handshake != MatchHandshake::AWAITING_ACK_DELIVERY ||
+            sequence != activeMatchState.handshakeSeqId ||
             std::memcmp(mac, activeMatchState.opponentMac.data(), 6) != 0) {
             return;
         }
-        activeMatchState.pendingAckSeqId = 0;
+        activeMatchState.handshakeSeqId = 0;
+        activeMatchState.handshake = MatchHandshake::NONE;
         activeMatchState.matchIsReady = true;
     });
     resender.setAbandonCallback(
     [this](PktType, uint8_t sequence, const uint8_t* mac, const uint8_t*, size_t) {
-        if (sequence == activeMatchState.pendingAckSeqId &&
+        if (activeMatchState.handshake == MatchHandshake::AWAITING_ACK_DELIVERY &&
+            sequence == activeMatchState.handshakeSeqId &&
             std::memcmp(mac, activeMatchState.opponentMac.data(), 6) == 0) {
             clearCurrentMatch();
         }
@@ -92,15 +98,16 @@ MatchManager::MatchManager(WirelessManager* wirelessManager)
 }
 
 void MatchManager::sync() {
-    resender.sync();
     if (activeMatchState.handshakeTimer.expired()) {
-        clearCurrentMatch();
+        abandonHandshake();
     }
+    resender.sync();
 }
 
 uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* matchId,
-                                  long drawTime, unsigned long boostMs, bool isHunter) {
-    RegisteredMatchPacket frame;
+                                  long drawTime, unsigned long boostMs, bool isHunter,
+                                  Resender::SendMode mode) {
+    RegisteredMatchPacket frame{};
     MatchPacket& packet = frame.gameplay;
     packet.command = command;
     packet.playerDrawTime = drawTime;
@@ -113,10 +120,25 @@ uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* m
         std::memcpy(frame.registeredPlayer, player->getServerPlayerId().bytes, UUIDBytes::SIZE);
         std::memcpy(frame.registeredTeam, player->getRegistrationTeam().id.bytes, UUIDBytes::SIZE);
     }
-    return matchChannel.sendReliable(mac, frame);
+    return matchChannel.sendReliable(mac, frame, mode);
+}
+
+void MatchManager::sendHandshakeCommand(int command, unsigned long boostMs) {
+    cancelHandshake();
+    activeMatchState.handshakeSeqId =
+    sendCommand(activeMatchState.opponentMac.data(), command, activeMatchState.match->getMatchId(),
+                0, boostMs, activeMatchState.localIsHunter, Resender::SendMode::EXPIRE_IN_RADIO);
+}
+
+void MatchManager::cancelHandshake() {
+    if (activeMatchState.handshakeSeqId == 0) return;
+    resender.cancelExpiringUnicast(PktType::kMatchCommand, activeMatchState.handshakeSeqId,
+                                   activeMatchState.opponentMac.data());
+    activeMatchState.handshakeSeqId = 0;
 }
 
 MatchManager::~MatchManager() {
+    cancelHandshake();
     if (storage) {
         storage->end();
     }
@@ -152,11 +174,19 @@ void MatchManager::clearShootoutMatch() {
 void MatchManager::clearCurrentMatch() {
     if (!activeMatchState.match) return;
     LOG_I(MATCH_MANAGER_TAG, "Clearing current match");
-    // Keep matchChannel retrying only when a local DRAW_RESULT or NEVER_PRESSED was sent.
-    if (!activeMatchState.hasPressedButton && !activeMatchState.gracePeriodExpiredNoResult) {
-        matchChannel.cancel(activeMatchState.opponentMac.data());
-    }
+    cancelHandshake();
     activeMatchState = ActiveMatchState{};
+}
+
+void MatchManager::abandonHandshake() {
+    const bool locallyInitiated =
+    isAwaitingInitialMatchReply() ||
+    activeMatchState.handshake == MatchHandshake::SENT_REGISTERED_MATCH_ID;
+    clearCurrentMatch();
+    if (locallyInitiated) {
+        // A failed offer must leave an idle window for the record relay.
+        matchRetryTimer.setTimer(MATCH_RETRY_DELAY_MS);
+    }
 }
 
 void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac,
@@ -167,9 +197,10 @@ void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac,
 }
 
 void MatchManager::initializeMatch(uint8_t* opponentMac) {
-    if (activeMatchState.match.has_value()) {
+    if (activeMatchState.match || (matchRetryTimer.isRunning() && !matchRetryTimer.expired())) {
         return;
     }
+    matchRetryTimer.invalidate();
 
     auto* clock = SimpleTimer::getPlatformClock();
     LOG_D(MATCH_MANAGER_TAG, "TIMING initializeMatch T=%lu", clock ? clock->milliseconds() : 0UL);
@@ -181,10 +212,8 @@ void MatchManager::initializeMatch(uint8_t* opponentMac) {
     // The registered offer gets a second retry window only once a peer accepts.
     activeMatchState.handshakeTimer.setTimer(offersRegistration ? REGISTERED_ROUND_TRIP_TIMEOUT_MS
                                                                 : LEGACY_HANDSHAKE_TIMEOUT_MS);
-    sendCommand(activeMatchState.opponentMac.data(), MatchCmd::SEND_MATCH_ID,
-                activeMatchState.match->getMatchId(), 0,
-                offersRegistration ? MatchCmd::REGISTRATION_OFFER : 0,
-                activeMatchState.localIsHunter);
+    sendHandshakeCommand(MatchCmd::SEND_MATCH_ID,
+                         offersRegistration ? MatchCmd::REGISTRATION_OFFER : 0);
 }
 
 void MatchManager::initializeShootoutMatch(const char* matchId, uint8_t* opponentMac,
@@ -225,19 +254,16 @@ void MatchManager::receiveMatchOffer(const MatchCommand& command) {
         // Let acceptance and the registered offer each spend a retry window, even when a
         // link-level success on acceptance leaves no pending frame to abandon.
         activeMatchState.handshakeTimer.setTimer(REGISTERED_ROUND_TRIP_TIMEOUT_MS);
-        sendCommand(command.wifiMacAddr, MatchCmd::ACCEPT_REGISTRATION, command.matchId, 0, 0,
-                    activeMatchState.localIsHunter);
+        sendHandshakeCommand(MatchCmd::ACCEPT_REGISTRATION);
     } else {
         acknowledgeMatch(MatchCmd::MATCH_ID_ACK);
     }
 }
 
 void MatchManager::acknowledgeMatch(int command) {
-    activeMatchState.handshake = MatchHandshake::NONE;
+    activeMatchState.handshake = MatchHandshake::AWAITING_ACK_DELIVERY;
     activeMatchState.handshakeTimer.invalidate();
-    activeMatchState.pendingAckSeqId =
-    sendCommand(activeMatchState.opponentMac.data(), command, activeMatchState.match->getMatchId(),
-                0, 0, activeMatchState.localIsHunter);
+    sendHandshakeCommand(command);
 }
 
 void MatchManager::setOpponentRegistration(const RegisteredMatchPacket& registration) {
@@ -600,8 +626,7 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command,
         }
         activeMatchState.handshake = MatchHandshake::SENT_REGISTERED_MATCH_ID;
         activeMatchState.handshakeTimer.setTimer(REGISTERED_ROUND_TRIP_TIMEOUT_MS);
-        sendCommand(command.wifiMacAddr, MatchCmd::SEND_REGISTERED_MATCH_ID, command.matchId, 0, 0,
-                    activeMatchState.localIsHunter);
+        sendHandshakeCommand(MatchCmd::SEND_REGISTERED_MATCH_ID);
     } else if (command.command == MatchCmd::SEND_REGISTERED_MATCH_ID) {
         if (!registration || !isFromActiveMatchOpponent(command) ||
             command.isHunter == activeMatchState.localIsHunter ||
@@ -623,7 +648,7 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command,
             }
             setOpponentRegistration(*registration);
         }
-        matchChannel.cancel(activeMatchState.opponentMac.data());
+        cancelHandshake();
         if (activeMatchState.localIsHunter) {
             activeMatchState.match->setBountyId(command.playerId);
         } else {
@@ -638,7 +663,7 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command,
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ROLE_MISMATCH command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
         if (!isAwaitingInitialMatchReply()) return;
-        clearCurrentMatch();
+        abandonHandshake();
         return;
     } else if (command.command == MatchCmd::DRAW_RESULT ||
                command.command == MatchCmd::NEVER_PRESSED) {

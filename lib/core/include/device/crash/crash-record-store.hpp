@@ -21,9 +21,17 @@ public:
 
     /** Last recorded crash number. */
     uint32_t getCrashSequence() const {
+        uint32_t newest = 0;
+        return readNewest(newest) ? newest : 0;
+    }
+
+    /** Returns the crash extent separately from storage failure. */
+    bool readNewest(uint32_t& number) const {
         uint32_t indexed = 0;
         uint32_t newest = 0;
-        return readNewest(indexed, newest) ? newest : 0;
+        if (!readNewest(indexed, newest)) return false;
+        number = newest;
+        return true;
     }
 
     /** Historic reporting mark, retained for diagnostics; never advanced here. */
@@ -80,27 +88,44 @@ public:
         return true;
     }
 
-    /** Finds the oldest retained crash not covered by a signed NDN receipt. */
-    bool readPending(uint32_t& number, CrashRecord& record) const {
+    /** Finds the oldest retained crash, without skipping an uncertain offered head. */
+    bool readPending(uint32_t& number, CrashRecord& record, uint32_t protectedOffer = 0) const {
         uint32_t indexed = 0;
         uint32_t newest = 0;
         uint32_t saved = 0;
-        if (!readNewest(indexed, newest) || !readSaved(saved) || saved >= newest) return false;
-        const uint32_t oldest = newest >= MAX_CRASH_ENTRIES ? newest - MAX_CRASH_ENTRIES + 1 : 1;
-        const uint32_t candidate = saved + 1 > oldest ? saved + 1 : oldest;
-        if (!readRecord(candidate, record)) {
-            LOG_E("NDN_CRASH", "Cannot read the oldest pending crash");
+        if (!readNewest(indexed, newest) || !readSaved(saved) || saved >= newest ||
+            protectedOffer > newest) {
             return false;
         }
-        number = candidate;
-        return true;
+        const uint32_t oldest = newest >= MAX_CRASH_ENTRIES ? newest - MAX_CRASH_ENTRIES + 1 : 1;
+        uint32_t candidate = saved + 1 > oldest ? saved + 1 : oldest;
+        for (;;) {
+            CrashRecord stored{};
+            const StorageReadResult result = readSlot(candidate, stored);
+            if (result == StorageReadResult::FOUND && stored.crashNumber == candidate) {
+                number = candidate;
+                record = stored;
+                return true;
+            }
+            // Older firmware advanced seq even when writing a slot failed.
+            // Only an absent slot or the exact previous cycle is such a gap.
+            const bool gap = result == StorageReadResult::NOT_FOUND ||
+                             (result == StorageReadResult::FOUND && candidate > MAX_CRASH_ENTRIES &&
+                              stored.crashNumber == candidate - MAX_CRASH_ENTRIES);
+            if (!gap || candidate == protectedOffer) {
+                LOG_E("NDN_CRASH", "Cannot establish the oldest pending crash");
+                return false;
+            }
+            if (candidate == newest) return false;
+            ++candidate;
+        }
     }
 
     /** Persists NDN custody separately from the historic HTTP sent mark. */
     bool markNdnSaved(uint32_t number) {
         uint32_t pending = 0;
         CrashRecord record{};
-        if (!readPending(pending, record) || pending != number) return false;
+        if (!readPending(pending, record, number) || pending != number) return false;
         const std::string value = std::to_string(number);
         if (storage.write(custodyNamespace, "ndnSaved", value) != value.size()) {
             LOG_E("NDN_CRASH", "Crash receipt mark write failed");
@@ -137,10 +162,8 @@ private:
     }
 
     bool readSaved(uint32_t& saved) const {
-        StorageReadResult result = storage.readUInt32String(custodyNamespace, "ndnSaved", saved);
-        if (result == StorageReadResult::NOT_FOUND && custodyNamespace != CRASH_LOG_NAMESPACE) {
-            result = storage.readUInt32String(CRASH_LOG_NAMESPACE, "ndnSaved", saved);
-        }
+        const StorageReadResult result =
+        storage.readUInt32String(custodyNamespace, "ndnSaved", saved);
         if (result == StorageReadResult::ERROR) {
             LOG_E("NDN_CRASH", "Cannot read crash receipt mark");
             return false;

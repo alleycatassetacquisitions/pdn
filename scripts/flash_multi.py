@@ -172,8 +172,8 @@ def erase_flash_if_needed(port_name, erase_flash):
 
 
 def clear_nvs_partition(port_name):
-    """Erase the NVS region so the device starts with a blank key-value store."""
-    _print(port_name, "Clearing NVS partition...")
+    """Erase shared NVS only; the separate PDN custody region survives."""
+    _print(port_name, "Erasing shared NVS only; isolated PDN custody is not reset")
     cmd = _esptool(
         "--chip", "esp32s3", "--port", port_name,
         "--before", "usb_reset", "--after", "hard_reset",
@@ -249,7 +249,9 @@ def main():
         help="Directory containing built .bin files",
     )
     parser.add_argument("--erase", action="store_true", help="Erase entire flash, wiping stored records")
-    parser.add_argument("--clear-nvs", action="store_true", help="Wipe NVS (stored matches and crash records)")
+    parser.add_argument("--clear-nvs", action="store_true",
+                        help="Destructive lab action: erase shared NVS (including PDN origin key); "
+                             "isolated PDN custody survives. Never use to recover or reset custody.")
     parser.add_argument("--esptool", help="Path to esptool.py (the multi_flash target passes the platform's)")
     args = parser.parse_args()
 

@@ -6,6 +6,7 @@
 #include "game/player.hpp"
 #include "device-mock.hpp"
 #include "device/drivers/native/native-prefs-driver.hpp"
+#include "device/drivers/peer-send-queue.hpp"
 #include "game/ndn-match-store.hpp"
 #include "utility-tests.hpp"
 
@@ -385,6 +386,161 @@ TEST_F(RegisteredMatchHandshakeTests, unregisteredSuccessorAnswersOfferWithoutNe
     NdnMatchRecord record{};
     EXPECT_FALSE(hunterPending.readPending(number, record));
     EXPECT_FALSE(bountyPending.readPending(number, record));
+}
+
+class QueuedMatchHandshakeTests : public RegisteredMatchHandshakeTests {
+public:
+    /** Routes the Bounty's matching radio calls through the real software queue. */
+    void useBountyQueue() {
+        using ::testing::_;
+        ON_CALL(*bountyDevice.mockPeerComms,
+                sendDataWithDeadline(_, PktType::kMatchCommand, _, _, _))
+        .WillByDefault(
+        [this](const uint8_t* dst, PktType type, const uint8_t* data, size_t length,
+               SimpleTimer deadline) { return enqueue(dst, type, data, length, deadline); });
+        ON_CALL(*bountyDevice.mockPeerComms, sendData(_, PktType::kMatchCommand, _, _))
+        .WillByDefault([this](const uint8_t* dst, PktType type, const uint8_t* data,
+                              size_t length) { return enqueue(dst, type, data, length, {}); });
+        ON_CALL(*bountyDevice.mockPeerComms, cancelPendingSends(_, _, _, _))
+        .WillByDefault(
+        [this](const uint8_t* dst, PktType type, const uint8_t* data, size_t length) {
+            bountyQueue.cancelIf(
+            [=](const PeerSendFrame& frame) { return frame.matches(dst, type, data, length); });
+        });
+    }
+
+    /** Makes radio-owned frame bytes of exactly the shape that ESP-NOW queues. */
+    int enqueue(const uint8_t* dst, PktType type, const uint8_t* data, size_t length,
+                SimpleTimer deadline) {
+        PeerSendFrame frame{};
+        std::memcpy(frame.dstMac, dst, sizeof(frame.dstMac));
+        frame.len = sizeof(DataPktHdr) + length;
+        frame.ptr = static_cast<uint8_t*>(std::malloc(frame.len));
+        if (frame.ptr == nullptr) return -1;
+        reinterpret_cast<DataPktHdr*>(frame.ptr)->packetType = type;
+        std::memcpy(frame.ptr + sizeof(DataPktHdr), data, length);
+        frame.deadline = deadline;
+        bountyQueue.enqueue(frame);
+        return 0;
+    }
+
+    /** Hands the next frame to the simulated radio, which can deliver it to the Hunter. */
+    bool submitBountyFrame(bool deliver) {
+        if (!bountyQueue.claimNext([](const PeerSendFrame&) { return true; })) return false;
+        if (deliver) {
+            const PeerSendFrame& frame = bountyQueue.getInFlight();
+            radioTap.deliverBytesTo(bountyMac, frame.ptr + sizeof(DataPktHdr),
+                                    frame.len - sizeof(DataPktHdr));
+        }
+        return true;
+    }
+
+    /** Only the simulated radio completion releases the claimed slot. */
+    void completeBountyFrame() { std::free(bountyQueue.releaseInFlight().ptr); }
+
+    /** Reads the shared match packet prefix of a submitted match frame. */
+    MatchPacket getBountyFrameGameplay() const {
+        MatchPacket packet{};
+        std::memcpy(&packet, bountyQueue.getInFlight().ptr + sizeof(DataPktHdr), sizeof(packet));
+        return packet;
+    }
+
+    /** Destroys the manager before the queue and its mocked callbacks. */
+    void TearDown() override {
+        bountyManager.reset();
+        RegisteredMatchHandshakeTests::TearDown();
+    }
+
+    PeerSendQueue bountyQueue;
+};
+
+TEST_F(QueuedMatchHandshakeTests, expiredQueuedFinalAckCannotStartTheHunterOnTheDriverFirstTick) {
+    ASSERT_NO_FATAL_FAILURE(negotiate());
+    useBountyQueue();
+
+    // The radio is busy through the ACK's original send and its first resend.
+    const uint8_t blocker = 0;
+    ASSERT_EQ(enqueue(hunterMac, PktType::kCrashRecord, &blocker, sizeof(blocker), {}), 0);
+    ASSERT_TRUE(submitBountyFrame(false));
+    hunterFrames.back().deliver(bountyTap, hunterMac);
+    hunterFrames.back().confirm(radioTap, bountyMac);
+    ASSERT_TRUE(bountyManager->getCurrentMatch());
+    EXPECT_FALSE(bountyManager->isMatchReady());
+    fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    bountyManager->sync();
+
+    const unsigned long remaining = Resender::RETRANSMIT_SPAN_MS - Resender::INITIAL_TIMEOUT_MS;
+    fakeClock->advance(remaining);
+    completeBountyFrame();
+    EXPECT_FALSE(submitBountyFrame(true));
+
+    bountyManager->sync();
+    EXPECT_FALSE(bountyManager->getCurrentMatch());
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    EXPECT_FALSE(matchManager->isMatchReady());
+}
+
+TEST_F(QueuedMatchHandshakeTests, clearingTheFinalAckKeepsTheSlotAndUnrelatedResultRetries) {
+    bountyManager->initializeShootoutMatch("shootout-previous", hunterMac, false);
+    bountyManager->sendNeverPressed(4000);
+    bountyManager->clearCurrentMatch();
+    ASSERT_EQ(bountyFrames.size(), 1u);
+    ASSERT_EQ(bountyFrames.back().getGameplay().command, MatchCmd::NEVER_PRESSED);
+    bountyFrames.clear();
+
+    ASSERT_NO_FATAL_FAILURE(negotiate());
+    useBountyQueue();
+    hunterFrames.back().deliver(bountyTap, hunterMac);
+    hunterFrames.back().confirm(radioTap, bountyMac);
+    ASSERT_TRUE(submitBountyFrame(false));
+    ASSERT_EQ(getBountyFrameGameplay().command, MatchCmd::REGISTERED_MATCH_ID_ACK);
+    ASSERT_TRUE(bountyQueue.canSubmitInFlight());
+    fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    bountyManager->sync();
+
+    bountyManager->clearCurrentMatch();
+    EXPECT_FALSE(bountyManager->getCurrentMatch());
+    EXPECT_FALSE(bountyQueue.canSubmitInFlight());
+    ASSERT_TRUE(bountyQueue.hasInFlight());
+    EXPECT_FALSE(submitBountyFrame(true));
+    completeBountyFrame();
+
+    // A previous match's result to the same MAC and packet type is not part of the handshake.
+    ASSERT_TRUE(submitBountyFrame(true));
+    EXPECT_EQ(getBountyFrameGameplay().command, MatchCmd::NEVER_PRESSED);
+    completeBountyFrame();
+    EXPECT_FALSE(submitBountyFrame(true));
+    EXPECT_FALSE(matchManager->isMatchReady());
+
+    fakeClock->advance(2 * Resender::INITIAL_TIMEOUT_MS + 1);
+    bountyManager->sync();
+    ASSERT_TRUE(submitBountyFrame(true));
+    EXPECT_EQ(getBountyFrameGameplay().command, MatchCmd::NEVER_PRESSED);
+    completeBountyFrame();
+    EXPECT_FALSE(submitBountyFrame(true));
+}
+
+TEST_F(QueuedMatchHandshakeTests, abandonedFinalAckCannotRetryOrReleaseItsSlotEarly) {
+    ASSERT_NO_FATAL_FAILURE(negotiate());
+    useBountyQueue();
+    hunterFrames.back().deliver(bountyTap, hunterMac);
+    hunterFrames.back().confirm(radioTap, bountyMac);
+    ASSERT_TRUE(submitBountyFrame(false));
+    ASSERT_EQ(getBountyFrameGameplay().command, MatchCmd::REGISTERED_MATCH_ID_ACK);
+
+    fakeClock->advance(Resender::RETRANSMIT_SPAN_MS + 1);
+    EXPECT_FALSE(bountyQueue.canSubmitInFlight());
+    bountyManager->sync();
+    EXPECT_FALSE(bountyManager->getCurrentMatch());
+    ASSERT_TRUE(bountyQueue.hasInFlight());
+    EXPECT_TRUE(bountyQueue.isInFlightCancelled());
+
+    const PeerSendFrame frame = bountyQueue.releaseInFlight();
+    bountyTap.confirmBytesTo(frame.dstMac, frame.ptr + sizeof(DataPktHdr),
+                             frame.len - sizeof(DataPktHdr), false);
+    std::free(frame.ptr);
+    EXPECT_FALSE(submitBountyFrame(true));
+    EXPECT_FALSE(matchManager->isMatchReady());
 }
 
 // initializeMatch hands primeMatch the generator's own buffer rather than a copy,

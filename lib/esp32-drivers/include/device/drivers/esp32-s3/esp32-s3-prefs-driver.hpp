@@ -14,8 +14,8 @@
  * NVS-backed storage driver for ESP32-S3.
  *
  * Each registered namespace gets an NVS handle. An unregistered name throws
- * UnknownStorageNamespaceException. The optional custody namespace uses an
- * isolated partition, with read-only fallback to its former location.
+ * UnknownStorageNamespaceException. Signed custody explicitly opens its own
+ * partition after firmware confirmation.
  *
  * Usage:
  *   new Esp32S3PrefsDriver(STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE})
@@ -38,10 +38,9 @@ public:
         endAllNamespaces();
     }
 
-    /** Begins each namespace read-write. Non-zero when one refuses to open. */
+    /** Begins the shared namespaces read-write; leaves custody untouched. */
     int initialize() override {
         int result = 0;
-        if (!custodyNamespace.empty() && !openCustodyPartition()) result = 1;
         for (std::pair<const std::string, nvs_handle_t>& entry : namespaceHandles) {
             if (entry.first == custodyNamespace) continue;
             if (nvs_open(entry.first.c_str(), NVS_READWRITE, &entry.second) != ESP_OK) {
@@ -50,6 +49,40 @@ public:
             }
         }
         return result;
+    }
+
+    /** Enables the isolated partition without overlaying potentially stale shared keys. */
+    bool openCustody() {
+        if (custodyNamespace.empty()) return false;
+        nvs_handle_t& handle = namespaceHandles.at(custodyNamespace);
+        if (handle != 0) return true;
+
+        // Neither absence nor damage of an isolated key authorizes substituting
+        // a formerly shared key. Preserve the older store for staff recovery.
+        nvs_iterator_t legacy = nullptr;
+        esp_err_t status = nvs_entry_find("nvs", custodyNamespace.c_str(), NVS_TYPE_ANY, &legacy);
+        nvs_release_iterator(legacy);
+        if (status != ESP_ERR_NVS_NOT_FOUND) {
+            LOG_E(name.c_str(), "Former shared custody needs reconciliation: %s",
+                  esp_err_to_name(status));
+            return false;
+        }
+
+        // OTA does not rewrite partition tables. External registration checks
+        // physical flash size and rejects overlap with an installed partition.
+        status = esp_partition_register_external(nullptr, CUSTODY_OFFSET, CUSTODY_SIZE,
+                                                 CUSTODY_PARTITION, ESP_PARTITION_TYPE_DATA,
+                                                 ESP_PARTITION_SUBTYPE_DATA_NVS, nullptr);
+        if (status == ESP_OK) status = nvs_flash_init_partition(CUSTODY_PARTITION);
+        if (status == ESP_OK) {
+            status = nvs_open_from_partition(CUSTODY_PARTITION, custodyNamespace.c_str(),
+                                             NVS_READWRITE, &handle);
+        }
+        if (status != ESP_OK) {
+            LOG_E(name.c_str(), "Custody storage unavailable: %s", esp_err_to_name(status));
+            return false;
+        }
+        return true;
     }
 
     /** No periodic work. */
@@ -76,27 +109,11 @@ public:
         return defaultValue;
     }
 
-    /** Falls back to the old partition only when the isolated key is definitively absent. */
+    /** Reports typed read errors without writing a tombstone or substituting shared data. */
     StorageReadResult readString(const std::string& ns, const std::string& key,
                                  std::string& value) override {
         const nvs_handle_t handle = requireHandle(ns);
-        const bool isolated = ns == custodyNamespace;
-        bool payloadLost = false;
-        StorageReadResult result =
-        readString(handle, isolated ? CUSTODY_PARTITION : nullptr, key, value, payloadLost);
-        if (!isolated) return result;
-        if (result == StorageReadResult::NOT_FOUND && !legacyCustodyAbsent) {
-            result = readString(legacyCustodyHandle, nullptr, key, value, payloadLost);
-        }
-        if (payloadLost) {
-            // IDF already erased a CRC-bad payload. Remember the loss so later
-            // boots cannot mistake it for an unused key (or read a stale legacy
-            // value). The custody formats reject the empty marker.
-            if (nvs_set_str(handle, key.c_str(), "") != ESP_OK || nvs_commit(handle) != ESP_OK) {
-                LOG_E(name.c_str(), "Cannot persist lost custody key: %s", key.c_str());
-            }
-        }
-        return result;
+        return readString(handle, ns == custodyNamespace ? CUSTODY_PARTITION : nullptr, key, value);
     }
 
     /** Drops one key from `ns`. */
@@ -146,49 +163,21 @@ public:
 
 private:
     // 31 pages on the fleet's 8 MiB flash, beyond nvs_keys and both OTA slots.
-    // Custody uses <350 live entries (32 match slots, two offers, indexes and
-    // one route). IDF leaves a GC spare page and reclaims the least-live page:
-    // even with 30 active pages some page has <=11 live entries of 126, leaving
-    // room in the compacted page for the largest write (17 contiguous entries).
+    // Below 750 live entries even with six page-majority guard strings. IDF
+    // leaves a spare page and reclaims a least-live page: with 30 used pages
+    // some page has at most 25 of its 126 entries live, leaving at least 101
+    // in the compacted page for a 66-entry guard.
     static constexpr size_t CUSTODY_OFFSET = 0x7e1000;
     static constexpr size_t CUSTODY_SIZE = 0x1f000;
     static constexpr char CUSTODY_PARTITION[] = "ndn_custody";
 
-    bool openCustodyPartition() {
-        // Register in RAM: OTA does not rewrite partition tables. IDF checks
-        // physical flash size and rejects overlap with any installed partition.
-        esp_err_t status = esp_partition_register_external(
-        nullptr, CUSTODY_OFFSET, CUSTODY_SIZE, CUSTODY_PARTITION, ESP_PARTITION_TYPE_DATA,
-        ESP_PARTITION_SUBTYPE_DATA_NVS, nullptr);
-        if (status == ESP_OK) status = nvs_flash_init_partition(CUSTODY_PARTITION);
-        if (status == ESP_OK) {
-            nvs_handle_t& handle = namespaceHandles.at(custodyNamespace);
-            status = nvs_open_from_partition(CUSTODY_PARTITION, custodyNamespace.c_str(),
-                                             NVS_READWRITE, &handle);
-        }
-        if (status != ESP_OK) {
-            LOG_E(name.c_str(), "Custody storage unavailable: %s", esp_err_to_name(status));
-            return false;
-        }
-        status = nvs_open(custodyNamespace.c_str(), NVS_READONLY, &legacyCustodyHandle);
-        legacyCustodyAbsent = status == ESP_ERR_NVS_NOT_FOUND;
-        if (status != ESP_OK && !legacyCustodyAbsent) {
-            LOG_E(name.c_str(), "Cannot read former custody namespace: %s",
-                  esp_err_to_name(status));
-            return false;
-        }
-        return true;
-    }
-
     static StorageReadResult readString(nvs_handle_t handle, const char* partition,
-                                        const std::string& key, std::string& value,
-                                        bool& payloadLost) {
+                                        const std::string& key, std::string& value) {
         size_t length = 0;
         const esp_err_t status = nvs_get_str(handle, key.c_str(), nullptr, &length);
         if (status == ESP_ERR_NVS_NOT_FOUND) {
-            // IDF 5.5's typed lookup can hide type mismatches and page read
-            // failures behind NOT_FOUND. A key of any type must also be absent,
-            // and a failed page read invalidates the page in partition stats.
+            // Reject visible type mismatches and page-read failures. These
+            // checks cannot recover a key whose page was discarded at boot.
             nvs_stats_t stats{};
             if (nvs_find_key(handle, key.c_str(), nullptr) != ESP_ERR_NVS_NOT_FOUND ||
                 nvs_get_stats(partition, &stats) != ESP_OK) {
@@ -201,7 +190,6 @@ private:
         // Once the key is known to exist, even NOT_FOUND while reading its
         // payload is an error (IDF can return it after a payload CRC failure).
         const esp_err_t payloadStatus = nvs_get_str(handle, key.c_str(), buffer.data(), &length);
-        payloadLost = payloadStatus == ESP_ERR_NVS_NOT_FOUND;
         if (payloadStatus != ESP_OK || length != buffer.size() || buffer.back() != '\0') {
             return StorageReadResult::ERROR;
         }
@@ -225,14 +213,8 @@ private:
                 entry.second = 0;
             }
         }
-        if (legacyCustodyHandle != 0) {
-            nvs_close(legacyCustodyHandle);
-            legacyCustodyHandle = 0;
-        }
     }
 
     std::map<std::string, nvs_handle_t> namespaceHandles;
     std::string custodyNamespace;
-    nvs_handle_t legacyCustodyHandle = 0;
-    bool legacyCustodyAbsent = false;
 };

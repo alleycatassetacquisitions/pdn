@@ -43,7 +43,8 @@ enum class MatchHandshake {
     SENT_LEGACY_OFFER,
     SENT_REGISTRATION_OFFER,
     AWAITING_REGISTERED_MATCH_ID,
-    SENT_REGISTERED_MATCH_ID
+    SENT_REGISTERED_MATCH_ID,
+    AWAITING_ACK_DELIVERY
 };
 
 struct ActiveMatchState {
@@ -57,8 +58,8 @@ struct ActiveMatchState {
     bool opponentNeverPressed = false;
     MatchHandshake handshake = MatchHandshake::NONE;
     SimpleTimer handshakeTimer;
-    // Responder: seqId of the one ACK whose delivery may begin countdown (0 = none).
-    uint8_t pendingAckSeqId = 0;
+    // The local handshake frame for the current stage (0 = none).
+    uint8_t handshakeSeqId = 0;
     // Earned at the local button press; taken off the raw time and shown.
     unsigned long boostMs = 0;
     unsigned long penaltyMs = 0;
@@ -83,7 +84,7 @@ public:
     explicit MatchManager(WirelessManager* wirelessManager);
     ~MatchManager();
 
-    /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
+    /** Starts a local match unless one is active or the failed-handshake cooldown is running. */
     void initializeMatch(uint8_t* opponentMac);
 
     /** Primes a match from an incoming SEND_MATCH_ID and replies with MATCH_ID_ACK. */
@@ -134,7 +135,7 @@ public:
     /** Returns the active match, or std::nullopt if none. */
     std::optional<Match>& getCurrentMatch() { return activeMatchState.match; }
 
-    /** Serializes the legacy-only match store to a JSON array string. */
+    /** Serializes the legacy-only store as a JSON object with a matches array. */
     std::string toJson();
 
     /** Returns the number of matches kept in the legacy-only store. */
@@ -208,6 +209,7 @@ private:
 
     ActiveMatchState activeMatchState;
     LastMatchDisplay lastMatchDisplay;
+    SimpleTimer matchRetryTimer;
 
     parameterizedCallbackFunction matchButtonPush;
     parameterizedCallbackFunction buttonMasher;
@@ -218,7 +220,14 @@ private:
     MatchFrameChannel matchChannel;
     /** @return the seqId the frame went out under. */
     uint8_t sendCommand(const uint8_t* mac, int command, const char* matchId, long drawTime,
-                        unsigned long boostMs, bool isHunter);
+                        unsigned long boostMs, bool isHunter,
+                        Resender::SendMode mode = Resender::SendMode::KEEP_DISTINCT);
+    /** Replaces the outbound handshake frame for the active match. */
+    void sendHandshakeCommand(int command, unsigned long boostMs = 0);
+    /** Cancels only this match's outbound handshake frame, if still pending. */
+    void cancelHandshake();
+    /** Clears a failed handshake and delays another local offer. */
+    void abandonHandshake();
     /** Handles a matching wire frame with any registration claims present in that frame. */
     void listenForMatchEvents(const MatchCommand& command,
                               const RegisteredMatchPacket* registration);

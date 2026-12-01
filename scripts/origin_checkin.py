@@ -64,8 +64,15 @@ def load_registry(path, event):
         registry = read_json(path)
     except FileNotFoundError:
         return {"event": event, "devices": {}}
-    if not isinstance(registry, dict) or registry.get("event") != event or not isinstance(registry.get("devices"), dict):
+    if not isinstance(registry, dict) or not isinstance(registry.get("devices"), dict):
         raise ValueError("registry is malformed or belongs to another event")
+    try:
+        stored_event = canonical_event_uuid(registry["event"])
+    except (KeyError, AttributeError, TypeError, ValueError) as error:
+        raise ValueError("registry is malformed or belongs to another event") from error
+    if stored_event != event:
+        raise ValueError("registry is malformed or belongs to another event")
+    registry["event"] = stored_event
     return registry
 
 
@@ -164,14 +171,18 @@ def enroll(args):
         print(f"Enrolled PDN {identity} (label {args.label})")
 
 
+def canonical_event_uuid(value):
+    event = uuid.UUID(value)
+    if event.int == 0:
+        raise ValueError("expected a non-nil event UUID")
+    return str(event)
+
+
 def event_uuid(value):
     try:
-        event = uuid.UUID(value)
+        return canonical_event_uuid(value)
     except ValueError as error:
         raise argparse.ArgumentTypeError("expected a non-nil event UUID") from error
-    if event.int == 0:
-        raise argparse.ArgumentTypeError("expected a non-nil event UUID")
-    return str(event)
 
 
 def main():

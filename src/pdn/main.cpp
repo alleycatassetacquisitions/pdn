@@ -55,6 +55,7 @@ WifiConfig* wifiConfig = nullptr;
 CrashLogger* crashLogger = nullptr;
 Esp32S3FirmwareStore* firmwareStore = nullptr;
 NdnRecordRelay* ndnRecordRelay = nullptr;
+bool custodyInitializationAttempted = false;
 MatchManager* matchManager = nullptr;
 ShootoutManager* shootoutManager = nullptr;
 
@@ -101,13 +102,34 @@ static bool canDispatchPacket(PktType type) {
 }
 
 static void initializeNdnCustody() {
+    custodyInitializationAttempted = true;
+    if (!storageDriver->openCustody()) {
+        LOG_E("NDN", "Custody unavailable; keeping local-only match storage");
+        return;
+    }
     auto* ndnMatches = new NdnMatchStore(*storageDriver);
     auto* ndnCrashes = new CrashRecordStore(*storageDriver, NDN_MATCH_NAMESPACE);
     auto* ndnOrigin = new NdnOriginStore(*storageDriver, OriginCheckin::deviceKey());
-    matchManager->setNdnMatchStore(ndnMatches);
+    uint32_t newestMatch = 0;
+    uint32_t newestCrash = 0;
+    const bool matchQueueReady = ndnMatches->readNewest(newestMatch) &&
+                                 ndnOrigin->initializeLane(SavedRecordKind::MATCH, newestMatch);
+    const bool crashQueueReady = ndnCrashes->readNewest(newestCrash) &&
+                                 ndnOrigin->initializeLane(SavedRecordKind::CRASH, newestCrash);
+    if (!matchQueueReady || !crashQueueReady)
+        LOG_E("NDN", "Uncertain custody baseline; disabling the affected lane");
+    if (!matchQueueReady && !crashQueueReady) {
+        delete ndnOrigin;
+        delete ndnCrashes;
+        delete ndnMatches;
+        return;
+    }
+    if (matchQueueReady) matchManager->setNdnMatchStore(ndnMatches);
+    static_assert(NDN_ALLOW_BOOTSTRAP == 0 || NDN_ALLOW_BOOTSTRAP == 1);
     ndnRecordRelay =
     new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes, *ndnOrigin,
-                       NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX, *storageDriver);
+                       NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX, *storageDriver,
+                       NDN_ALLOW_BOOTSTRAP == 1, matchQueueReady, crashQueueReady);
 }
 
 void setupEspNow(RemoteDebugManager* remoteDebugManager,
@@ -195,14 +217,14 @@ static void setup() {
     setupEspNow(remoteDebugManager, peerCommsDriver);
 
     crashLogger = new CrashLogger(*storageDriver);
-    if (nvsStatus == ESP_OK) crashLogger->capture(crashedBootUptimeMs);
 
     gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
 
     GameContext gameContext = gameSession->getContext();
     matchManager = gameContext.matchManager;
     shootoutManager = gameContext.shootoutManager;
-    if (firmwareStore->isRunningImageConfirmed()) initializeNdnCustody();
+    if (firmwareStore->canEnableCustody()) initializeNdnCustody();
+    if (nvsStatus == ESP_OK) crashLogger->capture(crashedBootUptimeMs);
     peerCommsDriver->setSendGate(canDispatchPacket);
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
                                         pdn->getFirmwareUpdateManager(), playerProvider);
@@ -241,8 +263,7 @@ void loop() {
     pdn->loop();
     const bool gameplayActive = isGameplayActive();
     if (gameplayActive) peerCommsDriver->discardBlockedSends();
-    // A probationary image can roll back to a writer that does not know this store.
-    if (ndnRecordRelay == nullptr && firmwareStore->isRunningImageConfirmed())
+    if (!custodyInitializationAttempted && firmwareStore->canEnableCustody())
         initializeNdnCustody();
     if (ndnRecordRelay != nullptr) ndnRecordRelay->sync(gameplayActive);
 }

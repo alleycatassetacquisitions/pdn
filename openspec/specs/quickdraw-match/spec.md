@@ -42,18 +42,16 @@ The match protocol SHALL remain correct under the following conditions, and no r
 At most one match SHALL be active on a device at any time. Every match SHALL have a match ID shared by both paired players (a 16-byte UUID for standalone matches, or the deterministic tournament match identity for shootout matches) and a local match draw slot (Hunter slot or Bounty slot) fixed when the match is primed:
 
 - **Standalone match initiation**:
-  - Only a provisioned Hunter challenger (with a non-nil player UUID) that is idle, not on a ring, and has a Connected Bounty PDN on its downstream (opponent) jack SHALL initiate a standalone match, minting a fresh 16-byte UUID match ID and sending a match-initiation frame (carrying the match UUID, the Hunter's 16-byte player UUID, 16-byte team UUID, 6-byte MAC address, and the Hunter role) to that Bounty peer.
-  - A device receiving a match-initiation frame SHALL ignore it unless no match is already active, the receiver is provisioned with a non-nil player UUID distinct from the sender's player UUID, the sender's player UUID is non-nil, and the sender is a currently Connected PDN on the receiver's opponent jack.
-  - If the receiver is not in a shootout and has the same standing role as the sender (an attempted same-role showdown), the receiver SHALL reject the initiation by replying with a role-mismatch frame carrying that match UUID; the initiator receiving a role-mismatch reply for its active match SHALL clear the pending match.
-  - Otherwise, if the receiver is an idle Bounty challenger (not on a ring and not a posse supporter), the receiver SHALL prime its active match with the received match UUID, record the opponent's player UUID, team UUID, and MAC address in the opponent's draw slot, and send a reliable match-acknowledgement frame carrying the match UUID and its own 16-byte player UUID, 16-byte team UUID, and 6-byte MAC address.
-  - To synchronize countdown entry within a single wireless frame propagation delay (~1–2 ms) even when retransmissions occur, the responding Bounty SHALL transition into the match countdown upon confirmed link-layer delivery of its match-acknowledgement frame (and SHALL clear the primed match if delivery of the match acknowledgement is abandoned), while the initiating Hunter SHALL record the Bounty's player UUID, team UUID, and MAC address, stop retransmitting the match initiation, and transition into the match countdown immediately upon receiving the matching match acknowledgement.
-  - If the initiator does not receive the match acknowledgement before the `3250 ms` match initialization timeout expires, it SHALL clear the pending match so a fresh initiation can occur if the cable remains connected.
+  - An idle Hunter with a connected Bounty on the opponent jack mints a match UUID and sends the original gameplay offer. The receiver gates the offer on a cable-established peer. A same-role standalone offer is rejected; the matching rejection clears the initiator's pending match.
+  - A registered Hunter advertises registration in the original-size offer. A registered Bounty accepts the extension without readying either peer. The Hunter then sends its full registration and the Bounty replies with its full registration in the only readying ACK. If the peer is legacy or unregistered, the original ACK completes gameplay and the result stays in local JSON.
+  - The initiator readies on the matching ACK; the responder readies only on the corresponding successful link-layer delivery report. Abandonment discards software-queued handshake attempts, not a packet already handed to the radio. Reception and link completion are distinct observations; delivery of the latter is not an atomic two-peer commit.
+  - Expired negotiations clear without a downgrade to the original ACK once registration has been accepted. A new attempt uses a fresh match UUID.
 - **Shootout match priming**:
   - When a shootout match-start command pairs two players, each paired player primes its active match locally using the deterministic match ID derived from the tournament match identity (`shootout`) and assigns the Hunter draw slot to the lower MAC address and the Bounty draw slot to the higher MAC address, without exchanging a standalone match handshake and without mutating either player's standing role.
 
-#### Scenario: Standalone handshake exchanges full identity and synchronizes countdown start
-- **WHEN** Hunter $H$ sends a match initiation with match UUID $M$ to Connected Bounty $B$ on its opponent jack and $B$'s match acknowledgement for UUID $M$ is delivered to $H$
-- **THEN** both $H$ and $B$ record match $M$ with each other's 16-byte player UUIDs, 16-byte team UUIDs, and 6-byte MAC addresses, and enter the match countdown simultaneously upon delivery of the match acknowledgement
+#### Scenario: Registered standalone handshake exchanges full identity
+- **WHEN** two registered successors negotiate a duel for match UUID $M$ and the final registered ACK is delivered and reported successful
+- **THEN** both peers record the opponent's player UUID, team UUID, and MAC and enter countdown from their respective receive and delivery events
 
 #### Scenario: Same-role showdown initiation is rejected with role mismatch
 - **WHEN** a device receives a match initiation from a direct neighbor whose role equals the receiver's own standing role outside of a shootout
@@ -142,7 +140,7 @@ When a match resolves with a win or loss outcome:
 
 - The device SHALL increment the player's total matches played, and either increment wins and win streak (on a win) or increment losses and reset win streak to 0 (on a loss).
 - **Standalone match**:
-  - The finalized match SHALL be appended to the existing bounded local queue (`match-collection`), subject to available capacity. No peer is required to store it.
+  - The finalized match SHALL be appended to its bounded local queue (`match-collection`) only if capacity and storage allow. No peer is required to store it.
   - The device SHALL display the win or loss result screen for **8000 ms**, showing the player's effective draw time, the opponent's effective draw time, the number of posse supporter boosts applied, and any early-press countdown penalty incurred by the player, while broadcasting a posse win or loss event to its posse supporters.
   - After 8000 ms on the win or loss screen, the device SHALL pass through the dormant sleep and awaken screens before returning to idle.
 - **Shootout match**:

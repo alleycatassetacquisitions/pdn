@@ -37,7 +37,8 @@ public:
     void setOnDelivered(OnDelivered callback) { delivered = std::move(callback); }
 
     /** Stamps and queues exactly the wire shape selected by the command. */
-    uint8_t sendReliable(const uint8_t* mac, RegisteredMatchPacket& packet);
+    uint8_t sendReliable(const uint8_t* mac, RegisteredMatchPacket& packet,
+                         Resender::SendMode mode);
 
     /** Validates the frame shape before deduplication and dispatch. */
     bool deliverBytes(const uint8_t* from, const uint8_t* data, size_t length) override;

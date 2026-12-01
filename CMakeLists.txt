@@ -1,10 +1,8 @@
 cmake_minimum_required(VERSION 3.16.0)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# PDN_DEVICE arrives from board_build.cmake_extra_args in platformio.ini and is
-# the only per-environment channel into CMake. It names the project, which also
-# names esp_app_desc_t.project_name -- useful in a boot log, and better than
-# defaulting to whatever the checkout directory is called.
+# The PDN application name is the signed marker for the custody storage ABI.
+# PDN_DEVICE still selects source files independently of this name.
 if(NOT DEFINED PDN_DEVICE)
     message(FATAL_ERROR
         "PDN_DEVICE is not set. Add -DPDN_DEVICE=pdn or -DPDN_DEVICE=fdn to "
@@ -20,6 +18,7 @@ idf_build_set_property(COMPILE_OPTIONS "-DU8X8_WITH_USER_PTR" APPEND)
 
 if(PDN_DEVICE STREQUAL "pdn")
     set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;sdkconfig.defaults.pdn")
+    project(pdn-custody-v2)
+else()
+    project(${PDN_DEVICE})
 endif()
-
-project(${PDN_DEVICE})

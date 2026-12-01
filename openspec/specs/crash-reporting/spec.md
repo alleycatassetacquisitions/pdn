@@ -46,12 +46,12 @@ At boot, after non-volatile storage is initialized, the device SHALL inspect the
 - **THEN** no crash record is created and `crash_sequence_number` is unchanged
 
 #### Scenario: Panic with core dump records task, program counter, and cause zero
-- **WHEN** the device reboots from an `abort()` panic that wrote a core-dump summary with exception cause `0` (`IllegalInstruction`), program counter `0x42001234`, and task `"main"`
-- **THEN** a new crash record is persisted containing task `"main"`, program counter `0x42001234`, exception cause `0`, and the core-dump partition is erased
+- **WHEN** the preceding boot verified the core-dump partition was empty and then a panic writes a fresh summary with cause `0`, PC `0x42001234`, and task `"main"`
+- **THEN** the record includes those fields; the dump is erased only if the local record was committed
 
 #### Scenario: Task watchdog reset omits exception cause
-- **WHEN** the device reboots from a task-watchdog reset with a core-dump summary for task `"loopTask"` at program counter `0x42005678`
-- **THEN** the captured crash record includes task `"loopTask"` and program counter `0x42005678`, and omits the exception cause
+- **WHEN** the preceding boot verified the core-dump partition was empty and a task-watchdog reset writes a summary for task `"loopTask"` at PC `0x42005678`
+- **THEN** the record includes the task and PC but omits the exception cause
 
 ### Requirement: Bounded persistent ring buffer and sequence tracking
 
