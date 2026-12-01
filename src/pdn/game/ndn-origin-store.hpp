@@ -19,35 +19,38 @@ public:
         : storage(storage)
         , key(key) {}
 
-    /** Seals the pre-guard queue extent before admitting any new heads. */
-    bool initializeLane(SavedRecordKind kind, uint32_t legacyNewest) {
+    /** Validates a pending offer and seals the pre-guard extent before admitting new heads. */
+    bool initializeLane(SavedRecordKind kind, uint32_t legacyNewest, uint32_t savedMatch = 0) {
         NdnCustodyGuard::OfferReplicas replicas;
         const StorageReadResult result = NdnCustodyGuard::readOffer(storage, kind, replicas);
         if (result == StorageReadResult::ERROR) return false;
         if (result == StorageReadResult::FOUND) {
+            if (kind == SavedRecordKind::MATCH) {
+                if (!validateMatchOffer(replicas.latest, legacyNewest, savedMatch)) return false;
+            } else if (replicas.latest.number < replicas.latest.legacyNewest) {
+                uint32_t witness = 0;
+                uint32_t artifact = 0;
+                if (!readLegacyNumber(kind, witness) || !readArtifactNumber(kind, artifact) ||
+                    !validateLegacyOffer(replicas.latest, witness, artifact)) {
+                    return false;
+                }
+            }
             return replicas.committed() || replicas.latest.number != 0 ||
                    NdnCustodyGuard::writeOffer(storage, kind, replicas, replicas.latest);
         }
         uint32_t legacy = 0;
-        if (!readLegacyNumber(kind, legacy)) return false;
-        std::string persisted;
-        const StorageReadResult artifact =
-        storage.readString(NDN_MATCH_NAMESPACE, offerSlot(kind), persisted);
-        if (artifact == StorageReadResult::ERROR) return false;
-        uint32_t artifactNumber = 0;
-        if (artifact == StorageReadResult::FOUND) {
-            if (kind == SavedRecordKind::MATCH) {
-                NdnOrigin::MatchFrame frame{};
-                if (!decodeOffer(persisted, kind, frame)) return false;
-                artifactNumber = frame.getNumber();
-            } else {
-                NdnOrigin::CrashFrame frame{};
-                if (!decodeOffer(persisted, kind, frame)) return false;
-                artifactNumber = frame.getNumber();
-            }
+        uint32_t artifact = 0;
+        if (!readLegacyNumber(kind, legacy) || !readArtifactNumber(kind, artifact)) return false;
+        if (legacy != 0 || artifact != 0) {
+            LOG_E("NDN_ORIGIN", "Legacy offer lacks an exact intent; recovery required");
+            return false;
+        }
+        if (kind == SavedRecordKind::MATCH && savedMatch < legacyNewest) {
+            LOG_E("NDN_ORIGIN", "Cannot establish exact legacy match head; recovery required");
+            return false;
         }
         NdnCustodyGuard::Intent initial;
-        initial.legacyNewest = std::max({legacyNewest, legacy, artifactNumber});
+        initial.legacyNewest = legacyNewest;
         if (initial.legacyNewest == 0) {
             std::string legacyRoute;
             const StorageReadResult route =
@@ -64,15 +67,30 @@ public:
         return NdnCustodyGuard::writeOffer(storage, kind, replicas, initial);
     }
 
-    /** Reads the highest known offer so a missing pending crash cannot be skipped as a gap. */
-    bool readLatestOfferNumber(SavedRecordKind kind, uint32_t& number) {
+    /** Read-only admission check for a sealed match lane. */
+    bool canResumeMatch(uint32_t newest, uint32_t saved) {
         NdnCustodyGuard::OfferReplicas replicas;
-        if (NdnCustodyGuard::readOffer(storage, kind, replicas) != StorageReadResult::FOUND) {
+        if (NdnCustodyGuard::readOffer(storage, SavedRecordKind::MATCH, replicas) !=
+            StorageReadResult::FOUND ||
+            (!replicas.committed() && replicas.latest.number == 0)) {
+            LOG_E("NDN_ORIGIN", "Match offer guard is not ready");
             return false;
         }
+        return validateMatchOffer(replicas.latest, newest, saved);
+    }
+
+    /** Reads the latest crash offer and the sealed extent of the pre-guard crash ring. */
+    bool readCrashPendingBounds(uint32_t& protectedOffer, uint32_t& legacyNewest) {
+        NdnCustodyGuard::OfferReplicas replicas;
         uint32_t legacy = 0;
-        if (!readLegacyNumber(kind, legacy)) return false;
-        number = std::max(legacy, replicas.latest.number);
+        if (NdnCustodyGuard::readOffer(storage, SavedRecordKind::CRASH, replicas) !=
+            StorageReadResult::FOUND ||
+            !readLegacyNumber(SavedRecordKind::CRASH, legacy)) {
+            LOG_E("NDN_ORIGIN", "Cannot establish crash custody bounds");
+            return false;
+        }
+        protectedOffer = std::max(legacy, replicas.latest.number);
+        legacyNewest = replicas.latest.legacyNewest;
         return true;
     }
 
@@ -129,8 +147,12 @@ public:
                 frame.context.labelBigEndian[1] == static_cast<uint8_t>(identity.label) &&
                 std::memcmp(frame.context.originMac, origin, 6) == 0 &&
                 std::memcmp(frame.content, content, Size) == 0;
-                if (!sameContext || (number <= replicas.latest.legacyNewest &&
-                                     replicas.latest.number < number && legacy != number)) {
+                if (!sameContext) {
+                    LOG_E("NDN_ORIGIN", "Saved offer does not match pending context");
+                    return false;
+                }
+                if (number <= replicas.latest.legacyNewest && replicas.latest.number < number) {
+                    LOG_E("NDN_ORIGIN", "Legacy offer lacks an exact intent; recovery required");
                     return false;
                 }
                 return commitIntent(frame, kind, legacy, replicas);
@@ -189,6 +211,69 @@ private:
         storage.readUInt32String(NDN_MATCH_NAMESPACE, legacyIndex(kind), number);
         return result == StorageReadResult::NOT_FOUND ||
                (result == StorageReadResult::FOUND && number != 0);
+    }
+
+    bool validateMatchOffer(const NdnCustodyGuard::Intent& intent, uint32_t newest,
+                            uint32_t saved) {
+        constexpr SavedRecordKind KIND = SavedRecordKind::MATCH;
+        if (saved < intent.legacyNewest && intent.number <= saved) {
+            LOG_E("NDN_ORIGIN", "Cannot establish exact legacy match head; recovery required");
+            return false;
+        }
+        uint32_t witness = 0;
+        uint32_t artifact = 0;
+        if (!readLegacyNumber(KIND, witness)) return false;
+        if (intent.number > saved) {
+            if (!hasSignedDigest<NdnOrigin::MatchFrame>(KIND, intent.number,
+                                                        intent.digest.data())) {
+                LOG_E("NDN_ORIGIN", "Pending match is missing its exact signed artifact");
+                return false;
+            }
+            artifact = intent.number;
+        } else if (!readArtifactNumber(KIND, artifact)) {
+            return false;
+        }
+        if (!validateLegacyOffer(intent, witness, artifact)) return false;
+        if ((witness > saved && witness != artifact) || witness > newest || artifact > newest ||
+            (artifact > saved && artifact - saved != 1)) {
+            LOG_E("NDN_ORIGIN", "Retained offer does not fit the pending match head");
+            return false;
+        }
+        return true;
+    }
+
+    static bool validateLegacyOffer(const NdnCustodyGuard::Intent& intent, uint32_t witness,
+                                    uint32_t artifact) {
+        if ((witness > intent.number && witness <= intent.legacyNewest) ||
+            (artifact > intent.number && artifact <= intent.legacyNewest)) {
+            LOG_E("NDN_ORIGIN", "Legacy offer lacks an exact intent; recovery required");
+            return false;
+        }
+        return true;
+    }
+
+    bool readArtifactNumber(SavedRecordKind kind, uint32_t& number) {
+        std::string persisted;
+        const StorageReadResult result =
+        storage.readString(NDN_MATCH_NAMESPACE, offerSlot(kind), persisted);
+        if (result == StorageReadResult::NOT_FOUND) return true;
+        if (result == StorageReadResult::FOUND) {
+            if (kind == SavedRecordKind::MATCH) {
+                NdnOrigin::MatchFrame frame{};
+                if (decodeOffer(persisted, kind, frame)) {
+                    number = frame.getNumber();
+                    return true;
+                }
+            } else {
+                NdnOrigin::CrashFrame frame{};
+                if (decodeOffer(persisted, kind, frame)) {
+                    number = frame.getNumber();
+                    return true;
+                }
+            }
+        }
+        LOG_E("NDN_ORIGIN", "Cannot read retained offer artifact");
+        return false;
     }
 
     template <class Frame>

@@ -56,6 +56,9 @@ CrashLogger* crashLogger = nullptr;
 Esp32S3FirmwareStore* firmwareStore = nullptr;
 NdnRecordRelay* ndnRecordRelay = nullptr;
 bool custodyInitializationAttempted = false;
+static esp_err_t sharedNvsStatus = ESP_ERR_INVALID_STATE;
+static Esp32S3PrefsDriver::SharedNvsState sharedNvsState =
+Esp32S3PrefsDriver::SharedNvsState::UNREADABLE;
 MatchManager* matchManager = nullptr;
 ShootoutManager* shootoutManager = nullptr;
 
@@ -103,33 +106,24 @@ static bool canDispatchPacket(PktType type) {
 
 static void initializeNdnCustody() {
     custodyInitializationAttempted = true;
-    if (!storageDriver->openCustody()) {
+    if (!storageDriver->openCustody(sharedNvsStatus, sharedNvsState)) {
         LOG_E("NDN", "Custody unavailable; keeping local-only match storage");
         return;
     }
     auto* ndnMatches = new NdnMatchStore(*storageDriver);
     auto* ndnCrashes = new CrashRecordStore(*storageDriver, NDN_MATCH_NAMESPACE);
     auto* ndnOrigin = new NdnOriginStore(*storageDriver, OriginCheckin::deviceKey());
-    uint32_t newestMatch = 0;
-    uint32_t newestCrash = 0;
-    const bool matchQueueReady = ndnMatches->readNewest(newestMatch) &&
-                                 ndnOrigin->initializeLane(SavedRecordKind::MATCH, newestMatch);
-    const bool crashQueueReady = ndnCrashes->readNewest(newestCrash) &&
-                                 ndnOrigin->initializeLane(SavedRecordKind::CRASH, newestCrash);
-    if (!matchQueueReady || !crashQueueReady)
-        LOG_E("NDN", "Uncertain custody baseline; disabling the affected lane");
-    if (!matchQueueReady && !crashQueueReady) {
-        delete ndnOrigin;
-        delete ndnCrashes;
-        delete ndnMatches;
-        return;
-    }
-    if (matchQueueReady) matchManager->setNdnMatchStore(ndnMatches);
     static_assert(NDN_ALLOW_BOOTSTRAP == 0 || NDN_ALLOW_BOOTSTRAP == 1);
-    ndnRecordRelay =
-    new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes, *ndnOrigin,
-                       NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX, *storageDriver,
-                       NDN_ALLOW_BOOTSTRAP == 1, matchQueueReady, crashQueueReady);
+    ndnRecordRelay = new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes,
+                                        *ndnOrigin, NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX,
+                                        *storageDriver, NDN_ALLOW_BOOTSTRAP == 1);
+    if (NdnMatchStore* queue = ndnRecordRelay->getMatchAdmissionQueue()) {
+        matchManager->setNdnMatchStore(queue, []() {
+            OriginCheckin::Identity identity;
+            return ndnRecordRelay->canAdmitMatch() &&
+                   OriginCheckin::deviceKey().getIdentity(identity);
+        });
+    }
 }
 
 void setupEspNow(RemoteDebugManager* remoteDebugManager,
@@ -146,9 +140,10 @@ void setupEspNow(RemoteDebugManager* remoteDebugManager,
 static void setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
     // Preserve records on initialization failure; the radio uses RAM station settings.
-    const esp_err_t nvsStatus = nvs_flash_init();
-    if (nvsStatus != ESP_OK) {
-        ESP_LOGE("PDN", "nvs_flash_init failed: %s", esp_err_to_name(nvsStatus));
+    sharedNvsState = Esp32S3PrefsDriver::readSharedNvsState();
+    sharedNvsStatus = nvs_flash_init();
+    if (sharedNvsStatus != ESP_OK) {
+        ESP_LOGE("PDN", "nvs_flash_init failed: %s", esp_err_to_name(sharedNvsStatus));
     }
 
     // Construct drivers FIRST (before anything that might use logging or timers)
@@ -224,7 +219,7 @@ static void setup() {
     matchManager = gameContext.matchManager;
     shootoutManager = gameContext.shootoutManager;
     if (firmwareStore->canEnableCustody()) initializeNdnCustody();
-    if (nvsStatus == ESP_OK) crashLogger->capture(crashedBootUptimeMs);
+    if (sharedNvsStatus == ESP_OK) crashLogger->capture(crashedBootUptimeMs);
     peerCommsDriver->setSendGate(canDispatchPacket);
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
                                         pdn->getFirmwareUpdateManager(), playerProvider);

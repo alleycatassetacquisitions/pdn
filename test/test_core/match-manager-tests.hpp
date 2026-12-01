@@ -110,7 +110,7 @@ TEST_F(OfflineMatchQueueTests, demoUsesOnlyLegacyStore) {
     NativePrefsDriver pendingStorage("receipt-matches", {NDN_MATCH_NAMESPACE});
     NdnMatchStore pending(pendingStorage);
     matchManager->initialize(player, &storage);
-    matchManager->setNdnMatchStore(&pending);
+    matchManager->setNdnMatchStore(&pending, []() { return true; });
     setupMatchAsHunter();
     ASSERT_TRUE(matchManager->finalizeMatch());
     uint32_t number = 0;
@@ -123,7 +123,7 @@ TEST_F(OfflineMatchQueueTests, legacyGameplayStillCompletesWithARegisteredSucces
     NativePrefsDriver pendingStorage("receipt-matches", {NDN_MATCH_NAMESPACE});
     NdnMatchStore pending(pendingStorage);
     matchManager->initialize(player, &storage);
-    matchManager->setNdnMatchStore(&pending);
+    matchManager->setNdnMatchStore(&pending, []() { return true; });
     UUIDBytes hunter;
     ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunter));
     player->applyRegistrationProfile(hunter, "Hunter", Team{}, {});
@@ -196,9 +196,9 @@ public:
         bountyRdc.setPeerMac(SerialIdentifier::INPUT_JACK, hunterMac);
         bountyManager->setRemoteDeviceCoordinator(&bountyRdc);
         bountyManager->initialize(&bountyPlayer, &bountyStorage);
-        bountyManager->setNdnMatchStore(&bountyPending);
+        bountyManager->setNdnMatchStore(&bountyPending, []() { return true; });
         matchManager->initialize(player, &storage);
-        matchManager->setNdnMatchStore(&hunterPending);
+        matchManager->setNdnMatchStore(&hunterPending, []() { return true; });
         capture(device.mockPeerComms, hunterFrames);
         capture(bountyDevice.mockPeerComms, bountyFrames);
         ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunterId));

@@ -88,8 +88,10 @@ public:
         return true;
     }
 
-    /** Finds the oldest retained crash, without skipping an uncertain offered head. */
-    bool readPending(uint32_t& number, CrashRecord& record, uint32_t protectedOffer = 0) const {
+    /** Finds the oldest retained crash, skipping only proven gaps within the sealed legacy extent.
+     */
+    bool readPending(uint32_t& number, CrashRecord& record, uint32_t protectedOffer = 0,
+                     uint32_t legacyNewest = 0) const {
         uint32_t indexed = 0;
         uint32_t newest = 0;
         uint32_t saved = 0;
@@ -107,11 +109,11 @@ public:
                 record = stored;
                 return true;
             }
-            // Older firmware advanced seq even when writing a slot failed.
-            // Only an absent slot or the exact previous cycle is such a gap.
-            const bool gap = result == StorageReadResult::NOT_FOUND ||
-                             (result == StorageReadResult::FOUND && candidate > MAX_CRASH_ENTRIES &&
-                              stored.crashNumber == candidate - MAX_CRASH_ENTRIES);
+            // A missing key is not evidence of an old failed slot write: NVS
+            // can erase a damaged record during the read that discovers it.
+            const bool gap = candidate <= legacyNewest && candidate > MAX_CRASH_ENTRIES &&
+                             result == StorageReadResult::FOUND &&
+                             stored.crashNumber == candidate - MAX_CRASH_ENTRIES;
             if (!gap || candidate == protectedOffer) {
                 LOG_E("NDN_CRASH", "Cannot establish the oldest pending crash");
                 return false;
@@ -122,10 +124,10 @@ public:
     }
 
     /** Persists NDN custody separately from the historic HTTP sent mark. */
-    bool markNdnSaved(uint32_t number) {
+    bool markNdnSaved(uint32_t number, uint32_t legacyNewest = 0) {
         uint32_t pending = 0;
         CrashRecord record{};
-        if (!readPending(pending, record, number) || pending != number) return false;
+        if (!readPending(pending, record, number, legacyNewest) || pending != number) return false;
         const std::string value = std::to_string(number);
         if (storage.write(custodyNamespace, "ndnSaved", value) != value.size()) {
             LOG_E("NDN_CRASH", "Crash receipt mark write failed");
@@ -153,7 +155,9 @@ private:
                 newest = next;
                 return true;
             }
-            if (next > MAX_CRASH_ENTRIES && record.crashNumber == next - MAX_CRASH_ENTRIES) {
+            // A legacy write failure can leave more than one cycle of lag
+            // in this slot. That establishes no orphan, not a custody gap.
+            if (record.crashNumber < next && (next - record.crashNumber) % MAX_CRASH_ENTRIES == 0) {
                 return true;
             }
         }

@@ -68,3 +68,28 @@ TEST(CrashRecordStoreTests, recoversCrashAfterSequenceWriteFails) {
     EXPECT_EQ(second.timestamp, 2000u);
     EXPECT_EQ(afterBoot.getSentSequence(), 0u);
 }
+
+TEST(CrashRecordStoreTests, anUncertainNdnHeadDoesNotStopTheLocalRingFromRetainingNewCrashes) {
+    NativePrefsDriver storage("crash-retention", {CRASH_LOG_NAMESPACE, "custody"});
+    CrashRecordStore ring(storage, "custody");
+    CrashRecord record{};
+    for (uint32_t i = 1; i <= MAX_CRASH_ENTRIES; ++i) {
+        record.timestamp = i * 100;
+        ASSERT_TRUE(ring.append(record));
+    }
+    ASSERT_TRUE(storage.remove(CRASH_LOG_NAMESPACE, "rec_1"));
+    uint32_t pending = 0;
+    EXPECT_FALSE(ring.readPending(pending, record));
+    EXPECT_FALSE(ring.markNdnSaved(2));
+
+    record.timestamp = 1100;
+    ASSERT_TRUE(ring.append(record));
+    const CrashRecordStore afterBoot(storage, "custody");
+    EXPECT_EQ(afterBoot.getCrashSequence(), MAX_CRASH_ENTRIES + 1);
+    EXPECT_FALSE(afterBoot.readRecord(1, record));
+    ASSERT_TRUE(afterBoot.readRecord(MAX_CRASH_ENTRIES + 1, record));
+    EXPECT_EQ(record.timestamp, 1100u);
+    ASSERT_TRUE(afterBoot.readPending(pending, record));
+    EXPECT_EQ(pending, 2u);
+    EXPECT_EQ(storage.read("custody", "ndnSaved", ""), "");
+}

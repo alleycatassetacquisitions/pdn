@@ -9,13 +9,13 @@
 #include <esp_task_wdt.h>
 #include <spi_flash_mmap.h>
 
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <tuple>
 
 #include "device/drivers/driver-interface.hpp"
+#include "device/drivers/esp32-s3/esp32-s3-custody-gates.hpp"
 #include "device/drivers/logger.hpp"
 #include "utils/simple-timer.hpp"
 
@@ -186,11 +186,6 @@ public:
 private:
     enum class ImageConfirmation { UNKNOWN, PENDING, CONFIRMED, FAILED };
 
-    static bool isErased(const void* data, size_t size) {
-        const uint8_t* bytes = static_cast<const uint8_t*>(data);
-        return std::all_of(bytes, bytes + size, [](uint8_t value) { return value == 0xff; });
-    }
-
     ImageConfirmation readImageConfirmation() const {
         const esp_partition_t* data =
         esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
@@ -201,7 +196,7 @@ private:
             ESP_OK) {
             return ImageConfirmation::UNKNOWN;
         }
-        if (isErased(selectors, sizeof(selectors))) {
+        if (Esp32S3Custody::isErased(selectors, sizeof(selectors))) {
             // IDF tries factory first, then ota_0 on a newly provisioned table.
             const esp_partition_t* initial = esp_partition_find_first(
             ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
@@ -225,32 +220,18 @@ private:
         return ImageConfirmation::UNKNOWN;
     }
 
-    static bool hasCustodyFormat(const esp_app_desc_t& descriptor) {
-        constexpr char PROJECT[] = "pdn-custody-v2";
-        return std::memcmp(descriptor.project_name, PROJECT, sizeof(PROJECT)) == 0;
-    }
-
     bool hasCompatibleFallbacks() const {
-        esp_partition_iterator_t iterator =
-        esp_partition_find(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr);
-        while (iterator != nullptr) {
-            const esp_partition_t* partition = esp_partition_get(iterator);
-            if (partition != runningPartition) {
-                esp_image_header_t header;
-                esp_app_desc_t descriptor;
-                const bool knownEmpty =
-                esp_partition_read(partition, 0, &header, sizeof(header)) == ESP_OK &&
-                isErased(&header, sizeof(header));
-                if (!knownEmpty &&
-                    (esp_ota_get_partition_description(partition, &descriptor) != ESP_OK ||
-                     !hasCustodyFormat(descriptor))) {
-                    esp_partition_iterator_release(iterator);
-                    return false;
-                }
-            }
-            iterator = esp_partition_next(iterator);
-        }
-        return runningPartition != nullptr;
+        return Esp32S3Custody::inventoryFallbacks(
+        esp_partition_find(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr),
+        runningPartition, esp_partition_get, esp_partition_next, esp_partition_iterator_release,
+        [](const esp_partition_t* partition) {
+            esp_image_header_t header;
+            if (esp_partition_read(partition, 0, &header, sizeof(header)) != ESP_OK) return false;
+            if (Esp32S3Custody::isErased(&header, sizeof(header))) return true;
+            esp_app_desc_t descriptor;
+            return esp_ota_get_partition_description(partition, &descriptor) == ESP_OK &&
+                   Esp32S3Custody::hasCustodyFormat(descriptor.project_name);
+        });
     }
 
     // The bootloader checks no signature and falls back to any loadable slot,
@@ -260,7 +241,8 @@ private:
     static constexpr size_t APP_DESC_OFFSET = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
 
     static bool isNewer(const esp_app_desc_t& candidate) {
-        return candidate.magic_word == ESP_APP_DESC_MAGIC_WORD && hasCustodyFormat(candidate) &&
+        return candidate.magic_word == ESP_APP_DESC_MAGIC_WORD &&
+               Esp32S3Custody::hasCustodyFormat(candidate.project_name) &&
                builtAfter(candidate, *esp_app_get_description());
     }
 

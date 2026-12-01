@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstdio>
 
 #include "device/drivers/logger.hpp"
@@ -20,21 +22,18 @@ public:
     bool append(const NdnMatchRecord& record) {
         Queue queue{};
         if (!readQueue(queue)) return false;
-        NdnCustodyGuard::OfferReplicas replicas;
-        const StorageReadResult guard =
-        NdnCustodyGuard::readOffer(storage, SavedRecordKind::MATCH, replicas);
-        if (guard == StorageReadResult::ERROR ||
-            (guard == StorageReadResult::FOUND &&
-             queue.newest < std::max(replicas.latest.number, replicas.latest.legacyNewest))) {
-            LOG_E("NDN_MATCH", "Cannot append behind retained custody intent");
-            return false;
-        }
         if (queue.newest == UINT32_MAX || queue.newest - queue.saved >= CAPACITY) {
             LOG_E("NDN_MATCH", "Match queue cannot accept another record");
             return false;
         }
-        if (queue.newest != queue.indexed && !writeIndex("seq", queue.newest)) return false;
+        // Seal a legacy orphan before repairing its index. A new reservation
+        // is not recoverable unless the exact new payload also survives.
+        if (queue.newest != queue.indexed && ((!queue.hasReservation && !reserve(queue.newest)) ||
+                                              !writeIndex("seq", queue.newest))) {
+            return false;
+        }
         const uint32_t number = queue.newest + 1;
+        if (!reserve(number)) return false;
         uint8_t bytes[sizeof(number) + sizeof(record)];
         std::memcpy(bytes, &number, sizeof(number));
         std::memcpy(bytes + sizeof(number), &record, sizeof(record));
@@ -54,11 +53,12 @@ public:
         return true;
     }
 
-    /** Returns the known queue extent, distinguishing recovery failure from an empty queue. */
-    bool readNewest(uint32_t& number) {
+    /** Returns the known queue extent and optionally the receipt mark, or reports read failure. */
+    bool readNewest(uint32_t& number, uint32_t* saved = nullptr) {
         Queue queue{};
         if (!readQueue(queue)) return false;
         number = queue.newest;
+        if (saved != nullptr) *saved = queue.saved;
         return true;
     }
 
@@ -78,18 +78,26 @@ public:
         if (!readQueue(queue) || queue.saved == queue.newest || number != queue.saved + 1) {
             return false;
         }
-        return writeIndex("saved", number);
+        return (queue.hasReservation || reserve(queue.newest)) && writeIndex("saved", number);
     }
 
 private:
+    static constexpr std::array<const char*, 2> RESERVATION_KEYS{"queue_a", "queue_b"};
+
     struct Queue {
         uint32_t indexed = 0;
         uint32_t newest = 0;
         uint32_t saved = 0;
+        bool hasReservation = false;
     };
 
     bool readQueue(Queue& queue, NdnMatchRecord* head = nullptr) {
-        if (!readIndex("seq", queue.indexed) || !readIndex("saved", queue.saved)) return false;
+        uint32_t reserved = 0;
+        if (!readReservation(reserved) || !readIndex("seq", queue.indexed) ||
+            !readIndex("saved", queue.saved)) {
+            return false;
+        }
+        queue.hasReservation = reserved != 0;
 
         queue.newest = queue.indexed;
         const uint32_t orphan = queue.indexed == UINT32_MAX ? 0 : queue.indexed + 1;
@@ -114,8 +122,56 @@ private:
             }
             if (number == orphan) queue.newest = orphan;
         }
-        if (queue.saved > queue.newest || queue.newest - queue.saved > CAPACITY) {
-            LOG_E("NDN_MATCH", "Inconsistent match sequence and receipt index");
+        if ((queue.hasReservation && queue.newest != reserved) || queue.saved > queue.newest ||
+            queue.newest - queue.saved > CAPACITY) {
+            LOG_E("NDN_MATCH", "Inconsistent match reservation, sequence or receipt index");
+            return false;
+        }
+        NdnCustodyGuard::OfferReplicas replicas;
+        const StorageReadResult guard =
+        NdnCustodyGuard::readOffer(storage, SavedRecordKind::MATCH, replicas);
+        if (guard == StorageReadResult::ERROR ||
+            (guard == StorageReadResult::FOUND &&
+             queue.newest < std::max(replicas.latest.number, replicas.latest.legacyNewest))) {
+            LOG_E("NDN_MATCH", "Queue extent does not cover retained custody intent");
+            return false;
+        }
+        return true;
+    }
+
+    bool readReservation(uint32_t& reserved) {
+        std::string payload;
+        uint32_t copies[2]{};
+        for (size_t i = 0; i < RESERVATION_KEYS.size(); ++i) {
+            const StorageReadResult result =
+            NdnCustodyGuard::read(storage, RESERVATION_KEYS[i], payload);
+            if (result == StorageReadResult::NOT_FOUND) continue;
+            if (result != StorageReadResult::FOUND) {
+                LOG_E("NDN_MATCH", "Cannot read match reservation");
+                return false;
+            }
+            const char* end = payload.data() + payload.size();
+            const std::from_chars_result parsed = std::from_chars(payload.data(), end, copies[i]);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || payload.front() == '0') {
+                LOG_E("NDN_MATCH", "Invalid match reservation");
+                return false;
+            }
+        }
+        if (copies[0] != copies[1]) {
+            LOG_E("NDN_MATCH", "Incomplete match reservation; recovery required");
+            return false;
+        }
+        reserved = copies[0];
+        return true;
+    }
+
+    bool reserve(uint32_t number) {
+        const std::string payload = std::to_string(number);
+        uint32_t verified = 0;
+        if (!NdnCustodyGuard::write(storage, RESERVATION_KEYS[0], payload) ||
+            !NdnCustodyGuard::write(storage, RESERVATION_KEYS[1], payload) ||
+            !readReservation(verified) || verified != number) {
+            LOG_E("NDN_MATCH", "Could not commit both match reservation copies");
             return false;
         }
         return true;

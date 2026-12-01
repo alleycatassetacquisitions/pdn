@@ -228,9 +228,14 @@ protected:
         /** Keeps match and crash marks in separate in-memory namespaces. */
         MarkStorage()
             : NativePrefsDriver("receipt-storage", {NDN_MATCH_NAMESPACE, CRASH_LOG_NAMESPACE}) {}
-        /** Fails one selected read without removing or changing the key. */
+        /** Can model the IDF read that reports CRC failure and erases the affected key. */
         StorageReadResult readString(const std::string& area, const std::string& key,
                                      std::string& value) override {
+            if (key == eraseOnRead) {
+                eraseOnRead.clear();
+                if (!remove(area, key)) ADD_FAILURE() << "Expected corrupt key to exist";
+                return StorageReadResult::ERROR;
+            }
             if (key == failNextRead) {
                 failNextRead.clear();
                 return StorageReadResult::ERROR;
@@ -241,6 +246,7 @@ protected:
         /** Models a full shared partition and independent custody write failures. */
         size_t write(const std::string& area, const std::string& key,
                      const std::string& value) override {
+            ++writeAttempts;
             if (area == CRASH_LOG_NAMESPACE && sharedFull) return 0;
             if (area == NDN_MATCH_NAMESPACE && key == "seq" && rejectIndex) return 0;
             if (area == NDN_MATCH_NAMESPACE && key == rejectWrite) return 0;
@@ -253,9 +259,11 @@ protected:
         bool rejectMark = false;
         bool rejectIndex = false;
         bool sharedFull = false;
+        std::string eraseOnRead;
         std::string failNextRead;
         std::string rejectWrite;
         unsigned markAttempts = 0;
+        unsigned writeAttempts = 0;
     } storage;
 
     void SetUp() override {
@@ -275,6 +283,13 @@ protected:
     void TearDown() override {
         NativePeerBroker::getInstance().deliverPackets();
         SimpleTimer::setPlatformClock(nullptr);
+    }
+
+    void pinRoute(StorageInterface& storage) {
+        const std::string route =
+        std::string(EVENT_ID) + ReceiptTestSigner::hex(ndn.getMacAddress(), 6) + signer.publicHex();
+        ASSERT_TRUE(NdnCustodyGuard::write(storage, "route_a", route));
+        ASSERT_TRUE(NdnCustodyGuard::write(storage, "route_b", route));
     }
 
     static void collectMatch(const uint8_t*, const uint8_t* data, size_t size, void* self) {
@@ -367,6 +382,7 @@ TEST_F(NdnReceiptTests, onlySignedExactReceiptFreesOneSlotAcrossRestart) {
         deliver();
         EXPECT_EQ(matchOffers, 0u);
     }
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     const std::string key = signer.publicHex();
     NdnSavedReceipt saved{};
     NdnOrigin::MatchFrame original{};
@@ -491,6 +507,7 @@ TEST_F(NdnReceiptTests, onlySignedExactReceiptFreesOneSlotAcrossRestart) {
 TEST_F(NdnReceiptTests, sameNumberAndPayloadWithFreshObjectCannotConsumeOldReceipt) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
     const NdnMatchRecord record = matchRecord();
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     const std::string mac = ReceiptTestSigner::hex(ndn.getMacAddress(), 6);
     NdnSavedReceipt stale{};
     NdnOrigin::MatchFrame original{};
@@ -506,6 +523,7 @@ TEST_F(NdnReceiptTests, sameNumberAndPayloadWithFreshObjectCannotConsumeOldRecei
         ASSERT_EQ(stale.kind, static_cast<uint8_t>(SavedRecordKind::MATCH));
     }
     MarkStorage fresh;
+    ASSERT_NO_FATAL_FAILURE(pinRoute(fresh));
     NdnMatchStore resetQueue(fresh);
     NdnOriginStore origin(fresh, originKey);
     ASSERT_TRUE(origin.initializeLane(SavedRecordKind::MATCH, 0));
@@ -523,6 +541,7 @@ TEST_F(NdnReceiptTests, sameNumberAndPayloadWithFreshObjectCannotConsumeOldRecei
 
 TEST_F(NdnReceiptTests, crashUsesRetainedCodecAndIndependentDurableMark) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     CrashRecord crash{};
     crash.timestamp = 380;
     crash.resetReason = 4;
@@ -612,8 +631,97 @@ TEST_F(NdnReceiptTests, unreadableOrphanDoesNotGetReplacedAfterReboot) {
     }
 }
 
+TEST_F(NdnReceiptTests, crcErasureCannotTurnAReservedOrphanIntoAFreeMatchSlot) {
+    const NdnMatchRecord record = matchRecord();
+    storage.rejectIndex = true;
+    ASSERT_TRUE(matches.append(record));
+    storage.rejectIndex = false;
+    ASSERT_EQ(storage.read(NDN_MATCH_NAMESPACE, "seq", ""), "");
+
+    const unsigned writes = storage.writeAttempts;
+    storage.eraseOnRead = "m_0";
+    EXPECT_FALSE(matches.append(record));
+    NdnMatchStore afterBoot(storage);
+    uint32_t newest = 0;
+    NdnMatchRecord pending{};
+    EXPECT_FALSE(afterBoot.readNewest(newest));
+    EXPECT_FALSE(afterBoot.readPending(newest, pending));
+    EXPECT_FALSE(afterBoot.append(record));
+    EXPECT_FALSE(afterBoot.markSaved(1));
+    EXPECT_EQ(storage.writeAttempts, writes);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "m_0", ""), "");
+}
+
+TEST_F(NdnReceiptTests, onePageLossBeforeFirstOfferCannotEmptyTheMatchQueue) {
+    const NdnMatchRecord record = matchRecord();
+    ASSERT_TRUE(matches.append(record));
+    // The payload and compatibility index could share a page with one
+    // reservation, but the page-majority reservation copies cannot share it.
+    for (const char* key : {"m_0", "seq", "queue_b"}) {
+        ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, key));
+    }
+    std::string surviving;
+    ASSERT_EQ(NdnCustodyGuard::read(storage, "queue_a", surviving), StorageReadResult::FOUND);
+    ASSERT_EQ(surviving, "1");
+    ASSERT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_match", ""), "");
+
+    const unsigned writes = storage.writeAttempts;
+    NdnMatchStore afterBoot(storage);
+    uint32_t newest = 0;
+    EXPECT_FALSE(afterBoot.readNewest(newest));
+    EXPECT_FALSE(afterBoot.append(record));
+    EXPECT_EQ(storage.writeAttempts, writes);
+}
+
+TEST_F(NdnReceiptTests, interruptedMatchReservationCannotDisplaceThePreviousHead) {
+    const NdnMatchRecord record = matchRecord();
+    ASSERT_TRUE(matches.append(record));
+    const std::string first = storage.read(NDN_MATCH_NAMESPACE, "m_0", "");
+    storage.rejectWrite = "queue_b";
+    EXPECT_FALSE(matches.append(record));
+    storage.rejectWrite.clear();
+    std::string reservation;
+    ASSERT_EQ(NdnCustodyGuard::read(storage, "queue_a", reservation), StorageReadResult::FOUND);
+    EXPECT_EQ(reservation, "2");
+    ASSERT_EQ(NdnCustodyGuard::read(storage, "queue_b", reservation), StorageReadResult::FOUND);
+    EXPECT_EQ(reservation, "1");
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "m_1", ""), "");
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "seq", ""), "1");
+
+    const unsigned writes = storage.writeAttempts;
+    NdnMatchStore afterBoot(storage);
+    uint32_t pending = 0;
+    NdnMatchRecord head{};
+    EXPECT_FALSE(afterBoot.readPending(pending, head));
+    EXPECT_FALSE(afterBoot.append(record));
+    EXPECT_FALSE(afterBoot.markSaved(1));
+    EXPECT_EQ(storage.writeAttempts, writes);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "m_0", ""), first);
+}
+
+TEST_F(NdnReceiptTests, reservationWithoutACommittedPayloadBlocksTheQueueAcrossRestart) {
+    const NdnMatchRecord record = matchRecord();
+    storage.rejectWrite = "m_0";
+    EXPECT_FALSE(matches.append(record));
+    storage.rejectWrite.clear();
+    std::string reservation;
+    for (const char* key : {"queue_a", "queue_b"}) {
+        ASSERT_EQ(NdnCustodyGuard::read(storage, key, reservation), StorageReadResult::FOUND);
+        EXPECT_EQ(reservation, "1");
+    }
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "seq", ""), "");
+
+    const unsigned writes = storage.writeAttempts;
+    NdnMatchStore afterBoot(storage);
+    uint32_t newest = 0;
+    EXPECT_FALSE(afterBoot.readNewest(newest));
+    EXPECT_FALSE(afterBoot.append(record));
+    EXPECT_EQ(storage.writeAttempts, writes);
+}
+
 TEST_F(NdnReceiptTests, unreadableSignedOfferIsReopenedExactlyWithPinnedRoute) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     const NdnMatchRecord record = matchRecord();
     ASSERT_TRUE(matches.append(record));
     ASSERT_TRUE(matches.append(record));
@@ -685,6 +793,7 @@ TEST_F(NdnReceiptTests, missingWitnessedOfferIsNotRecreated) {
 
 TEST_F(NdnReceiptTests, survivingRouteCopyKeepsOriginalPinAfterSectorLoss) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     ASSERT_TRUE(matches.append(matchRecord()));
     const std::string mac = ReceiptTestSigner::hex(ndn.getMacAddress(), 6);
     NdnSavedReceipt saved{};
@@ -715,6 +824,7 @@ TEST_F(NdnReceiptTests, survivingRouteCopyKeepsOriginalPinAfterSectorLoss) {
 
 TEST_F(NdnReceiptTests, losingOfferSectorCannotRecreateOrReleaseEitherLane) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     ASSERT_TRUE(matches.append(matchRecord()));
     CrashRecord crash{};
     ASSERT_TRUE(crashes.append(crash));
@@ -747,6 +857,13 @@ TEST_F(NdnReceiptTests, losingOfferSectorCannotRecreateOrReleaseEitherLane) {
     }
 
     NdnOriginStore reopened(storage, originKey);
+    uint32_t newest = 0;
+    uint32_t saved = 0;
+    ASSERT_TRUE(matches.readNewest(newest, &saved));
+    const unsigned writes = storage.writeAttempts;
+    EXPECT_FALSE(reopened.canResumeMatch(newest, saved));
+    EXPECT_FALSE(reopened.initializeLane(SavedRecordKind::MATCH, newest, saved));
+    EXPECT_EQ(storage.writeAttempts, writes);
     NdnRecordRelay afterBoot(radio, matches, crashes, reopened, "", "", "", storage);
     afterBoot.sync(false);
     deliver();
@@ -782,6 +899,7 @@ TEST_F(NdnReceiptTests, survivingIntentPreventsQueueHeadNumberReuseAfterSectorLo
 
 TEST_F(NdnReceiptTests, interruptedIntentCommitReopensOnlyTheExactArtifact) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     ASSERT_TRUE(matches.append(matchRecord()));
     storage.rejectWrite = "guard_match_b";
     NdnOriginStore origin(storage, originKey);
@@ -808,8 +926,47 @@ TEST_F(NdnReceiptTests, interruptedIntentCommitReopensOnlyTheExactArtifact) {
     EXPECT_EQ(storage.markAttempts, 1u);
 }
 
+TEST_F(NdnReceiptTests, aReceiptedOfferDoesNotBlockExactRecoveryOfTheNextCurrentArtifact) {
+    ASSERT_NO_FATAL_FAILURE(checkIn());
+    const NdnMatchRecord record = matchRecord();
+    ASSERT_TRUE(matches.append(record));
+    ASSERT_TRUE(matches.append(record));
+    uint8_t content[sizeof(record)];
+    std::memcpy(content, &record, sizeof(record));
+    NdnOriginStore origin(storage, originKey);
+    NdnOrigin::MatchFrame first{};
+    ASSERT_TRUE(
+    origin.prepare(first, SavedRecordKind::MATCH, 1, event, pdn.getMacAddress(), content));
+    ASSERT_TRUE(matches.markSaved(1));
+
+    NdnOrigin::MatchFrame interrupted{};
+    storage.rejectWrite = "offer_m_seq";
+    EXPECT_FALSE(
+    origin.prepare(interrupted, SavedRecordKind::MATCH, 2, event, pdn.getMacAddress(), content));
+    storage.rejectWrite.clear();
+    const std::string artifact = storage.read(NDN_MATCH_NAMESPACE, "offer_match", "");
+    ASSERT_EQ(artifact,
+              ReceiptTestSigner::hex(interrupted.canonicalBytes(), interrupted.SIGNED_SIZE));
+
+    NdnMatchStore afterBoot(storage);
+    NdnOriginStore reopened(storage, originKey);
+    uint32_t newest = 0;
+    uint32_t saved = 0;
+    ASSERT_TRUE(afterBoot.readNewest(newest, &saved));
+    const unsigned writes = storage.writeAttempts;
+    ASSERT_TRUE(reopened.canResumeMatch(newest, saved));
+    ASSERT_TRUE(reopened.initializeLane(SavedRecordKind::MATCH, newest, saved));
+    EXPECT_EQ(storage.writeAttempts, writes);
+    NdnOrigin::MatchFrame exact{};
+    ASSERT_TRUE(
+    reopened.prepare(exact, SavedRecordKind::MATCH, 2, event, pdn.getMacAddress(), content));
+    EXPECT_EQ(ReceiptTestSigner::hex(exact.canonicalBytes(), exact.SIGNED_SIZE), artifact);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_match", ""), artifact);
+}
+
 TEST_F(NdnReceiptTests, receiptCannotRetireAnOfferWhosePersistedBytesChangedAfterSend) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     ASSERT_TRUE(matches.append(matchRecord()));
     NdnOriginStore origin(storage, originKey);
     NdnRecordRelay relay(radio, matches, crashes, origin, EVENT_ID,
@@ -835,7 +992,7 @@ TEST_F(NdnReceiptTests, receiptCannotRetireAnOfferWhosePersistedBytesChangedAfte
     EXPECT_EQ(number, 1u);
 }
 
-TEST_F(NdnReceiptTests, migrationReopensAnIntactOldOfferButCannotRecreateAnAmbiguousHead) {
+TEST_F(NdnReceiptTests, migrationDoesNotAdoptUnguardedOffersOrRecreateAmbiguousHeads) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
     const NdnMatchRecord record = matchRecord();
     ASSERT_TRUE(matches.append(record));
@@ -854,7 +1011,7 @@ TEST_F(NdnReceiptTests, migrationReopensAnIntactOldOfferButCannotRecreateAnAmbig
     ASSERT_TRUE(
     source.prepare(lost, SavedRecordKind::CRASH, 1, event, pdn.getMacAddress(), crashContent));
     for (const char* key : {"guard_match_a", "guard_match_b", "guard_crash_a", "guard_crash_b",
-                            "offer_crash", "offer_c_seq"}) {
+                            "offer_crash", "offer_c_seq", "queue_a", "queue_b"}) {
         ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, key));
     }
 
@@ -863,48 +1020,150 @@ TEST_F(NdnReceiptTests, migrationReopensAnIntactOldOfferButCannotRecreateAnAmbig
     uint32_t newest = 0;
     NdnOriginStore migrated(storage, originKey);
     ASSERT_TRUE(matches.readNewest(newest));
-    ASSERT_TRUE(migrated.initializeLane(SavedRecordKind::MATCH, newest));
+    const unsigned writes = storage.writeAttempts;
+    EXPECT_FALSE(migrated.initializeLane(SavedRecordKind::MATCH, newest));
+    EXPECT_EQ(storage.writeAttempts, writes);
     ASSERT_TRUE(crashes.readNewest(newest));
     ASSERT_TRUE(migrated.initializeLane(SavedRecordKind::CRASH, newest));
-    const std::string mac = ReceiptTestSigner::hex(ndn.getMacAddress(), 6);
-    const std::string route = std::string(EVENT_ID) + mac + signer.publicHex();
-    ASSERT_EQ(storage.write(NDN_MATCH_NAMESPACE, "route_v1", route), route.size());
-    ASSERT_EQ(storage.write(NDN_MATCH_NAMESPACE, "route_set", "1"), 1u);
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     NdnRecordRelay relay(radio, matches, crashes, migrated, "", "", "", storage);
     relay.sync(false);
     deliver();
-    ASSERT_EQ(matchOffers, 1u);
-    EXPECT_EQ(
-    std::memcmp(matchFrame.canonicalBytes(), original.canonicalBytes(), original.SIGNED_SIZE), 0);
+    EXPECT_EQ(matchOffers, 0u);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_match", ""),
+              ReceiptTestSigner::hex(original.canonicalBytes(), original.SIGNED_SIZE));
     EXPECT_EQ(crashOffers, 0u);
     EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_crash", ""), "");
 }
 
-TEST_F(NdnReceiptTests, crashSkipsDefiniteLegacyGapsButNotAnUncertainOrOfferedHead) {
+TEST_F(NdnReceiptTests, legacyWitnessMismatchRequiresSupervisedExactRecovery) {
+    ASSERT_NO_FATAL_FAILURE(checkIn());
+    const NdnMatchRecord record = matchRecord();
+    ASSERT_TRUE(matches.append(record));
+    ASSERT_TRUE(matches.append(record));
+    ASSERT_TRUE(matches.markSaved(1));
+    uint8_t content[sizeof(record)];
+    std::memcpy(content, &record, sizeof(record));
+    NdnOriginStore source(storage, originKey);
+    NdnOrigin::MatchFrame original{};
+    ASSERT_TRUE(
+    source.prepare(original, SavedRecordKind::MATCH, 2, event, pdn.getMacAddress(), content));
+    const std::string artifact = storage.read(NDN_MATCH_NAMESPACE, "offer_match", "");
+    for (const char* key : {"guard_match_a", "guard_match_b", "offer_m_seq"}) {
+        ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, key));
+    }
+
+    NdnOriginStore reopened(storage, originKey);
+    NdnOrigin::MatchFrame exact{};
+    const unsigned missingWitnessWrites = storage.writeAttempts;
+    storage.failNextRead = "offer_match";
+    EXPECT_FALSE(reopened.initializeLane(SavedRecordKind::MATCH, 2));
+    EXPECT_FALSE(reopened.initializeLane(SavedRecordKind::MATCH, 2));
+    EXPECT_FALSE(
+    reopened.prepare(exact, SavedRecordKind::MATCH, 2, event, pdn.getMacAddress(), content));
+    EXPECT_EQ(storage.writeAttempts, missingWitnessWrites);
+
+    ASSERT_EQ(storage.write(NDN_MATCH_NAMESPACE, "offer_m_seq", "1"), 1u);
+    const unsigned staleWitnessWrites = storage.writeAttempts;
+    EXPECT_FALSE(reopened.initializeLane(SavedRecordKind::MATCH, 2));
+    EXPECT_EQ(storage.writeAttempts, staleWitnessWrites);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_match", ""), artifact);
+
+    // A witness number alone still cannot prove the exact legacy artifact.
+    ASSERT_TRUE(verifyOrigin(original));
+    ASSERT_EQ(storage.write(NDN_MATCH_NAMESPACE, "offer_m_seq", "2"), 1u);
+    const unsigned matchingWitnessWrites = storage.writeAttempts;
+    EXPECT_FALSE(reopened.initializeLane(SavedRecordKind::MATCH, 2));
+    EXPECT_EQ(storage.writeAttempts, matchingWitnessWrites);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_match", ""), artifact);
+
+    // Model the result of supervised reconciliation: the verified original's
+    // digest and previously staffed route are both restored out of band.
+    NdnCustodyGuard::Intent recovered;
+    recovered.legacyNewest = 2;
+    recovered.number = 2;
+    ASSERT_EQ(
+    mbedtls_sha256(original.canonicalBytes(), original.SIGNED_SIZE, recovered.digest.data(), 0), 0);
+    ASSERT_TRUE(NdnCustodyGuard::writeOffer(storage, SavedRecordKind::MATCH, {}, recovered));
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
+    NdnRecordRelay relay(radio, matches, crashes, reopened, "", "", "", storage);
+    relay.sync(false);
+    deliver();
+    ASSERT_EQ(matchOffers, 1u);
+    EXPECT_EQ(ReceiptTestSigner::hex(matchFrame.canonicalBytes(), matchFrame.SIGNED_SIZE),
+              artifact);
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "offer_match", ""), artifact);
+}
+
+TEST_F(NdnReceiptTests, crashSkipsOnlyAnExactUnprotectedGapInsideTheSealedLegacyExtent) {
+    ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, "guard_crash_a"));
+    ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, "guard_crash_b"));
     CrashRecord crash{};
-    for (int i = 0; i < 22; ++i)
+    for (int i = 0; i < 22; ++i) {
         ASSERT_TRUE(crashes.append(crash));
-    ASSERT_TRUE(storage.remove(CRASH_LOG_NAMESPACE, "rec_3"));
-    const std::string previous = R"({"id":4})";
-    ASSERT_EQ(storage.write(CRASH_LOG_NAMESPACE, "rec_4", previous), previous.size());
-    // The seq written by the old firmware still includes both missing captures.
+    }
+    NdnOriginStore origin(storage, originKey);
+    ASSERT_TRUE(origin.initializeLane(SavedRecordKind::CRASH, 22));
+    uint32_t protectedOffer = 0;
+    uint32_t legacyNewest = 0;
+    ASSERT_TRUE(origin.readCrashPendingBounds(protectedOffer, legacyNewest));
+
     uint32_t number = 0;
+    ASSERT_TRUE(storage.remove(CRASH_LOG_NAMESPACE, "rec_3"));
+    EXPECT_FALSE(crashes.readPending(number, crash, protectedOffer, legacyNewest));
+    EXPECT_FALSE(crashes.markNdnSaved(14, legacyNewest));
+
+    const std::string previous = R"({"id":3})";
+    ASSERT_EQ(storage.write(CRASH_LOG_NAMESPACE, "rec_3", previous), previous.size());
+    EXPECT_FALSE(crashes.readPending(number, crash, 13, legacyNewest));
+    EXPECT_FALSE(crashes.readPending(number, crash, protectedOffer));
+    ASSERT_TRUE(crashes.readPending(number, crash, protectedOffer, legacyNewest));
+    EXPECT_EQ(number, 14u);
     storage.failNextRead = "rec_3";
-    EXPECT_FALSE(crashes.readPending(number, crash));
-    EXPECT_FALSE(crashes.readPending(number, crash, 13));
-    EXPECT_FALSE(crashes.readPending(number, crash, 14));
+    EXPECT_FALSE(crashes.markNdnSaved(14, legacyNewest));
+    EXPECT_FALSE(crashes.markNdnSaved(15, legacyNewest));
+    EXPECT_TRUE(crashes.markNdnSaved(14, legacyNewest));
     ASSERT_TRUE(crashes.readPending(number, crash));
     EXPECT_EQ(number, 15u);
-    storage.failNextRead = "rec_4";
-    EXPECT_FALSE(crashes.markNdnSaved(15));
-    EXPECT_FALSE(crashes.markNdnSaved(16));
-    EXPECT_TRUE(crashes.markNdnSaved(15));
-    ASSERT_TRUE(crashes.readPending(number, crash));
-    EXPECT_EQ(number, 16u);
+}
+
+TEST_F(NdnReceiptTests, crashCutoffCannotExpandAfterCrcErasureAndReset) {
+    ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, "guard_crash_a"));
+    ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, "guard_crash_b"));
+    CrashRecord crash{};
+    for (int i = 0; i < 12; ++i) {
+        ASSERT_TRUE(crashes.append(crash));
+    }
+    NdnOriginStore origin(storage, originKey);
+    ASSERT_TRUE(origin.initializeLane(SavedRecordKind::CRASH, 12));
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(crashes.append(crash));
+    }
+    storage.eraseOnRead = "rec_3";
+    EXPECT_FALSE(crashes.markNdnSaved(14, 12));
+
+    CrashRecordStore afterBoot(storage, NDN_MATCH_NAMESPACE);
+    NdnOriginStore reopened(storage, originKey);
+    uint32_t newest = 0;
+    ASSERT_TRUE(afterBoot.readNewest(newest));
+    ASSERT_EQ(newest, 22u);
+    ASSERT_TRUE(reopened.initializeLane(SavedRecordKind::CRASH, newest));
+    uint32_t protectedOffer = 0;
+    uint32_t legacyNewest = 0;
+    ASSERT_TRUE(reopened.readCrashPendingBounds(protectedOffer, legacyNewest));
+    EXPECT_FALSE(afterBoot.markNdnSaved(14, legacyNewest));
+
+    const std::string previous = R"({"id":3})";
+    ASSERT_EQ(storage.write(CRASH_LOG_NAMESPACE, "rec_3", previous), previous.size());
+    uint32_t number = 0;
+    EXPECT_FALSE(afterBoot.readPending(number, crash, protectedOffer, legacyNewest));
+    EXPECT_FALSE(afterBoot.markNdnSaved(14, legacyNewest));
+    EXPECT_EQ(storage.read(NDN_MATCH_NAMESPACE, "ndnSaved", ""), "");
 }
 
 TEST_F(NdnReceiptTests, allowedBootstrapCannotReplaceLostRouteWithSurvivingOfferHistory) {
     ASSERT_NO_FATAL_FAILURE(checkIn());
+    ASSERT_NO_FATAL_FAILURE(pinRoute(storage));
     ASSERT_TRUE(matches.append(matchRecord()));
     const std::string mac = ReceiptTestSigner::hex(ndn.getMacAddress(), 6);
     NdnOriginStore origin(storage, originKey);
@@ -942,8 +1201,8 @@ TEST_F(NdnReceiptTests, survivingLegacyRouteDoesNotProveAnEmptyLaneNeverHadANumb
     std::string(EVENT_ID) + ReceiptTestSigner::hex(ndn.getMacAddress(), 6) + signer.publicHex();
     ASSERT_EQ(storage.write(NDN_MATCH_NAMESPACE, "route_v1", route), route.size());
     ASSERT_EQ(storage.write(NDN_MATCH_NAMESPACE, "route_set", "1"), 1u);
-    for (const char* key :
-         {"guard_match_a", "guard_match_b", "m_0", "seq", "offer_match", "offer_m_seq"}) {
+    for (const char* key : {"guard_match_a", "guard_match_b", "queue_a", "queue_b", "m_0", "seq",
+                            "offer_match", "offer_m_seq"}) {
         ASSERT_TRUE(storage.remove(NDN_MATCH_NAMESPACE, key));
     }
 

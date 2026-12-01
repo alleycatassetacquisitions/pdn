@@ -360,7 +360,8 @@ bool MatchManager::finalizeMatch() {
     const bool usesNdnQueue =
     ndnMatchStore && !ownId.isZero() && !peerId.isZero() && ownId != peerId &&
     UUIDBytes::parse(match.getMatchId(), record.matchId) && !record.matchId.isZero() &&
-    match.getHunterDrawTime() <= UINT32_MAX && match.getBountyDrawTime() <= UINT32_MAX;
+    match.getHunterDrawTime() <= UINT32_MAX && match.getBountyDrawTime() <= UINT32_MAX &&
+    canAdmitNdnMatch && canAdmitNdnMatch();
     if (usesNdnQueue) {
         const bool hunter = activeMatchState.localIsHunter;
         const UUIDBytes& ownTeam = player->getRegistrationTeam().id;
@@ -377,7 +378,10 @@ bool MatchManager::finalizeMatch() {
             if (isValidUtcUnixMs(now)) record.occurredAtUnixMs = now;
         }
     }
-    if (usesNdnQueue ? ndnMatchStore->append(record) : appendMatchToStorage(&match)) {
+    const bool admitted = usesNdnQueue && ndnMatchStore->append(record);
+    if (usesNdnQueue && !admitted)
+        LOG_W(MATCH_MANAGER_TAG, "Signed admission not confirmed; saving local result");
+    if (admitted || appendMatchToStorage(&match)) {
         clearCurrentMatch();
         LOG_I(MATCH_MANAGER_TAG, "Successfully finalized match %s\n", matchId.c_str());
         return true;

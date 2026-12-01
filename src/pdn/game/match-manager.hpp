@@ -141,8 +141,11 @@ public:
     /** Returns the number of matches kept in the legacy-only store. */
     size_t getStoredMatchCount();
 
-    /** Supplies the durable queue for fully identified standalone matches; not owned. */
-    void setNdnMatchStore(NdnMatchStore* store) { ndnMatchStore = store; }
+    /** Supplies the signed match queue and its admission gate; the queue is not owned. */
+    void setNdnMatchStore(NdnMatchStore* store, std::function<bool()> canAdmit) {
+        ndnMatchStore = store;
+        canAdmitNdnMatch = std::move(canAdmit);
+    }
 
     /** Clears the active match and resets all per-match state flags. */
     void clearCurrentMatch();
@@ -216,6 +219,7 @@ private:
 
     StorageInterface* storage;
     NdnMatchStore* ndnMatchStore = nullptr;
+    std::function<bool()> canAdmitNdnMatch;
     Resender resender;
     MatchFrameChannel matchChannel;
     /** @return the seqId the frame went out under. */
