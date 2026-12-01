@@ -20,6 +20,8 @@ pio run -e native_cli
 .pio/build/native_cli/program [num_devices]
 ```
 
+Press Enter at the startup prompt to begin simulation.
+
 - `num_devices` (optional): Number of PDN devices to spawn (default: 2)
 - All devices start as Hunters; `add bounty` adds a Bounty at runtime
 - Device IDs start at `0010` and increment
