@@ -17,11 +17,11 @@ A PDN today takes any PIN and plays as a nil or test identity, the first upload 
 
 ## Non-goals
 
-A band-reader hardware driver (#485 Q1). Server totals on the PDN (#487 Q1–Q4). Each side's posse boost and supporter-side support records in a new record layout, and ties under tags (#486 Q4, Q5). Upload of the raw record, tag or originating MAC (#486 Q2, Q3). The FDN's record store partition (#463) is a separate PR.
+A band-reader hardware driver (#485 Q1). Server totals on the PDN (#487 Q1–Q4). Each side's posse boost and supporter-side support records in a new record layout, and ties under tags (#486 Q4, Q5). Upload of the raw record, tag or originating MAC (#486 Q2, Q3).
 
 ## Roll-out gate
 
-Test-only. Not flashed to event devices until #485, #486 and #487 have landed together. Event devices stay on tag `event-firmware-2026-11b` (`main` @ `2f7d3957`). This replaces the "server verifies tags" gate of the earlier record-authentication design. Lifting the gate also needs a reader driver, server keys and the FDN's storage partition (#463).
+Test-only. Not flashed to event devices until #485, #486 and #487 have landed together. Event devices stay on tag `event-firmware-2026-11b` (`main` @ `2f7d3957`). This replaces the "server verifies tags" gate of the earlier record-authentication design. Lifting the gate also needs a reader driver and server keys.
 
 ## Capabilities
 

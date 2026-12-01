@@ -25,11 +25,11 @@ Every completed scored standalone 1v1 match (`quickdraw-match`) SHALL be persist
 
 #### Scenario: Pending records move to the ring's own area at boot
 - **WHEN** a PDN boots with its ring's area available and its default storage holding matches `1..5` with `collected_high_water_mark` `2`
-- **THEN** matches `3..5` are in the area under the same numbers with their tags, the default storage holds no ring entry, the `matches` namespace is byte-identical, and on the next FDN beacon the PDN sends match `3` first
+- **THEN** matches `3..5` are in the area under the same numbers with their tags, the default storage holds no ring entry, and the `matches` namespace is byte-identical
 
 #### Scenario: Ring stays in the default storage when its area cannot be registered
 - **WHEN** a PDN boots on a partition table one of whose partitions overlaps the ring's range
-- **THEN** the PDN stores and sends matches from the default storage as before, and the ring kept there is not erased
+- **THEN** the PDN stores matches in the default storage, and the ring kept there is not erased
 
 ### Requirement: PDN-to-FDN match transfer, FDN spool bounds, and watermark advancement
 
