@@ -616,8 +616,7 @@ public:
         posseManager = new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         // Create a match for testing via the production wireless path
-        uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
-        matchManager->initializeMatch(dummyMac);
+        matchManager->initializeMatch(opponentMac);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
@@ -646,6 +645,7 @@ public:
     MatchManager* matchManager;
     PosseManager* posseManager;
     GameContext ctx;
+    uint8_t opponentMac[6] = {1, 2, 3, 4, 5, 6};
     FakePlatformClock* fakeClock;
 };
 
@@ -778,7 +778,7 @@ inline void matchButtonPressAppliesMasherPenalty(MatchStateTests* suite) {
     EXPECT_EQ(suite->matchManager->getCurrentMatch()->getHunterDrawTime(), 350);
 }
 
-inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
+inline void legacyAckStopsOfferRetriesAndDrawStillRetries(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
 
     auto countOf = [suite](int command) {
@@ -790,9 +790,25 @@ inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
     };
 
     ASSERT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
+    ASSERT_FALSE(suite->matchManager->isMatchReady());
+    MatchPacket ack = suite->wirelessManager->sentFrames.front();
+    ack.command = MatchCmd::MATCH_ID_ACK;
+    ack.seqId = 1;
+    ack.isHunter = false;
+    IdGenerator::copyId(ack.playerId, "boun");
+    // No link-level confirmation: the peer's reply must cancel the pending offer.
+    suite->wirelessManager->deliverFrameFrom(suite->opponentMac, &ack);
+    ASSERT_TRUE(suite->matchManager->isMatchReady());
+    suite->fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    suite->matchManager->sync();
+    EXPECT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
+
+    MatchState matchState(suite->ctx);
+    StateLifecycle& lifecycle = matchState;
+    lifecycle.mount(&suite->device);
 
     suite->fakeClock->advance(200);
-    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
     ASSERT_EQ(countOf(MatchCmd::DRAW_RESULT), 1u);
 
     for (int i = 0; i < 4; i++) {
@@ -801,6 +817,7 @@ inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
     }
     EXPECT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
     EXPECT_GT(countOf(MatchCmd::DRAW_RESULT), 1u);
+    lifecycle.dismount(&suite->device);
 }
 
 inline void matchButtonPressBroadcastsDrawResult(MatchStateTests* suite) {

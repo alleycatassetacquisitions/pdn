@@ -1306,8 +1306,8 @@ TEST_F(MatchStateTests, buttonPressBroadcastsDrawResult) {
     matchButtonPressBroadcastsDrawResult(this);
 }
 
-TEST_F(MatchStateTests, laterCommandSupersedesEarlierRetries) {
-    matchLaterCommandSupersedesEarlierRetries(this);
+TEST_F(MatchStateTests, legacyAckStopsOfferRetriesAndDrawStillRetries) {
+    legacyAckStopsOfferRetriesAndDrawStillRetries(this);
 }
 
 TEST_F(MatchStateTests, pushedWaitsForOpponentResult) { matchPushedWaitsForOpponentResult(this); }
