@@ -4,7 +4,7 @@
 #include <string>
 #include "device/drivers/storage-interface.hpp"
 
-static constexpr uint8_t HACK_STATUS_NONE     = 0;
+static constexpr uint8_t HACK_STATUS_NONE = 0;
 static constexpr uint8_t HACK_STATUS_LOCAL = 1;
 
 class HackedPlayersManager {
@@ -17,5 +17,5 @@ public:
     bool hasPlayerHacked(const std::string& playerId) const;
 
 private:
-    StorageInterface* storage;
+    StorageInterface* storage = nullptr;
 };

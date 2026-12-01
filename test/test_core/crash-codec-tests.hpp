@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <cstring>
+#include <string>
 #include <pb_decode.h>
 
 #include "alleycat-server/crash-codec.hpp"
@@ -110,50 +111,47 @@ inline void crashCodecOmitsMissingExceptionCause(CrashCodecTestSuite* suite) {
     EXPECT_TRUE(msg.has_task_name);
 }
 
-// A stored packet from a PDN: details, an unterminated task name, the sender's MAC.
-inline void crashCodecEncodesStoredPacketUnderSenderMac(CrashCodecTestSuite* suite) {
-    CrashPacket packet{};
-    packet.crashNumber = 9;
-    packet.timestamp = 4000;
-    packet.resetReason = 4;
-    packet.programCounter = 0x400D1A2C;
-    packet.exceptionCause = 0;
-    memset(packet.taskName, 'T', sizeof(packet.taskName));
-    memcpy(packet.commitHash, "a1b2c3d4", COMMIT_HASH_LENGTH - 1);
-    const uint8_t senderMac[6] = {0x0A, 0x01, 0x02, 0x03, 0x04, 0x05};
+inline void crashCodecEncodesCompactPacketForDevice(CrashCodecTestSuite* suite) {
+    CrashRecord record = makeFullRecord();
+    record.coreDumpDetails->exceptionCause = 0;
+    memset(record.coreDumpDetails->taskName, 'T', TASK_NAME_LENGTH);
+    memset(record.commitHash, 'h', COMMIT_HASH_LENGTH);
+    const uint8_t deviceMac[6] = {0x0A, 0x01, 0x02, 0x03, 0x04, 0x05};
 
-    size_t len =
-    CrashCodec::encode(fromCrashPacket(packet), senderMac, suite->buf, sizeof(suite->buf));
-    ASSERT_GT(len, 0u);
-    alleycat_device_WriteDeviceLogRequest msg = decodeBytes(suite->buf, len);
+    const CrashPacket packet = toCrashPacket(record);
+    const size_t length =
+    CrashCodec::encode(fromCrashPacket(packet), deviceMac, suite->buf, sizeof(suite->buf));
+    ASSERT_GT(length, 0u);
+    const alleycat_device_WriteDeviceLogRequest message = decodeBytes(suite->buf, length);
 
-    EXPECT_STREQ(msg.device_mac, "0a:01:02:03:04:05");
-    EXPECT_EQ(msg.crash_number, 9u);
-    EXPECT_EQ(msg.uptime_ms, 4000u);
-    EXPECT_EQ(msg.reset_reason, 4u);
-    EXPECT_EQ(msg.program_counter, 0x400D1A2Cu);
-    EXPECT_TRUE(msg.has_exception_cause) << "cause 0 is a real cause";
-    EXPECT_EQ(std::string(msg.task_name), std::string(TASK_NAME_LENGTH - 1, 'T'));
-    EXPECT_STREQ(msg.software_version, "a1b2c3d4");
+    EXPECT_STREQ(message.device_mac, "0a:01:02:03:04:05");
+    EXPECT_EQ(message.crash_number, record.crashNumber);
+    EXPECT_EQ(message.uptime_ms, record.timestamp);
+    EXPECT_EQ(message.reset_reason, record.resetReason);
+    ASSERT_TRUE(message.has_program_counter);
+    EXPECT_EQ(message.program_counter, record.coreDumpDetails->programCounter);
+    ASSERT_TRUE(message.has_exception_cause);
+    EXPECT_EQ(message.exception_cause, 0u);
+    EXPECT_EQ(std::string(message.task_name), std::string(TASK_NAME_LENGTH - 1, 'T'));
+    EXPECT_EQ(std::string(message.software_version), std::string(COMMIT_HASH_LENGTH - 1, 'h'));
 }
 
-inline void crashCodecStoredPacketWithoutDetailsOmitsThem(CrashCodecTestSuite* suite) {
-    CrashPacket packet{};
-    packet.crashNumber = 2;
-    packet.programCounter = 5;  // with an empty task name it is not a detail
-    size_t len =
-    CrashCodec::encode(fromCrashPacket(packet), suite->mac, suite->buf, sizeof(suite->buf));
-    ASSERT_GT(len, 0u);
-    alleycat_device_WriteDeviceLogRequest msg = decodeBytes(suite->buf, len);
-    EXPECT_FALSE(msg.has_program_counter);
-    EXPECT_FALSE(msg.has_task_name);
+inline void crashCodecPreservesMissingPacketDetails(CrashCodecTestSuite* suite) {
+    CrashRecord record = makeFullRecord();
+    record.coreDumpDetails->exceptionCause.reset();
+    const CrashRecord withoutCause = fromCrashPacket(toCrashPacket(record));
+    ASSERT_TRUE(withoutCause.coreDumpDetails.has_value());
+    EXPECT_FALSE(withoutCause.coreDumpDetails->exceptionCause.has_value());
+    EXPECT_STREQ(withoutCause.coreDumpDetails->taskName, "loopTask");
 
-    memcpy(packet.taskName, "loopTask", 8);
-    packet.exceptionCause = CRASH_PACKET_NO_EXCEPTION_CAUSE;
-    len = CrashCodec::encode(fromCrashPacket(packet), suite->mac, suite->buf, sizeof(suite->buf));
-    msg = decodeBytes(suite->buf, len);
-    EXPECT_TRUE(msg.has_program_counter);
-    EXPECT_FALSE(msg.has_exception_cause);
+    record.coreDumpDetails.reset();
+    const size_t length = CrashCodec::encode(fromCrashPacket(toCrashPacket(record)), suite->mac,
+                                             suite->buf, sizeof(suite->buf));
+    ASSERT_GT(length, 0u);
+    const alleycat_device_WriteDeviceLogRequest message = decodeBytes(suite->buf, length);
+    EXPECT_FALSE(message.has_program_counter);
+    EXPECT_FALSE(message.has_exception_cause);
+    EXPECT_FALSE(message.has_task_name);
 }
 
 // exceptionCause is at offset 13, so in a 4-byte-aligned packet it is misaligned. This test pins

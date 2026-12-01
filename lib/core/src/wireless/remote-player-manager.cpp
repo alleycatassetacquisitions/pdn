@@ -7,6 +7,14 @@
 
 #define DEBUG_REMOTE_PLAYER_MANAGER 0
 
+struct PlayerInfoPkt
+{
+    char id[IdGenerator::UUID_BUFFER_SIZE];  // UUID string + null terminator
+    Allegiance allegiance;
+    uint8_t hunter;
+} __attribute__((packed));
+
+
 RemotePlayerManager::RemotePlayerManager(PeerCommsInterface* peerComms) :
     remotePlayerTTL(60000),
     broadcastInterval(5000),
@@ -39,7 +47,6 @@ int RemotePlayerManager::BroadcastPlayerInfo()
     IdGenerator::copyId(broadcastPkt.id, localPlayerInfo->getUserID().c_str());
     broadcastPkt.allegiance = localPlayerInfo->getAllegiance();
     broadcastPkt.hunter = localPlayerInfo->isHunter();
-    broadcastPkt.senderDeviceType = static_cast<uint8_t>(localDeviceType);
 
 #if DEBUG_REMOTE_PLAYER_MANAGER
     LOG_D("RPM", "Broadcasting player info. ID: %s Allegiance: %u %s (pktsize: %lu)\n",
@@ -57,11 +64,9 @@ int RemotePlayerManager::BroadcastPlayerInfo()
     return ret;
 }
 
-void RemotePlayerManager::StartBroadcastingPlayerInfo(Player* playerInfo,
-                                                      unsigned long broadcastIntervalMillis,
-                                                      DeviceType senderDeviceType) {
+void RemotePlayerManager::StartBroadcastingPlayerInfo(Player *playerInfo, unsigned long broadcastIntervalMillis)
+{
     localPlayerInfo = playerInfo;
-    localDeviceType = senderDeviceType;
     broadcastInterval = broadcastIntervalMillis;
     BroadcastPlayerInfo();
 }

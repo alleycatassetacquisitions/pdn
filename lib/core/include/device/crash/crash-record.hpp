@@ -23,7 +23,7 @@ struct CoreDumpDetails {
  * Canonical in-memory representation of a captured crash event.
  *
  * Written by CrashLogger on boot after inspecting the reset reason and core
- * dump summary. Read by the Alleycat server codec for HTTP upload.
+ * dump summary.
  */
 struct CrashRecord {
     /** Monotonic crash count for this device (1 = first crash ever recorded). */
@@ -39,9 +39,9 @@ struct CrashRecord {
 };
 
 /**
- * A crash record as it travels over ESP-NOW and sits in NVS. It has no presence
- * flags: an empty task name marks a record without core dump details, and
- * CRASH_PACKET_NO_EXCEPTION_CAUSE one with details but no exception cause.
+ * Compact crash record representation. An empty task name means core dump
+ * details are absent; CRASH_PACKET_NO_EXCEPTION_CAUSE means only the cause
+ * is absent.
  */
 struct CrashPacket {
     uint32_t crashNumber;
@@ -53,10 +53,12 @@ struct CrashPacket {
     char commitHash[COMMIT_HASH_LENGTH];
 } __attribute__((packed));
 
-// No real exception cause is 0xFFFF; a core dump reports it for a frame it could not read.
+static_assert(sizeof(CrashPacket) == 42, "CrashPacket layout changed");
+
+// IDF also uses this value when a core dump cannot supply an exception cause.
 constexpr uint32_t CRASH_PACKET_NO_EXCEPTION_CAUSE = 0xFFFF;
 
-/** @return @p record in the layout it is relayed in. */
+/** @return The compact representation of @p record. */
 inline CrashPacket toCrashPacket(const CrashRecord& record) {
     CrashPacket packet{};
     packet.crashNumber = record.crashNumber;
@@ -72,23 +74,18 @@ inline CrashPacket toCrashPacket(const CrashRecord& record) {
     return packet;
 }
 
-/**
- * @return The record @p packet carries. A packet comes off the radio from any
- * PDN, so a string with no terminator is cut at its last byte.
- */
+/** @return The crash in @p packet, with fixed-width strings bounded and terminated. */
 inline CrashRecord fromCrashPacket(const CrashPacket& packet) {
     CrashRecord record{};
     record.crashNumber = packet.crashNumber;
     record.timestamp = packet.timestamp;
     record.resetReason = packet.resetReason;
-    // An empty task name marks a record without core dump details.
     if (packet.taskName[0] != '\0') {
         CoreDumpDetails& details = record.coreDumpDetails.emplace();
         details.programCounter = packet.programCounter;
-        // Copied out: optional's assignment takes a reference; the packed field can be misaligned.
-        const uint32_t exceptionCause = packet.exceptionCause;
-        if (exceptionCause != CRASH_PACKET_NO_EXCEPTION_CAUSE) {
-            details.exceptionCause = exceptionCause;
+        const uint32_t cause = packet.exceptionCause;
+        if (cause != CRASH_PACKET_NO_EXCEPTION_CAUSE) {
+            details.exceptionCause = cause;
         }
         memcpy(details.taskName, packet.taskName, TASK_NAME_LENGTH - 1);
         details.taskName[TASK_NAME_LENGTH - 1] = '\0';
