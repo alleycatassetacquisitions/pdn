@@ -1097,12 +1097,16 @@ TEST_F(PlayerFetchTestSuite, fetchUserFailureReturnsToPinAfterPageTimeout) {
     fetchUserFailureReturnsToPinAfterPageTimeout(this);
 }
 
-TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersHub) {
-    chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(this);
+TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome) {
+    chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome(this);
 }
 
 TEST_F(PlayerFetchTestSuite, chooseTeamDemoKeepsNilPlayerId) {
     chooseTeamDemoKeepsNilPlayerId(this);
+}
+
+TEST_F(PlayerFetchTestSuite, pinEntryClearsPreviousRegistration) {
+    pinEntryClearsPreviousRegistration(this);
 }
 
 // ============================================

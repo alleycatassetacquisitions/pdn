@@ -415,14 +415,18 @@ TEST_F(CliCommandTestSuite, RebootClearsHistory) {
     cliCommandRebootClearsHistory(this);
 }
 
+TEST(CliCommandTest, RebootedDeviceReRegistersWithTestIdentity) {
+    cliRebootedDeviceReRegistersWithTestIdentity();
+}
+
 TEST_F(CliSimulationTestSuite, DevicesStartWithDistinctTestIdentities) {
     cliDevicesStartWithDistinctTestIdentities(this);
 }
 
 TEST_F(CliSimulationTestSuite, CabledDevicesConnect) { cliSimulationCabledDevicesConnect(this); }
 
-TEST_F(CliSimulationTestSuite, DuelStoresOneRecordOnEachPdn) {
-    cliDuelStoresOneRecordOnEachPdn(this);
+TEST_F(CliSimulationTestSuite, DuelDrawnByTypedButtonsStoresOneRecordOnEachPdn) {
+    cliDuelDrawnByTypedButtonsStoresOneRecordOnEachPdn(this);
 }
 
 // ============================================
