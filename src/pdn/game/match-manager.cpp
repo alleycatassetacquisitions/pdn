@@ -1,4 +1,6 @@
 #include "game/match-manager.hpp"
+#include "game/ndn-match-store.hpp"
+#include "utils/http-date.hpp"
 #include <ArduinoJson.h>
 #include "device/drivers/logger.hpp"
 #include "wireless/match-packet.hpp"
@@ -24,6 +26,8 @@ MatchManager::MatchManager(WirelessManager* wirelessManager)
         MatchCommand command(fromMac, p.command, p.matchId, p.playerId, p.playerDrawTime,
                              p.isHunter);
         command.boostMs = p.boostMs;
+        std::memcpy(command.registeredPlayer.bytes, p.registeredPlayer, UUIDBytes::SIZE);
+        std::memcpy(command.registeredTeam.bytes, p.registeredTeam, UUIDBytes::SIZE);
         listenForMatchEvents(command);
     });
     // Ready only on SEND_SUCCESS for the ack: the hunter's radio has then taken it.
@@ -58,6 +62,10 @@ uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* m
     packet.isHunter = isHunter;
     IdGenerator::copyId(packet.matchId, matchId);
     IdGenerator::copyId(packet.playerId, player->getUserID().c_str());
+    if (command == MatchCmd::SEND_MATCH_ID || command == MatchCmd::MATCH_ID_ACK) {
+        std::memcpy(packet.registeredPlayer, player->getServerPlayerId().bytes, UUIDBytes::SIZE);
+        std::memcpy(packet.registeredTeam, player->getRegistrationTeam().id.bytes, UUIDBytes::SIZE);
+    }
 
     LOG_I(MATCH_MANAGER_TAG, "Sending command %i to %s", command, MacToString(mac));
     return matchChannel.sendReliable(mac, packet);
@@ -237,7 +245,31 @@ bool MatchManager::finalizeMatch() {
         return true;
     }
 
-    if (appendMatchToStorage(&*activeMatchState.match)) {
+    const Match& match = *activeMatchState.match;
+    const UUIDBytes& ownId = player->getServerPlayerId();
+    const UUIDBytes& peerId = activeMatchState.opponentPlayerId;
+    NdnMatchRecord record{};
+    const bool usesNdnQueue = ndnMatchStore && !ownId.isZero() && !peerId.isZero() &&
+                              ownId != peerId && UUIDBytes::parse(match.getMatchId(), record.matchId) &&
+                              !record.matchId.isZero() && match.getHunterDrawTime() <= UINT32_MAX &&
+                              match.getBountyDrawTime() <= UINT32_MAX;
+    if (usesNdnQueue) {
+        const bool hunter = activeMatchState.localIsHunter;
+        const UUIDBytes& ownTeam = player->getRegistrationTeam().id;
+        record.hunterId = hunter ? ownId : peerId;
+        record.bountyId = hunter ? peerId : ownId;
+        record.hunterTeamId = hunter ? ownTeam : activeMatchState.opponentTeamId;
+        record.bountyTeamId = hunter ? activeMatchState.opponentTeamId : ownTeam;
+        record.hunterDrawTimeMs = static_cast<uint32_t>(match.getHunterDrawTime());
+        record.bountyDrawTimeMs = static_cast<uint32_t>(match.getBountyDrawTime());
+        record.winnerId = isHunterWinner() ? record.hunterId : record.bountyId;
+        // Zero means unavailable; a desk is not a time source and uptime is not UTC.
+        if (PlatformClock* clock = SimpleTimer::getPlatformClock()) {
+            const int64_t now = clock->unixMilliseconds();
+            if (isValidUtcUnixMs(now)) record.occurredAtUnixMs = now;
+        }
+    }
+    if (usesNdnQueue ? ndnMatchStore->append(record) : appendMatchToStorage(&match)) {
         clearCurrentMatch();
         LOG_I(MATCH_MANAGER_TAG, "Successfully finalized match %s\n", matchId.c_str());
         return true;
@@ -469,13 +501,20 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
                         player->isHunter());
             return;
         } else {
+            const bool newMatch = !activeMatchState.match.has_value();
             receiveMatch(command.matchId, command.playerId, command.isHunter, const_cast<uint8_t*>(command.wifiMacAddr));
+            if (newMatch && isFromActiveMatchOpponent(command)) {
+                activeMatchState.opponentPlayerId = command.registeredPlayer;
+                activeMatchState.opponentTeamId = command.registeredTeam;
+            }
         }
     } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
         if (activeMatchState.matchIsReady || activeMatchState.pendingAckSeqId != 0) return;
         matchChannel.cancel(activeMatchState.opponentMac.data());
+        activeMatchState.opponentPlayerId = command.registeredPlayer;
+        activeMatchState.opponentTeamId = command.registeredTeam;
         if (activeMatchState.localIsHunter) {
             activeMatchState.match->setBountyId(command.playerId);
         } else {

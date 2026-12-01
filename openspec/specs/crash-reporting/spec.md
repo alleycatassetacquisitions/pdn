@@ -62,7 +62,7 @@ Keep the existing `crashlog` namespace, including JSON `rec_0` through `rec_9`, 
 - **WHEN** a device has already recorded 10 crashes (`1..10`) and captures an 11th crash
 - **THEN** crash `11` is written to slot `1`, the local sequence becomes `11`, and `sentSeq` is unchanged
 
-Crash timestamps are previous-boot uptime, not UTC occurrence time. No migration or network retirement is performed by this cutover.
+Crash timestamps are previous-boot uptime, not UTC occurrence time. PDNs can send retained crashes over ESP-NOW to the NDN. Only a verified saved receipt advances the independent `ndnSaved` mark; it does not alter the ten-record retention limit or historical `sentSeq`. The FDN's own crash history stays local.
 
 ### Requirement: USB diagnostic crash-log dump
 

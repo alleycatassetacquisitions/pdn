@@ -112,9 +112,11 @@ pio run -e esp32-s3_pdn_release
 
 ## Usage
 
+The **Network Data Node (NDN)** listens continuously on ESP-NOW and uses Wi-Fi and LoRa for backhaul. The optional Fixed Data Node (FDN) remains an ordinary gameplay peer. A signed NDN saved receipt confirms local custody, not delivery to the server.
+
 1. **Enter a pairing code:** The top button cycles digits; the bottom button confirms each digit. A normal code uses direct Wi-Fi PIN lookup. An FDN is not needed.
 
-2. **Play locally without Wi-Fi:** Enter `0000`, choose Hunter or Bounty, and confirm. Demo has no server identity. Standalone matches and crashes remain local; the [record interface and compatibility limits](openspec/specs/match-collection/spec.md) must be settled before enabling NDN delivery.
+2. **Play locally without Wi-Fi:** Enter `0000`, choose Hunter or Bounty, and confirm. Demo has no server identity; its matches stay local. A provisioned NDN can accept newly recorded matches with real player IDs and retained crash records. See [receipt encoding and provisioning](openspec/specs/match-collection/spec.md).
 
 3. **For Simulated Development**: See CLI_README.md for development without a hardware device.
 

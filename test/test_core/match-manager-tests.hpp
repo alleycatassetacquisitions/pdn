@@ -6,6 +6,7 @@
 #include "game/player.hpp"
 #include "device-mock.hpp"
 #include "device/drivers/native/native-prefs-driver.hpp"
+#include "game/ndn-match-store.hpp"
 #include "utility-tests.hpp"
 
 // ============================================
@@ -102,6 +103,44 @@ TEST_F(OfflineMatchQueueTests, keepsUnindexedLegacyPayloadAndRefusesWhenFull) {
     EXPECT_FALSE(matchManager->finalizeMatch());
     EXPECT_EQ(matchManager->getStoredMatchCount(), 255u);
     EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_254", ""), older);
+}
+
+TEST_F(OfflineMatchQueueTests, onlyFullyIdentifiedDuelsEnterReceiptQueue) {
+    NativePrefsDriver pendingStorage("receipt-matches", {NDN_MATCH_NAMESPACE});
+    NdnMatchStore pending(pendingStorage);
+    matchManager->initialize(player, &storage);
+    matchManager->setNdnMatchStore(&pending);
+    setupMatchAsHunter();
+    ASSERT_TRUE(matchManager->finalizeMatch());
+    uint32_t number = 0;
+    NdnMatchRecord record{};
+    EXPECT_FALSE(pending.readPending(number, record));
+    const std::string demo = storage.read(MATCHES_PREFS_NAMESPACE, "match_0", "");
+    ASSERT_FALSE(demo.empty());
+
+    UUIDBytes hunter;
+    UUIDBytes bounty;
+    ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunter));
+    ASSERT_TRUE(UUIDBytes::parse("af2818c8-dd16-4a12-a021-6e5c06c17bc6", bounty));
+    player->applyRegistrationProfile(hunter, "Hunter", Team{}, {});
+    setupMatchAsHunter();
+    ASSERT_TRUE(matchManager->getCurrentMatch().has_value());
+    const std::string matchId = matchManager->getCurrentMatch()->getMatchId();
+    const uint8_t peer[6] = {1, 2, 3, 4, 5, 6};
+    MatchCommand ack(peer, MatchCmd::MATCH_ID_ACK, matchId.c_str(), "bnty", 0, false);
+    ack.registeredPlayer = bounty;
+    matchManager->listenForMatchEvents(ack);
+    matchManager->setHunterDrawTime(220);
+    matchManager->setBountyDrawTime(340);
+    matchManager->setReceivedDrawResult();
+    ASSERT_TRUE(matchManager->finalizeMatch());
+    ASSERT_TRUE(pending.readPending(number, record));
+    EXPECT_EQ(number, 1u);
+    EXPECT_EQ(record.hunterId, hunter);
+    EXPECT_EQ(record.bountyId, bounty);
+    EXPECT_EQ(record.winnerId, hunter);
+    EXPECT_EQ(record.occurredAtUnixMs, 0);
+    EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_0", ""), demo);
 }
 
 // initializeMatch hands primeMatch the generator's own buffer rather than a copy,

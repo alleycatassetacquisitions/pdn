@@ -24,6 +24,7 @@
 #include "device/drivers/storage-interface.hpp"
 
 class ShootoutManager;
+class NdnMatchStore;
 
 // Preferences namespace and keys
 inline constexpr const char MATCHES_PREFS_NAMESPACE[] = "matches";
@@ -58,6 +59,8 @@ struct ActiveMatchState {
     int buttonMasherCount = 0;
     std::optional<Match> match;
     std::array<uint8_t, 6> opponentMac = {};
+    UUIDBytes opponentPlayerId;
+    UUIDBytes opponentTeamId;
 
     unsigned long calculateButtonMasherPenalty() {
         return BUTTON_MASHER_PENALTY_MS * buttonMasherCount;
@@ -126,6 +129,9 @@ public:
 
     /** Returns the number of stored matches. */
     size_t getStoredMatchCount();
+
+    /** Supplies the durable queue for fully identified standalone matches; not owned. */
+    void setNdnMatchStore(NdnMatchStore* store) { ndnMatchStore = store; }
 
     /** Clears the active match and resets all per-match state flags. */
     void clearCurrentMatch();
@@ -197,6 +203,7 @@ private:
     parameterizedCallbackFunction buttonMasher;
 
     StorageInterface* storage;
+    NdnMatchStore* ndnMatchStore = nullptr;
     Resender resender;
     ReliableChannel<MatchPacket> matchChannel;
     /** @return the seqId the frame went out under. */

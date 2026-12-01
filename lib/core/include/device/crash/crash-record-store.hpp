@@ -87,6 +87,35 @@ public:
         return true;
     }
 
+    /** Finds the oldest retained crash not covered by a signed NDN receipt. */
+    bool readPending(uint32_t& number, CrashRecord& record) const {
+        const uint32_t newest = getCrashSequence();
+        const uint32_t saved = readSequence("ndnSaved");
+        if (saved >= newest) return false;
+        const uint32_t oldest = newest >= MAX_CRASH_ENTRIES ? newest - MAX_CRASH_ENTRIES + 1 : 1;
+        for (uint32_t candidate = saved + 1 > oldest ? saved + 1 : oldest;
+             candidate != 0 && candidate <= newest; ++candidate) {
+            if (readRecord(candidate, record)) {
+                number = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Persists NDN custody separately from the historic HTTP sent mark. */
+    bool markNdnSaved(uint32_t number) {
+        uint32_t pending = 0;
+        CrashRecord record{};
+        if (!readPending(pending, record) || pending != number) return false;
+        const std::string value = std::to_string(number);
+        if (storage.write(CRASH_LOG_NAMESPACE, "ndnSaved", value) != value.size()) {
+            LOG_E("NDN_CRASH", "Crash receipt mark write failed");
+            return false;
+        }
+        return true;
+    }
+
 private:
     uint32_t recoverSequence(uint32_t indexed) const {
         CrashRecord candidate{};

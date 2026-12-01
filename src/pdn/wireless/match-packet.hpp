@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "id-generator.hpp"
+#include "utils/uuid-bytes.hpp"
 
 struct MatchPacket {
     char matchId[IdGenerator::UUID_BUFFER_SIZE];
@@ -12,6 +13,8 @@ struct MatchPacket {
     uint32_t boostMs;     // posse boost the sender earned; 0 without supporters
     int command;
     uint8_t seqId;
+    uint8_t registeredPlayer[UUIDBytes::SIZE];
+    uint8_t registeredTeam[UUIDBytes::SIZE];
 } __attribute__((packed));
 
 namespace MatchCmd {
@@ -30,6 +33,8 @@ struct MatchCommand {
     bool isHunter;
     long playerDrawTime;
     unsigned long boostMs = 0;
+    UUIDBytes registeredPlayer;
+    UUIDBytes registeredTeam;
 
     /** Decoded match frame received from macAddress. */
     MatchCommand(const uint8_t* macAddress, int command, const char* matchId, const char* playerId,
