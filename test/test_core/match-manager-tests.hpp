@@ -127,9 +127,12 @@ TEST_F(OfflineMatchQueueTests, onlyFullyIdentifiedDuelsEnterReceiptQueue) {
     ASSERT_TRUE(matchManager->getCurrentMatch().has_value());
     const std::string matchId = matchManager->getCurrentMatch()->getMatchId();
     const uint8_t peer[6] = {1, 2, 3, 4, 5, 6};
-    MatchCommand ack(peer, MatchCmd::MATCH_ID_ACK, matchId.c_str(), "bnty", 0, false);
-    ack.registeredPlayer = bounty;
-    matchManager->listenForMatchEvents(ack);
+    RegisteredMatchPacket ack{};
+    IdGenerator::copyId(ack.gameplay.matchId, matchId.c_str());
+    IdGenerator::copyId(ack.gameplay.playerId, "bnty");
+    ack.gameplay.command = MatchCmd::MATCH_ID_ACK;
+    std::memcpy(ack.registeredPlayer, bounty.bytes, UUIDBytes::SIZE);
+    radioTap.deliverBytesTo(peer, reinterpret_cast<const uint8_t*>(&ack), sizeof(ack));
     matchManager->setHunterDrawTime(220);
     matchManager->setBountyDrawTime(340);
     matchManager->setReceivedDrawResult();
@@ -141,6 +144,42 @@ TEST_F(OfflineMatchQueueTests, onlyFullyIdentifiedDuelsEnterReceiptQueue) {
     EXPECT_EQ(record.winnerId, hunter);
     EXPECT_EQ(record.occurredAtUnixMs, 0);
     EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_0", ""), demo);
+}
+
+TEST_F(OfflineMatchQueueTests, legacyGameplayStillCompletesWithARegisteredSuccessor) {
+    NativePrefsDriver pendingStorage("receipt-matches", {NDN_MATCH_NAMESPACE});
+    NdnMatchStore pending(pendingStorage);
+    matchManager->initialize(player, &storage);
+    matchManager->setNdnMatchStore(&pending);
+    UUIDBytes hunter;
+    ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunter));
+    player->applyRegistrationProfile(hunter, "Hunter", Team{}, {});
+    setupMatchAsHunter();
+    ASSERT_NE(radioTap.lastFrame(), nullptr);
+
+    // The original receiver only accepts sizeof(MatchPacket), no registration metadata.
+    Resender legacyResender(nullptr);
+    ReliableChannel<MatchPacket> legacy(nullptr, &legacyResender, PktType::kMatchCommand, nullptr);
+    MatchPacket received{};
+    legacy.onReceive([&received](const uint8_t*, const MatchPacket& packet) { received = packet; });
+    const uint8_t peer[6] = {1, 2, 3, 4, 5, 6};
+    ASSERT_TRUE(legacy.deliverBytes(peer, reinterpret_cast<const uint8_t*>(radioTap.lastFrame()),
+                                    sizeof(MatchPacket)));
+    ASSERT_EQ(received.command, MatchCmd::SEND_MATCH_ID);
+    received.seqId = 0;
+    received.command = MatchCmd::MATCH_ID_ACK;
+    received.isHunter = false;
+    IdGenerator::copyId(received.playerId, "bnty");
+    radioTap.deliverFrameFrom(peer, &received);
+    received.command = MatchCmd::DRAW_RESULT;
+    received.playerDrawTime = 340;
+    radioTap.deliverFrameFrom(peer, &received);
+    matchManager->setHunterDrawTime(220);
+    ASSERT_TRUE(matchManager->finalizeMatch());
+    EXPECT_EQ(matchManager->getStoredMatchCount(), 1u);
+    uint32_t number = 0;
+    NdnMatchRecord record{};
+    EXPECT_FALSE(pending.readPending(number, record));
 }
 
 // initializeMatch hands primeMatch the generator's own buffer rather than a copy,

@@ -205,7 +205,8 @@ private:
     StorageInterface* storage;
     NdnMatchStore* ndnMatchStore = nullptr;
     Resender resender;
-    ReliableChannel<MatchPacket> matchChannel;
+    WirelessManager* wirelessManager = nullptr;
+    MatchFrameChannel matchChannel;
     /** @return the seqId the frame went out under. */
     uint8_t sendCommand(const uint8_t* mac, int command, const char* matchId, long drawTime,
                         unsigned long boostMs, bool isHunter);

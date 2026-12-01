@@ -21,14 +21,25 @@ MatchManager::MatchManager(WirelessManager* wirelessManager)
     : player(nullptr)
     , storage(nullptr)
     , resender(wirelessManager)
+    , wirelessManager(wirelessManager)
     , matchChannel(wirelessManager, &resender, PktType::kMatchCommand, nullptr) {
     matchChannel.onReceive([this](const uint8_t* fromMac, const MatchPacket& p) {
         MatchCommand command(fromMac, p.command, p.matchId, p.playerId, p.playerDrawTime,
                              p.isHunter);
         command.boostMs = p.boostMs;
-        std::memcpy(command.registeredPlayer.bytes, p.registeredPlayer, UUIDBytes::SIZE);
-        std::memcpy(command.registeredTeam.bytes, p.registeredTeam, UUIDBytes::SIZE);
         listenForMatchEvents(command);
+    });
+    matchChannel.onRegistration([this](const uint8_t* mac, const RegisteredMatchPacket& packet) {
+        const MatchPacket& gameplay = packet.gameplay;
+        if ((gameplay.command != MatchCmd::SEND_MATCH_ID && gameplay.command != MatchCmd::MATCH_ID_ACK) ||
+            !activeMatchState.match || gameplay.isHunter == activeMatchState.localIsHunter ||
+            std::memcmp(mac, activeMatchState.opponentMac.data(), 6) != 0 ||
+            std::strncmp(gameplay.matchId, activeMatchState.match->getMatchId(),
+                         sizeof(gameplay.matchId)) != 0 || !activeMatchState.opponentPlayerId.isZero()) {
+            return;
+        }
+        std::memcpy(activeMatchState.opponentPlayerId.bytes, packet.registeredPlayer, UUIDBytes::SIZE);
+        std::memcpy(activeMatchState.opponentTeamId.bytes, packet.registeredTeam, UUIDBytes::SIZE);
     });
     // Ready only on SEND_SUCCESS for the ack: the hunter's radio has then taken it.
     matchChannel.setOnDelivered([this](uint8_t seqId, const uint8_t*) {
@@ -62,13 +73,19 @@ uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* m
     packet.isHunter = isHunter;
     IdGenerator::copyId(packet.matchId, matchId);
     IdGenerator::copyId(packet.playerId, player->getUserID().c_str());
-    if (command == MatchCmd::SEND_MATCH_ID || command == MatchCmd::MATCH_ID_ACK) {
-        std::memcpy(packet.registeredPlayer, player->getServerPlayerId().bytes, UUIDBytes::SIZE);
-        std::memcpy(packet.registeredTeam, player->getRegistrationTeam().id.bytes, UUIDBytes::SIZE);
-    }
-
     LOG_I(MATCH_MANAGER_TAG, "Sending command %i to %s", command, MacToString(mac));
-    return matchChannel.sendReliable(mac, packet);
+    const uint8_t sequence = matchChannel.sendReliable(mac, packet);
+    if ((command == MatchCmd::SEND_MATCH_ID || command == MatchCmd::MATCH_ID_ACK) &&
+        !player->getServerPlayerId().isZero() && wirelessManager != nullptr) {
+        // Send the original reliably first. Old peers ignore this larger optional frame.
+        RegisteredMatchPacket extended{};
+        extended.gameplay = packet;
+        std::memcpy(extended.registeredPlayer, player->getServerPlayerId().bytes, UUIDBytes::SIZE);
+        std::memcpy(extended.registeredTeam, player->getRegistrationTeam().id.bytes, UUIDBytes::SIZE);
+        wirelessManager->sendEspNowData(mac, PktType::kMatchCommand,
+                                       reinterpret_cast<const uint8_t*>(&extended), sizeof(extended));
+    }
+    return sequence;
 }
 
 MatchManager::~MatchManager() {
@@ -501,20 +518,13 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
                         player->isHunter());
             return;
         } else {
-            const bool newMatch = !activeMatchState.match.has_value();
             receiveMatch(command.matchId, command.playerId, command.isHunter, const_cast<uint8_t*>(command.wifiMacAddr));
-            if (newMatch && isFromActiveMatchOpponent(command)) {
-                activeMatchState.opponentPlayerId = command.registeredPlayer;
-                activeMatchState.opponentTeamId = command.registeredTeam;
-            }
         }
     } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
         if (activeMatchState.matchIsReady || activeMatchState.pendingAckSeqId != 0) return;
         matchChannel.cancel(activeMatchState.opponentMac.data());
-        activeMatchState.opponentPlayerId = command.registeredPlayer;
-        activeMatchState.opponentTeamId = command.registeredTeam;
         if (activeMatchState.localIsHunter) {
             activeMatchState.match->setBountyId(command.playerId);
         } else {

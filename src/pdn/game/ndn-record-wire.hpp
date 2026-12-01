@@ -49,17 +49,6 @@ inline NdnCrashRecord encodeNdnCrashRecord(const CrashRecord& record) {
     return packet;
 }
 
-template <size_t Size> struct NdnRecordFrame {
-    uint8_t seqId;
-    uint8_t kind;
-    uint32_t recordNumber;
-    uint8_t content[Size];
-} __attribute__((packed));
-
-using NdnMatchFrame = NdnRecordFrame<sizeof(NdnMatchRecord)>;
-using NdnCrashFrame = NdnRecordFrame<sizeof(NdnCrashRecord)>;
-static_assert(sizeof(NdnMatchFrame) == 118 && sizeof(NdnCrashFrame) == 48);
-
 struct NdnSavedReceipt {
     uint8_t seqId;
     uint8_t kind;

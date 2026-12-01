@@ -188,9 +188,10 @@ static void setup() {
     shootoutManager = gameContext.shootoutManager;
     auto* ndnMatches = new NdnMatchStore(*storageDriver);
     auto* ndnCrashes = new CrashRecordStore(*storageDriver);
+    auto* ndnOrigin = new NdnOriginStore(*storageDriver, OriginCheckin::deviceKey());
     matchManager->setNdnMatchStore(ndnMatches);
     ndnRecordRelay = new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes,
-                                         NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX);
+                                         *ndnOrigin, NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX);
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
                                         pdn->getFirmwareUpdateManager(), playerProvider);
     hubApp = new HubApp(gameContext);

@@ -42,7 +42,6 @@ idf_component_register(
         esp_timer
         esp_wifi
         espcoredump
-        mbedtls
         nvs_flash
         ${checkin_requirements}
 )

@@ -9,6 +9,7 @@
 #include "device/crash/crash-record-store.hpp"
 #include "device/wireless-manager.hpp"
 #include "game/ndn-match-store.hpp"
+#include "game/ndn-origin-store.hpp"
 #include "utils/simple-timer.hpp"
 #include "wireless/crc16.hpp"
 #include "wireless/reliable-channel.hpp"
@@ -18,14 +19,16 @@ class NdnRecordRelay {
 public:
     /** The radio and local stores must outlive the relay. */
     NdnRecordRelay(WirelessManager& wirelessManager, NdnMatchStore& matches,
-                   CrashRecordStore& crashes, std::string_view macHex, std::string_view keyHex)
-        : wirelessManager(wirelessManager), matches(matches), crashes(crashes),
+                   CrashRecordStore& crashes, NdnOriginStore& originStore,
+                   const char* eventId, std::string_view macHex, std::string_view keyHex)
+        : wirelessManager(wirelessManager), matches(matches), crashes(crashes), originStore(originStore),
           resender(&wirelessManager), crashChannel(&wirelessManager, &resender, PktType::kCrashRecord, nullptr),
           matchChannel(&wirelessManager, &resender, PktType::kMatchRecord, nullptr) {
         mbedtls_ecp_group_init(&group);
         mbedtls_ecp_point_init(&key);
         uint8_t point[65];
-        configured = decodeHex(macHex, ndnMac.data(), ndnMac.size()) &&
+        configured = UUIDBytes::parse(eventId, event) && !event.isZero() &&
+                     decodeHex(macHex, ndnMac.data(), ndnMac.size()) &&
                      (ndnMac[0] & 1) == 0 && ndnMac != std::array<uint8_t, 6>{} &&
                      decodeHex(keyHex, point, sizeof(point)) && point[0] == 4 &&
                      mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
@@ -84,7 +87,6 @@ public:
 private:
     static constexpr unsigned long RECEIPT_WINDOW_MS = 1500;
     static constexpr unsigned long IDLE_RETRY_MS = 12000;
-    static constexpr char RECEIPT_PURPOSE[] = "PDN-NDN-SAVED-v1";
 
     struct Pending {
         uint32_t number = 0;
@@ -103,25 +105,18 @@ private:
     void offer(Pending& pending, ReliableChannel<Frame>& channel, SavedRecordKind kind,
                uint32_t number, const Record& record) {
         Frame frame{};
-        frame.kind = static_cast<uint8_t>(kind);
-        frame.recordNumber = number;
-        std::memcpy(frame.content, &record, sizeof(record));
+        uint8_t content[sizeof(record)];
+        std::memcpy(content, &record, sizeof(record));
         const uint8_t* origin = wirelessManager.getMacAddress();
-        if (std::memcmp(origin, ndnMac.data(), ndnMac.size()) == 0) return;
-        uint8_t message[sizeof(RECEIPT_PURPOSE) - 1 + 6 + 6 + 1 + 4 + 32];
-        size_t offset = 0;
-        std::memcpy(message, RECEIPT_PURPOSE, sizeof(RECEIPT_PURPOSE) - 1);
-        offset += sizeof(RECEIPT_PURPOSE) - 1;
-        std::memcpy(message + offset, origin, 6);
-        offset += 6;
-        std::memcpy(message + offset, ndnMac.data(), 6);
-        offset += 6;
-        message[offset++] = frame.kind;
-        for (unsigned shift = 0; shift < 32; shift += 8) {
-            message[offset++] = static_cast<uint8_t>(number >> shift);
+        if (std::memcmp(origin, ndnMac.data(), ndnMac.size()) == 0 ||
+            !originStore.prepare(frame, kind, number, event, origin, content)) return;
+        uint8_t signedDigest[32];
+        if (mbedtls_sha256(frame.canonicalBytes(), frame.SIGNED_SIZE, signedDigest, 0) != 0) {
+            LOG_E("NDN", "Could not hash signed record");
+            return;
         }
-        if (mbedtls_sha256(frame.content, sizeof(frame.content), message + offset, 0) != 0 ||
-            mbedtls_sha256(message, sizeof(message), pending.digest, 0) != 0) {
+        const NdnOrigin::ReceiptPreimage message = NdnOrigin::receiptPreimage(ndnMac.data(), signedDigest);
+        if (mbedtls_sha256(message.data(), message.size(), pending.digest, 0) != 0) {
             LOG_E("NDN", "Could not hash pending record");
             return;
         }
@@ -185,9 +180,11 @@ private:
     WirelessManager& wirelessManager;
     NdnMatchStore& matches;
     CrashRecordStore& crashes;
+    NdnOriginStore& originStore;
+    UUIDBytes event;
     Resender resender;
-    ReliableChannel<NdnCrashFrame> crashChannel;
-    ReliableChannel<NdnMatchFrame> matchChannel;
+    ReliableChannel<NdnOrigin::CrashFrame> crashChannel;
+    ReliableChannel<NdnOrigin::MatchFrame> matchChannel;
     mbedtls_ecp_group group;
     mbedtls_ecp_point key;
     std::array<uint8_t, 6> ndnMac{};

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The Network Data Node (NDN) listens continuously on ESP-NOW and uses Wi-Fi and LoRa for backhaul. An FDN is an optional ordinary peer. PDNs remain playable offline. A PDN may reuse a match slot only after the NDN saves the exact record, sends a signed receipt, and the PDN verifies the signature and persists the local saved mark. This does not wait for or prove server delivery.
+The Network Data Node (NDN) listens continuously on ESP-NOW and uses Wi-Fi and LoRa for backhaul. An FDN is an optional ordinary peer; PDNs remain playable offline. The originating PDN signs its record. The authorized NDN verifies and durably saves that signed object before signing a separate saved receipt. The PDN verifies that receipt and commits its own saved mark before reusing a match slot. The receipt does not wait for or prove onward delivery.
 
 ## Requirements
 
@@ -11,22 +11,38 @@ The Network Data Node (NDN) listens continuously on ESP-NOW and uses Wi-Fi and L
 - A full queue or write failure is logged and does not displace an unconfirmed match or block gameplay. Numbers do not reset upon wrap. Crash capture retains only its newest ten records regardless of receipt; its NDN saved mark is separate from historical `sentSeq`.
 - Only one record of each kind is in flight. New offers and transport retries run only in ESP-NOW mode outside a match or shootout. Existing radio backoff applies; a receipt must arrive within 1500 ms of an offer. If none commits, offer again on a later safe tick after 12 seconds. No FDN beacon, player context, radio success, or unsigned ACK can change a mark.
 
-### ESP-NOW encoding for the NDN signer
+### ESP-NOW wire contract
 
-This is the proposed matching encoding, not a hardware interoperability result. Use normal ESP-NOW unicast on the PDN peer channel (currently 6), with a configured NDN MAC, not a discovery broadcast.
+Use normal unicast on the PDN peer channel (currently 6), to the configured NDN. The driver's one-byte packet type precedes these payloads. The longest payload is 248 bytes (249 with the type).
 
-| Packet type | Payload (numbers little-endian unless noted) |
+| Packet ID | Payload |
 | --- | --- |
-| `kCrashRecord` (23) | `seqId:u8`, `kind:u8=1`, `recordNumber:u32`, retained 42-byte crash payload |
-| `kMatchRecord` (24) | `seqId:u8`, `kind:u8=2`, `recordNumber:u32`, retained 112-byte match payload |
-| `kRecordAck` (25) | Legacy 8-byte prefix (`seqId:u8`, `kind:u8`, `recordNumber:u32`, `contentCrc:u16`) followed by `r[32]` and `s[32]`, unsigned big-endian, no DER or padding beyond the fixed width |
+| 23 `kCrashRecord` | Signed-object frame (178 bytes) with a 42-byte crash record, kind 1 |
+| 24 `kMatchRecord` | Signed-object frame (248 bytes) with a 112-byte match record, kind 2 |
+| 25 `kRecordAck` | 72 bytes: transport sequence `u8`, kind `u8`, record number `u32le`, content CRC-16/XMODEM `u16le`, P-256 `r[32] || s[32]` (unsigned big-endian) |
 
-Apply ECDSA P-256 to `SHA256(ASCII(\"PDN-NDN-SAVED-v1\") || originPdnMac[6] || ndnMac[6] || kind:u8 || recordNumber:u32le || SHA256(content))`. The domain has no NUL. `content` is exactly the record bytes after the 6-byte envelope. `contentCrc` is CRC-16/XMODEM (polynomial `0x1021`, initial value `0x0000`, no reflection or final XOR), not authentication. Neither frame sequence ID participates in the signature.
+The signed-object frame is the transport sequence `u8`, then canonical bytes, then `DER_length:u8` and `DER_signature[72]`. The DER length is 1–72, with the unused bytes zero. Canonical bytes, in order:
+
+| Canonical field | Encoding |
+| --- | --- |
+| Kind and number | `u8`, then `u32le` |
+| Origin role | `u8 = 1` (PDN) |
+| Event and inventory | 16 bytes each, UUID in text order |
+| Staffed label | `u16be` |
+| Origin MAC | 6 bytes, equal to the ESP-NOW source |
+| Object nonce | 16 random bytes, generated once and persisted; never renewed for a retry |
+| Record content | Retained 42- or 112-byte codec, below |
+
+**Origin:** ECDSA P-256 DER over `SHA256(ASCII("PDN-ORIGIN-RECORD-V1") || 00 || canonical_bytes)`, using the same key as staffed USB proof. A PDN does not offer a record without that key. It commits the full signed object locally before sending it, and reloads those exact bytes after reboot. An already-signed pending head for another event isn't silently re-signed: restore its event configuration to drain it first. Previously queued representable matches and retained crashes can be attested on first offer; the event field is the custody event, not proof of when the record occurred.
+
+**Receipt:** ECDSA P-256 over `SHA256(ASCII("PDN-NDN-SAVED-v2") || ndn_mac[6] || SHA256(signed_object))`, with no NUL following the receipt domain. `signed_object` is the complete record payload excluding the transport sequence, including DER length, DER bytes and zero padding. The receive MAC must equal the configured NDN MAC. The legacy CRC covers record content only (polynomial `0x1021`, init `0`, no reflection or final XOR); sequence IDs and the CRC are not authenticators. The older v1 receipt signature and unsigned eight-byte ACK cannot release records.
 
 Match content order: match UUID, hunter and bounty draw times (`u32` each), hunter and bounty player UUIDs, hunter and bounty team UUIDs, winner UUID, UTC milliseconds (`i64`). UUIDs are 16 raw bytes in text order. Crash content order: crash number and uptime milliseconds (`u32` each), reset reason (`u8`), PC and exception cause (`u32` each), task name (16 bytes) and commit hash (9 bytes). An empty task name means no dump details; with a task present, exception cause `0xffff` means unavailable.
 
-The NDN must durably commit the record before signing. If an offer repeats the exact originating PDN, record kind, number and bytes, it may reissue the receipt for that committed copy; a failure to save must not produce a receipt. Backhaul state is irrelevant to signing. The PDN accepts only the configured NDN and exact outstanding record, persists its mark before making the slot reusable, and ignores a duplicate once the mark commits.
+### Staff provisioning and evidence retention
 
-Use `[ndn]` in local `wifi_credentials.ini`: `mac_hex` is 12 hex digits and `receipt_key_hex` is 130 hex digits (`04 || X[32] || Y[32]`, SEC1 uncompressed P-256). Both are non-secret; leave empty to disable transport. Do not provision the NDN private signing key, an OTA key or a gameplay key on a PDN.
-
-The new PDN match handshake carries real player/team UUIDs alongside the old short IDs in its existing ESP-NOW match packet. Both duel PDNs need this revision; the FDN symbol and cable-context packet layouts are unchanged. Legacy JSON lacks the UUID metadata and occurrence time, and is not auto-migrated. Do not erase NVS or reuse a device identity with reset sequence state when old custody remains outstanding.
+- At [staffed event check-in](../../../docs/staffed-origin-checkin.md), use the event UUID as the registry event. The NDN verifies the frame against the trusted event registry's `PDN` role, inventory UUID, label and public key, and the source MAC against the signed origin MAC. Never accept a first-airborne key. The NDN has a distinct key authorized only for saved receipts.
+- Set `[ndn]` in local `wifi_credentials.ini`: `event_id` is the event UUID, `mac_hex` is the 12-digit NDN MAC, and `receipt_key_hex` is the 130-digit uncompressed P-256 public point (`04 || X || Y`). These inputs are public. Blank or invalid configuration disables sending. No provisioning or signing secrets cross the record wire.
+- Before signing, the NDN must verify the origin signature, context and shape, and durably commit the exact signed object. Preserve that object, verified event/role key reference and signed receipt as independently verifiable evidence after the PDN reuses the slot. Reissue a receipt only for the identical committed object; a different nonce/object is not a duplicate, even with the same record number. A failed save emits no receipt. Reject unauthorized/out-of-event objects; do not treat retries as new scoring events.
+- The signature gives origin attribution and integrity, not secrecy, authenticated opponent identity, hardware tamper resistance or authoritative scoring. Record and receipt fields are public; unrelated gameplay and debug frames are not made authenticated by this change. Protect provisioning and Wi-Fi credentials as before.
+- The successor sends the legacy gameplay packet reliably, plus optional registration metadata for registered handshakes on the same packet ID. The original `7cee919585` peer can duel without the metadata; such a match stays local. FDN symbol and cable-context framing is unchanged. The receipt-only `619951a7` development build used extended gameplay frames for all commands and is not a supported mixed-version peer. Legacy JSON lacks the required player UUIDs and stays local.
