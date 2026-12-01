@@ -21,7 +21,7 @@ The PDN SHALL persist completed standalone 1v1 matches in a bounded non-volatile
 - Each persisted standalone match SHALL increment the PDN's persisted `match_sequence_number` by `1` (starting at `1`) and write the binary match record into a `32`-slot circular buffer indexed by `(match_sequence_number - 1) mod 32`.
 - Binary match records containing raw 16-byte UUIDs (which may include `0x00` bytes) SHALL round-trip through non-volatile storage without null-byte truncation.
 - When all `32` slots hold pending records, the PDN SHALL refuse to store the next record without overwriting any pending record or advancing the sequence counter.
-- The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially). If `collected_high_water_mark > match_sequence_number` (such as after storage corruption), the PDN SHALL clamp `collected_high_water_mark` to `match_sequence_number`. A retained match with sequence number `N` is pending whenever `N > collected_high_water_mark` and `N > match_sequence_number - 32`.
+- The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially). On read, the effective watermark is the smaller of that stored value and `match_sequence_number`; the read does not repair the stored value. A retained match with sequence number `N` is pending whenever `N` exceeds the effective watermark and `match_sequence_number - 32`.
 - Advancing `collected_high_water_mark` to `M` marks all matches `<= M` as collected while leaving any newer matches `> M` pending.
 
 #### Scenario: 33rd match is refused while 32 are pending

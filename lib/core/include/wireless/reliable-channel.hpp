@@ -60,9 +60,8 @@ public:
                               size_t len, bool success) = 0;
 
     /**
-     * sizeof the payload struct this channel is typed on. The transport uses
-     * it to tell a same-size re-claim from a different-size collision on the
-     * same PktType.
+     * Payload size used to reject different-size claims to the same PktType.
+     * Equal sizes do not establish that the payload types match.
      */
     virtual size_t payloadSize() const = 0;
 
@@ -128,8 +127,6 @@ public:
     /** Decode + dispatch one inbound packet: dedup, then onReceive. */
     bool deliver(const uint8_t* fromMac, const uint8_t* data, size_t len) {
         if (len != sizeof(P)) {
-            // The radio's FCS already rejects corrupt frames, so a wrong length
-            // means the sender's payload struct differs (firmware mismatch).
             logLengthMismatch(packetType, len, sizeof(P));
             return false;
         }

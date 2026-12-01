@@ -28,8 +28,9 @@ public:
 
     /**
      * Get-or-create the channel owning a PktType; the transport keeps ownership.
-     * A re-claim with the same payload size returns the existing channel with its
-     * abandon callback rebound; a different payload size logs and returns nullptr.
+     * Re-claim a PktType only with the same concrete payload type P; the existing
+     * channel's abandon callback is rebound. The runtime check rejects unequal
+     * sizes, not different types of equal size.
      */
     template <class P>
     ReliableChannel<P>* channel(PktType type,

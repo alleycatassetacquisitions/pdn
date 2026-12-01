@@ -44,8 +44,8 @@ Type commands at the prompt and press Enter:
 | `add [hunter\|bounty]` | Add a new device at runtime |
 | `cable <a> <b>` | Connect devices via serial cable |
 | `disconnect <n>` | Disconnect device's serial cable |
-| `press <n> [primary\|secondary]` | Simulate button press |
-| `longpress <n> <ms>` | Simulate long press with duration |
+| `b [n]` / `b2 [n]` | Click the primary / secondary button on device `n` (default: selected device) |
+| `longpress [n] [ms]` | Hold the primary button |
 | `peer <src> <dst> <type> [hex]` | Send ESP-NOW packet between devices |
 | `inject <dst> <type> [hex]` | Inject ESP-NOW packet from external source |
 | `role [n\|all]` | Show a device's role, or every device's |
@@ -99,9 +99,9 @@ role all               # Check each device's role
 cable 0 2              # Connect hunter to bounty - starts handshake
 # Watch devices progress through: Idle → MatchCountdown → MatchState
 
-# Press buttons during match
-press 0 primary        # Hunter presses button
-press 2 primary        # Bounty presses button
+# Press the primary buttons when the match starts
+b 0                    # Hunter presses button
+b 2                    # Bounty presses button
 ```
 
 ## Architecture

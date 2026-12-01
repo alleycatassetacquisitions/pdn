@@ -224,9 +224,9 @@ private:
     bool isHunterWinner() const;
     bool appendRecordToStorage(const Match& match);
 
-    // Gate for every post-handshake command: sender MAC and matchId must match the active
-    // match, else any ESP-NOW neighbor could forge a result. SEND_MATCH_ID is exempt: it
-    // establishes the peering.
+    // Post-handshake commands must match the active opponent's MAC and match ID.
+    // SEND_MATCH_ID instead requires an already established direct opponent peer.
+    // Neither check authenticates the sender cryptographically.
     bool isFromActiveMatchOpponent(const MatchCommand& command) const;
 
     void primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter);

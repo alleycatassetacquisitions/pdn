@@ -18,8 +18,8 @@ constexpr uint8_t OP_HELLO = 0x00;
 constexpr size_t HELLO_PAYLOAD_LEN = 14;
 constexpr size_t HELLO_FRAME_LEN = 2 + 1 + HELLO_PAYLOAD_LEN + 2;
 
-// Set once this device's ConnectionAnnounce to the head it currently holds has
-// been delivered; cleared by a head change until re-confirmed under the new one.
+// Set on MAC-layer send success for this device's ConnectionAnnounce to its
+// current head, not on roster admission. A head change clears it.
 constexpr uint8_t HELLO_FLAG_CONFIRMED = 0x01;
 // Asserted by the device whose own MAC came back around the ring and relayed
 // downstream by every child. Ring closure is visible only at that one device,
