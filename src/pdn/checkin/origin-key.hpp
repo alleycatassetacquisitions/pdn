@@ -52,6 +52,7 @@ class KeyStore {
 public:
     /** ABSENT permits first enrollment; ERROR never does. */
     enum class Read { PRESENT, ABSENT, ERROR };
+    /** Allows platform stores to be destroyed through the shared interface. */
     virtual ~KeyStore() = default;
     /** Reads a single item, rejecting any size other than length. */
     virtual Read read(const char* name, uint8_t* bytes, size_t length) = 0;
