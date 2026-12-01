@@ -26,7 +26,6 @@ Before contributing, please ensure that you follow these steps:
 - **`GameSession` owns shared gameplay managers.** `AppConfig` registers separate provisioning, hub, match, shootout, and symbol apps.
 - **RDC owns serial HELLO and peer context.** Use `getPeerMac()` and `getPeerDeviceType()`; neither implies an upstream identity.
 - **`SerialManager` callbacks are single-slot per jack, owned by RDC.** `setOnStringReceivedCallback()` overwrites. Calling it from game code breaks the handshake; use ESP-NOW for application messages.
-- **NDN cutover reviews target `comms-rewrite`.** Keep the optional desk/game and PIN paths separate from record custody. Do not land the retired FDN relay, spool or uploader to obtain the local storage or gameplay changes.
 
 ### Contribution Workflow
 

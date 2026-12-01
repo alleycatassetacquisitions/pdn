@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <vector>
+#include <deque>
 #include <queue>
 #include <unordered_map>
 #include <limits>
@@ -61,6 +62,23 @@ public:
     /** The process-wide singleton, or nullptr before CreateEspNowManager. */
     static EspNowDriver* GetInstance() {
         return instance;
+    }
+
+    /** Supplies the main-loop dispatch policy, including driver retries. */
+    void setSendGate(bool (*gate)(PktType)) { sendGate = gate; }
+
+    /** Drops blocked queued sends without releasing a slot still owed a callback. */
+    void discardBlockedSends() {
+        if (inFlight.ptr != nullptr && !canSend(inFlight)) inFlightCancelled = true;
+        xSemaphoreTake(sendMutex, portMAX_DELAY);
+        sendQueue.erase(std::remove_if(sendQueue.begin(), sendQueue.end(),
+                                       [this](const DataSendBuffer& frame) {
+                                           if (canSend(frame)) return false;
+                                           free(frame.ptr);
+                                           return true;
+                                       }),
+                        sendQueue.end());
+        xSemaphoreGive(sendMutex);
     }
 
     // === PEER COMMS INTERFACE === //
@@ -149,6 +167,8 @@ public:
                 return;
             }
             wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
+            // Station settings are RAM-only, even when record NVS cannot initialize.
+            config.nvs_enable = 0;
             esp_err_t initErr = esp_wifi_init(&config);
             if (initErr != ESP_OK) {
                 LOG_E("ENC", "esp_wifi_init failed: %s", esp_err_to_name(initErr));
@@ -258,6 +278,7 @@ public:
         // allocation per attempt. Callers that care retry; the reliable layer
         // has its own timer.
         if (peerCommsState != PeerCommsState::ENABLED) return -1;
+        if (sendGate != nullptr && !sendGate(packetType)) return -1;
         if (length > MAX_PKT_DATA_SIZE) {
             LOG_W("ENC", "ESP-NOW: Tried to send too large of buffer: %u of max %u\n",
                   length,
@@ -285,7 +306,7 @@ public:
         buffer.len = sizeof(DataPktHdr) + length;
 
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        sendQueue.push(buffer);
+        sendQueue.push_back(buffer);
         xSemaphoreGive(sendMutex);
 
         // Offered now rather than at the next exec(), so a send does not wait a
@@ -385,6 +406,14 @@ private:
         uint8_t* ptr;
         size_t len;
     };
+
+    bool canSend(const DataSendBuffer& frame) const {
+        const DataPktHdr* header = reinterpret_cast<const DataPktHdr*>(frame.ptr);
+        return sendGate == nullptr || sendGate(header->packetType);
+    }
+
+    bool (*sendGate)(PktType) = nullptr;
+    bool inFlightCancelled = false;
 
     explicit EspNowDriver(const std::string& name)
         : PeerCommsDriverInterface(name)
@@ -510,6 +539,10 @@ private:
         // is always consumed against an empty slot before the next frame is
         // claimed, so it can never be charged to a successor.
         if (inFlight.ptr == nullptr) return;
+        if (inFlightCancelled || !canSend(inFlight)) {
+            finishInFlight(false);
+            return;
+        }
 
         if (outcome == Completion::SUCCEEDED) {
             LOG_D("ENC", "Send SUCCESS");
@@ -550,15 +583,20 @@ private:
         // The lock covers sendQueue and nothing else; the slot is this task's.
         DataSendBuffer next{};
         xSemaphoreTake(sendMutex, portMAX_DELAY);
+        while (!sendQueue.empty() && !canSend(sendQueue.front())) {
+            free(sendQueue.front().ptr);
+            sendQueue.pop_front();
+        }
         if (sendQueue.empty()) {
             xSemaphoreGive(sendMutex);
             return;
         }
         next = sendQueue.front();
-        sendQueue.pop();
+        sendQueue.pop_front();
         xSemaphoreGive(sendMutex);
 
         inFlight = next;
+        inFlightCancelled = false;
         inFlightRetries = 0;
         if (transmitInFlight()) return;
 
@@ -616,7 +654,7 @@ private:
         xSemaphoreTake(sendMutex, portMAX_DELAY);
         while (!sendQueue.empty()) {
             free(sendQueue.front().ptr);
-            sendQueue.pop();
+            sendQueue.pop_front();
         }
         xSemaphoreGive(sendMutex);
     }
@@ -771,7 +809,7 @@ private:
     // Frames nobody has claimed yet. sendData is the one entry point a caller off
     // the main loop could reach, so the queue takes a lock even though every
     // caller today is on it.
-    std::queue<DataSendBuffer> sendQueue;
+    std::deque<DataSendBuffer> sendQueue;
 
     // Storage for rssi, filled from each ESP-NOW receive callback (rx_ctrl).
     // Written on the WiFi task and read from the main loop, so it shares

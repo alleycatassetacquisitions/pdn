@@ -1,3 +1,5 @@
+> Superseded design: see the [signed NDN contract](../../specs/match-collection/spec.md). In particular, boot-time NVS erase is not an allowed recovery action.
+
 ## Wire contract
 
 - **FDN beacon**: `PlayerInfoPkt` gains a trailing `senderDeviceType` byte. The FDN beacons every 12 s from its tick, in every app.

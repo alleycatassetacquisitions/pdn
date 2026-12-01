@@ -126,9 +126,8 @@ private:
     bool isAuxRequired() override;
 
     SimpleTimer matchInitializationTimer;
-    // Two retransmit spans (the hunter's SEND_MATCH_ID, then the bounty's ack) plus
-    // 250 ms margin: a bounty whose ack lands after the hunter gave up counts down alone.
-    static constexpr int MATCH_INITIALIZATION_TIMEOUT =
+    // Space repeated attempts without clearing an in-progress handshake owned by MatchManager.
+    static constexpr int MATCH_INITIALIZATION_RETRY_DELAY_MS =
     2 * static_cast<int>(Resender::RETRANSMIT_SPAN_MS) + 250;
 
     // void serialEventCallbacks(const std::string& message);

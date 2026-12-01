@@ -73,12 +73,12 @@ void Idle::onStateLoop(PDN* pdn) {
     bool shootoutActive = shMgr && shMgr->active();
     if (!shootoutActive && isConnected()) {
         if (posseManager->canInitiateMatch()) {
-            if (!matchInitialized) {
+            if (!matchInitialized && !matchManager->getCurrentMatch()) {
                 const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
                 if (peerMac != nullptr) {
                     matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
                     matchInitialized = true;
-                    matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
+                    matchInitializationTimer.setTimer(MATCH_INITIALIZATION_RETRY_DELAY_MS);
                 }
             }
         }
@@ -86,7 +86,6 @@ void Idle::onStateLoop(PDN* pdn) {
 
     if(matchInitializationTimer.expired()) {
         matchInitialized = false;
-        matchManager->clearCurrentMatch();
     }
 }
 

@@ -21,26 +21,44 @@ public:
     bool prepare(NdnOrigin::Frame<Size>& frame, SavedRecordKind kind, uint32_t number,
                  const UUIDBytes& event, const uint8_t* origin, const uint8_t (&content)[Size]) {
         const char* slot = kind == SavedRecordKind::MATCH ? "offer_match" : "offer_crash";
-        const std::string persisted = storage.read(NDN_MATCH_NAMESPACE, slot, "!");
+        const char* index = kind == SavedRecordKind::MATCH ? "offer_m_seq" : "offer_c_seq";
+        uint32_t witnessed = 0;
+        const StorageReadResult indexResult =
+        storage.readUInt32String(NDN_MATCH_NAMESPACE, index, witnessed);
+        if (number == 0 || indexResult == StorageReadResult::ERROR || witnessed > number ||
+            (indexResult == StorageReadResult::FOUND && witnessed == 0)) {
+            LOG_E("NDN_ORIGIN", "Invalid offer index; retaining record");
+            return false;
+        }
+        std::string persisted;
+        const StorageReadResult result = storage.readString(NDN_MATCH_NAMESPACE, slot, persisted);
+        if (result == StorageReadResult::ERROR ||
+            (result == StorageReadResult::NOT_FOUND && witnessed == number)) {
+            LOG_E("NDN_ORIGIN", "Cannot read saved offer; retaining record");
+            return false;
+        }
         OriginCheckin::Identity identity;
         if (!key.getIdentity(identity)) return false;
-        if (persisted != "!") {
+        if (result == StorageReadResult::FOUND) {
             if (!decode(persisted, reinterpret_cast<uint8_t*>(&frame) + 1, frame.SIGNED_SIZE) ||
-                frame.kind != static_cast<uint8_t>(kind) || frame.getNumber() > number ||
-                frame.signatureLength == 0 || frame.signatureLength > sizeof(frame.signature)) {
+                frame.kind != static_cast<uint8_t>(kind) || frame.getNumber() == 0 ||
+                frame.getNumber() < witnessed || frame.getNumber() > number ||
+                frame.context.role != NdnOrigin::RECORD_ROLE || frame.signatureLength == 0 ||
+                frame.signatureLength > sizeof(frame.signature)) {
                 LOG_E("NDN_ORIGIN", "Invalid saved offer; retaining record");
                 return false;
             }
             if (frame.getNumber() == number) {
                 // Never re-sign an outstanding number, even across staff configuration changes.
-                return frame.context.role == NdnOrigin::RECORD_ROLE &&
-                       std::memcmp(frame.context.event, event.bytes, sizeof(event.bytes)) == 0 &&
-                       std::memcmp(frame.context.inventory, identity.inventoryId.data(), 16) == 0 &&
-                       frame.context.labelBigEndian[0] ==
-                       static_cast<uint8_t>(identity.label >> 8) &&
-                       frame.context.labelBigEndian[1] == static_cast<uint8_t>(identity.label) &&
-                       std::memcmp(frame.context.originMac, origin, 6) == 0 &&
-                       std::memcmp(frame.content, content, Size) == 0;
+                const bool sameContext =
+                std::memcmp(frame.context.event, event.bytes, sizeof(event.bytes)) == 0 &&
+                std::memcmp(frame.context.inventory, identity.inventoryId.data(), 16) == 0 &&
+                frame.context.labelBigEndian[0] == static_cast<uint8_t>(identity.label >> 8) &&
+                frame.context.labelBigEndian[1] == static_cast<uint8_t>(identity.label) &&
+                std::memcmp(frame.context.originMac, origin, 6) == 0 &&
+                std::memcmp(frame.content, content, Size) == 0;
+                return sameContext &&
+                       (witnessed == number || commitOffer(slot, index, number, persisted));
             }
         }
         frame = {};
@@ -68,14 +86,23 @@ public:
         frame.signatureLength = static_cast<uint8_t>(signature.length);
         std::memcpy(frame.signature, signature.der.data(), signature.length);
         const std::string encoded = encode(frame.canonicalBytes(), frame.SIGNED_SIZE);
-        if (storage.write(NDN_MATCH_NAMESPACE, slot, encoded) != encoded.size()) {
+        return commitOffer(slot, index, number, encoded);
+    }
+
+private:
+    bool commitOffer(const char* slot, const char* index, uint32_t number,
+                     const std::string& encoded) {
+        // The witness prevents an offer that was eligible to send from ever
+        // being re-created if the backend later loses its payload.
+        const std::string sequence = std::to_string(number);
+        if (storage.write(NDN_MATCH_NAMESPACE, slot, encoded) != encoded.size() ||
+            storage.write(NDN_MATCH_NAMESPACE, index, sequence) != sequence.size()) {
             LOG_E("NDN_ORIGIN", "Could not commit signed offer");
             return false;
         }
         return true;
     }
 
-private:
     static unsigned nibble(char digit) {
         if (digit >= '0' && digit <= '9') return digit - '0';
         if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;

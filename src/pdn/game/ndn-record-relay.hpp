@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string_view>
 
 #include <mbedtls/ecdsa.h>
@@ -20,7 +21,7 @@ public:
     /** The radio and local stores must outlive the relay. */
     NdnRecordRelay(WirelessManager& wirelessManager, NdnMatchStore& matches,
                    CrashRecordStore& crashes, NdnOriginStore& originStore, const char* eventId,
-                   std::string_view macHex, std::string_view keyHex)
+                   std::string_view macHex, std::string_view keyHex, StorageInterface& storage)
         : wirelessManager(wirelessManager)
         , matches(matches)
         , crashes(crashes)
@@ -30,20 +31,8 @@ public:
         , matchChannel(&wirelessManager, &resender, PktType::kMatchRecord, nullptr) {
         mbedtls_ecp_group_init(&group);
         mbedtls_ecp_point_init(&key);
-        uint8_t point[65];
-        configured = UUIDBytes::parse(eventId, event) && !event.isZero() &&
-                     decodeHex(macHex, ndnMac.data(), ndnMac.size()) && (ndnMac[0] & 1) == 0 &&
-                     ndnMac != std::array<uint8_t, 6>{} &&
-                     decodeHex(keyHex, point, sizeof(point)) && point[0] == 4 &&
-                     mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-                     mbedtls_ecp_point_read_binary(&group, &key, point, sizeof(point)) == 0 &&
-                     mbedtls_ecp_check_pubkey(&group, &key) == 0;
-        if (!configured) {
-            if (!macHex.empty() || !keyHex.empty()) {
-                LOG_E("NDN", "Invalid receipt route or verification key");
-            }
-            return;
-        }
+        configured = configureRoute(storage, eventId, macHex, keyHex);
+        if (!configured) return;
         // Authenticated binding below, not the unauthenticated seqId, decides duplicates.
         wirelessManager.setEspNowPacketHandler(
         PktType::kRecordAck,
@@ -71,10 +60,18 @@ public:
         if (gameplayActive || !wirelessManager.isEspNowReady()) {
             crashChannel.cancel(ndnMac.data());
             matchChannel.cancel(ndnMac.data());
+            crash.candidate.reset();
+            match.candidate.reset();
+            crash.window.invalidate();
+            match.window.invalidate();
             return;
         }
+        const bool crashReceived = processReceipt(
+        crash, crashChannel, [this](uint32_t number) { return crashes.markNdnSaved(number); });
+        const bool matchReceived = processReceipt(
+        match, matchChannel, [this](uint32_t number) { return matches.markSaved(number); });
         resender.sync();
-        if (canOffer(crash)) {
+        if (!crashReceived && canOffer(crash)) {
             crash.nextOffer.setTimer(IDLE_RETRY_MS);
             uint32_t number = 0;
             CrashRecord record{};
@@ -83,7 +80,7 @@ public:
                       encodeNdnCrashRecord(record));
             }
         }
-        if (canOffer(match)) {
+        if (!matchReceived && canOffer(match)) {
             match.nextOffer.setTimer(IDLE_RETRY_MS);
             uint32_t number = 0;
             NdnMatchRecord record{};
@@ -97,12 +94,76 @@ private:
     static constexpr unsigned long RECEIPT_WINDOW_MS = 1500;
     static constexpr unsigned long IDLE_RETRY_MS = 12000;
 
+    bool configureRoute(StorageInterface& storage, std::string_view imageEvent,
+                        std::string_view imageMac, std::string_view imageKey) {
+        constexpr char ROUTE_KEY[] = "route_v1";
+        constexpr char ROUTE_WITNESS[] = "route_set";
+        constexpr size_t EVENT_LENGTH = 36;
+        constexpr size_t MAC_LENGTH = 12;
+        constexpr size_t KEY_LENGTH = 130;
+        std::string route;
+        std::string witness;
+        const StorageReadResult witnessResult =
+        storage.readString(NDN_MATCH_NAMESPACE, ROUTE_WITNESS, witness);
+        const StorageReadResult result = storage.readString(NDN_MATCH_NAMESPACE, ROUTE_KEY, route);
+        if (result == StorageReadResult::ERROR || witnessResult == StorageReadResult::ERROR ||
+            (witnessResult == StorageReadResult::FOUND &&
+             (witness != "1" || result != StorageReadResult::FOUND))) {
+            LOG_E("NDN", "Could not read the persisted custody route");
+            return false;
+        }
+        if (result == StorageReadResult::NOT_FOUND) {
+            if (imageEvent.empty() && imageMac.empty() && imageKey.empty()) return false;
+            if (imageEvent.size() != EVENT_LENGTH || imageMac.size() != MAC_LENGTH ||
+                imageKey.size() != KEY_LENGTH) {
+                LOG_E("NDN", "Incomplete or invalid custody route");
+                return false;
+            }
+            route.append(imageEvent).append(imageMac).append(imageKey);
+        }
+        if (route.size() != EVENT_LENGTH + MAC_LENGTH + KEY_LENGTH) {
+            LOG_E("NDN", "Invalid custody route length");
+            return false;
+        }
+        const std::string_view routeView(route);
+        const std::string_view mac = routeView.substr(EVENT_LENGTH, MAC_LENGTH);
+        const std::string_view receiptKey = routeView.substr(EVENT_LENGTH + MAC_LENGTH);
+        uint8_t point[65];
+        if (!UUIDBytes::parse(route.substr(0, EVENT_LENGTH).c_str(), event) || event.isZero() ||
+            !decodeHex(mac, ndnMac.data(), ndnMac.size()) || (ndnMac[0] & 1) != 0 ||
+            ndnMac == std::array<uint8_t, 6>{} || !decodeHex(receiptKey, point, sizeof(point)) ||
+            point[0] != 4 || mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1) != 0 ||
+            mbedtls_ecp_point_read_binary(&group, &key, point, sizeof(point)) != 0 ||
+            mbedtls_ecp_check_pubkey(&group, &key) != 0) {
+            LOG_E("NDN", "Invalid custody route or verification key");
+            return false;
+        }
+        if (result == StorageReadResult::NOT_FOUND) {
+            if (storage.write(NDN_MATCH_NAMESPACE, ROUTE_KEY, route) != route.size()) {
+                LOG_E("NDN", "Could not commit the custody route");
+                return false;
+            }
+        } else if ((!imageEvent.empty() && imageEvent != routeView.substr(0, EVENT_LENGTH)) ||
+                   (!imageMac.empty() && imageMac != mac) ||
+                   (!imageKey.empty() && imageKey != receiptKey)) {
+            LOG_W("NDN", "Ignoring image custody route changes; keeping the persisted route");
+        }
+        // A route used for custody must never be re-seeded if its value later disappears.
+        if (witnessResult == StorageReadResult::NOT_FOUND &&
+            storage.write(NDN_MATCH_NAMESPACE, ROUTE_WITNESS, "1") != 1) {
+            LOG_E("NDN", "Could not commit the custody route witness");
+            return false;
+        }
+        return true;
+    }
+
     struct Pending {
         uint32_t number = 0;
         uint16_t crc = 0;
         uint8_t digest[32]{};
         SimpleTimer window;
         SimpleTimer nextOffer;
+        std::optional<NdnSavedReceipt> candidate;
     };
 
     static bool canOffer(Pending& pending) {
@@ -144,20 +205,30 @@ private:
         const bool isMatch = receipt.kind == static_cast<uint8_t>(SavedRecordKind::MATCH);
         if (!isMatch && receipt.kind != static_cast<uint8_t>(SavedRecordKind::CRASH)) return;
         Pending& pending = isMatch ? match : crash;
+        // A receive drain may contain many public precheck matches; keep one per lane.
+        if (pending.candidate) return;
         pending.window.updateTime();
         if (!pending.window.isRunning() || pending.window.expired() ||
-            receipt.recordNumber != pending.number || receipt.contentCrc != pending.crc ||
-            !verify(pending.digest, receipt.signature))
+            receipt.recordNumber != pending.number || receipt.contentCrc != pending.crc)
             return;
+        pending.candidate = receipt;
+    }
 
-        pending.window.invalidate();
-        if (isMatch)
-            matchChannel.cancel(ndnMac.data());
-        else
-            crashChannel.cancel(ndnMac.data());
-        if (isMatch ? matches.markSaved(pending.number) : crashes.markNdnSaved(pending.number)) {
-            pending.nextOffer.invalidate();
+    template <class Frame, class MarkSaved>
+    bool processReceipt(Pending& pending, ReliableChannel<Frame>& channel, MarkSaved markSaved) {
+        if (!pending.candidate) return false;
+        pending.window.updateTime();
+        if (pending.window.expired()) {
+            pending.candidate.reset();
+            return false;
         }
+        const bool valid = verify(pending.digest, pending.candidate->signature);
+        pending.candidate.reset();
+        if (!valid) return false;
+        pending.window.invalidate();
+        channel.cancel(ndnMac.data());
+        if (markSaved(pending.number)) pending.nextOffer.invalidate();
+        return true;
     }
 
     bool verify(const uint8_t (&digest)[32], const uint8_t (&signature)[64]) {

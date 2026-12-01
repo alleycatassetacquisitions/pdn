@@ -54,11 +54,14 @@ public:
         runningPartition = esp_ota_get_running_partition();
         updatePartition = esp_ota_get_next_update_partition(nullptr);
         esp_ota_img_states_t state;
-        runningImagePending = runningPartition != nullptr &&
-                              esp_ota_get_state_partition(runningPartition, &state) == ESP_OK &&
-                              state == ESP_OTA_IMG_PENDING_VERIFY;
-        guardingPendingImage = runningImagePending && esp_task_wdt_add(nullptr) == ESP_OK;
-        if (runningImagePending && !guardingPendingImage) {
+        if (runningPartition != nullptr &&
+            esp_ota_get_state_partition(runningPartition, &state) == ESP_OK &&
+            state == ESP_OTA_IMG_PENDING_VERIFY) {
+            confirmation = ImageConfirmation::PENDING;
+        }
+        guardingPendingImage =
+        confirmation == ImageConfirmation::PENDING && esp_task_wdt_add(nullptr) == ESP_OK;
+        if (confirmation == ImageConfirmation::PENDING && !guardingPendingImage) {
             LOG_E(TAG, "could not put the main task on the task watchdog");
         }
     }
@@ -144,9 +147,12 @@ public:
     /** Nothing to set up beyond the constructor. */
     int initialize() override { return 0; }
 
+    /** True if the running image is not at risk of automatic probation rollback. */
+    bool isRunningImageConfirmed() const { return confirmation == ImageConfirmation::CONFIRMED; }
+
     /** Feeds the watchdog while the image is pending; confirms it after PENDING_IMAGE_CONFIRM_MS of loop(). */
     void exec() override {
-        if (!runningImagePending) {
+        if (confirmation != ImageConfirmation::PENDING) {
             return;
         }
         if (!confirmTimer.isRunning()) {
@@ -158,8 +164,10 @@ public:
             }
             return;
         }
-        runningImagePending = false;
-        if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+        if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+            confirmation = ImageConfirmation::CONFIRMED;
+        } else {
+            confirmation = ImageConfirmation::FAILED;
             LOG_E(TAG, "could not confirm the running image; the next boot rolls it back");
         }
         if (guardingPendingImage) {
@@ -211,6 +219,7 @@ private:
     // 0 means no write is open; IDF handles start at 1.
     esp_ota_handle_t otaHandle = 0;
     SimpleTimer confirmTimer;
-    bool runningImagePending = false;
+    enum class ImageConfirmation { CONFIRMED, PENDING, FAILED };
+    ImageConfirmation confirmation = ImageConfirmation::CONFIRMED;
     bool guardingPendingImage = false;
 };

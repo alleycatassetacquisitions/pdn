@@ -9,14 +9,9 @@
 #include <cstdlib>
 #include <cstdarg>
 #include <esp_system.h>
-#include <esp_core_dump.h>
 #include <driver/usb_serial_jtag.h>
 #include "device/crash/crash-record-store.hpp"
 #include "device/drivers/logger.hpp"
-
-#ifndef FIRMWARE_COMMIT_HASH
-#define FIRMWARE_COMMIT_HASH "unknown"
-#endif
 
 /** USB serial command (line-terminated) to dump the crash log via flushToSerial(). */
 inline constexpr const char CRASH_LOG_SERIAL_COMMAND[] = "CRASHLOG";
@@ -28,7 +23,8 @@ public:
     explicit CrashLogger(StorageInterface& storage)
         : crashRecordStore(storage) {}
 
-    /** Call first in setup(): returns the uptime the last boot noted, and clears it. */
+    /** Call first in setup(): consumes the last boot's crash attribution state and returns its
+     * uptime. */
     static uint32_t takeCrashedBootUptime();
 
     /** Call every loop() pass. */
@@ -39,56 +35,7 @@ public:
      * call before the radio exists, since it only touches storage.
      * `crashedBootUptimeMs` comes from takeCrashedBootUptime().
      */
-    void capture(uint32_t crashedBootUptimeMs) {
-        if (hasCaptured) return;
-        hasCaptured = true;
-
-        esp_reset_reason_t reason = esp_reset_reason();
-
-        bool hadCoreDumpSummary = false;
-        esp_core_dump_summary_t summary{};
-        if (esp_core_dump_get_summary(&summary) == ESP_OK) {
-            hadCoreDumpSummary = true;
-        }
-
-        if (!shouldCaptureReset(reason, hadCoreDumpSummary)) {
-            LOG_I(CRASH_LOG_TAG, "Reset reason %u (%s) — not recording crash",
-                  static_cast<unsigned>(reason), resetReasonName(static_cast<uint8_t>(reason)));
-            return;
-        }
-
-        CrashRecord rec{};
-        rec.resetReason = static_cast<uint8_t>(reason);
-        rec.timestamp = crashedBootUptimeMs;
-
-        // A summary can hold placeholders: no task when the dump stopped before the
-        // note pointing at the crashed task or skipped that task's TCB, and a fake PC
-        // with an invalid cause when the crashed task's stack was unusable.
-        if (hadCoreDumpSummary && summary.exc_task[0] != '\0' &&
-            summary.ex_info.exc_cause != CORE_DUMP_INVALID_CAUSE) {
-            CoreDumpDetails& details = rec.coreDumpDetails.emplace();
-            details.programCounter = summary.exc_pc;
-            // A task watchdog panic hands the core dump the running task's interrupt
-            // frame, and interrupt entry never stores an exception cause in it.
-            if (reason != ESP_RST_TASK_WDT) {
-                details.exceptionCause = summary.ex_info.exc_cause;
-            }
-            strncpy(details.taskName, summary.exc_task, TASK_NAME_LENGTH - 1);
-            details.taskName[TASK_NAME_LENGTH - 1] = '\0';
-        }
-
-        copyBuildCommitHash(rec.commitHash);
-
-        if (!crashRecordStore.append(rec)) {
-            LOG_E(CRASH_LOG_TAG, "Crash record not committed; keeping any core dump");
-            return;
-        }
-        LOG_I(CRASH_LOG_TAG, "Captured crash #%lu: reason=%u %s commit=%s",
-              static_cast<unsigned long>(rec.crashNumber), rec.resetReason, describeCoreDump(rec.coreDumpDetails).c_str(),
-              rec.commitHash);
-
-        eraseCoreDumpAfterCapture(hadCoreDumpSummary);
-    }
+    void capture(uint32_t crashedBootUptimeMs);
 
     /** Dumps every stored record to the USB monitor, for a device on a bench. */
     void flushToSerial() const {
@@ -261,42 +208,6 @@ private:
 
     void trimSerialCommandBuffer() {
         trimSerialCommandBuffer(serialCommandBuffer, serialCommandLength);
-    }
-
-    // IDF's COREDUMP_INVALID_CAUSE_VALUE, which espcoredump does not export.
-    static constexpr uint32_t CORE_DUMP_INVALID_CAUSE = 0xFFFF;
-    /**
-     * Panics often reboot as ESP_RST_SW; capture when a core dump exists or the
-     * reset reason is an explicit fault (not a deliberate esp_restart()).
-     */
-    bool shouldCaptureReset(esp_reset_reason_t reason, bool hasCoreDumpSummary) const {
-        if (hasCoreDumpSummary) {
-            return true;
-        }
-        switch (reason) {
-            case ESP_RST_PANIC:
-            case ESP_RST_INT_WDT:
-            case ESP_RST_TASK_WDT:
-            case ESP_RST_WDT:
-            case ESP_RST_BROWNOUT:
-            case ESP_RST_CPU_LOCKUP:
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    static void copyBuildCommitHash(char* dest) {
-        strncpy(dest, FIRMWARE_COMMIT_HASH, COMMIT_HASH_LENGTH - 1);
-        dest[COMMIT_HASH_LENGTH - 1] = '\0';
-    }
-
-    void eraseCoreDumpAfterCapture(bool hadCoreDumpSummary) {
-        if (esp_core_dump_image_erase() == ESP_OK) {
-            LOG_I(CRASH_LOG_TAG, "Erased core dump partition after capture");
-        } else if (hadCoreDumpSummary) {
-            LOG_W(CRASH_LOG_TAG, "Core dump summary was read but erase failed");
-        }
     }
 
     static bool isCrashLogSerialCommand(const char* line) {

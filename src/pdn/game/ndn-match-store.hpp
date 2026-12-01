@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdio>
-#include <cstdlib>
 
 #include "device/drivers/logger.hpp"
 #include "device/drivers/storage-interface.hpp"
@@ -20,15 +19,14 @@ public:
 
     /** Persists without overwriting an unconfirmed record. */
     bool append(const NdnMatchRecord& record) {
-        const uint32_t indexed = readIndex("seq");
-        const uint32_t newest = recoverSequence(indexed);
-        const uint32_t saved = readIndex("saved");
-        if (saved > newest || newest == UINT32_MAX || newest - saved >= CAPACITY) {
+        Queue queue{};
+        if (!readQueue(queue)) return false;
+        if (queue.newest == UINT32_MAX || queue.newest - queue.saved >= CAPACITY) {
             LOG_E("NDN_MATCH", "Match queue cannot accept another record");
             return false;
         }
-        if (newest != indexed && !writeIndex("seq", newest)) return false;
-        const uint32_t number = newest + 1;
+        if (queue.newest != queue.indexed && !writeIndex("seq", queue.newest)) return false;
+        const uint32_t number = queue.newest + 1;
         uint8_t bytes[sizeof(number) + sizeof(record)];
         std::memcpy(bytes, &number, sizeof(number));
         std::memcpy(bytes + sizeof(number), &record, sizeof(record));
@@ -50,44 +48,81 @@ public:
 
     /** Only the oldest unconfirmed record may be offered or confirmed. */
     bool readPending(uint32_t& number, NdnMatchRecord& record) {
-        const uint32_t saved = readIndex("saved");
-        if (saved >= recoverSequence(readIndex("seq"))) return false;
-        return readEntry(saved + 1, record) ? (number = saved + 1, true) : false;
+        Queue queue{};
+        NdnMatchRecord pending{};
+        if (!readQueue(queue, &pending) || queue.saved == queue.newest) return false;
+        number = queue.saved + 1;
+        record = pending;
+        return true;
     }
 
     /** Commits a receipt-confirmed head; a failed write leaves the slot unavailable for reuse. */
     bool markSaved(uint32_t number) {
-        const uint32_t saved = readIndex("saved");
-        return saved != UINT32_MAX && number == saved + 1 &&
-               number <= recoverSequence(readIndex("seq")) && writeIndex("saved", number);
+        Queue queue{};
+        if (!readQueue(queue) || queue.saved == queue.newest || number != queue.saved + 1) {
+            return false;
+        }
+        return writeIndex("saved", number);
     }
 
 private:
-    uint32_t recoverSequence(uint32_t indexed) {
-        NdnMatchRecord candidate{};
-        return indexed != UINT32_MAX && readEntry(indexed + 1, candidate) ? indexed + 1 : indexed;
+    struct Queue {
+        uint32_t indexed = 0;
+        uint32_t newest = 0;
+        uint32_t saved = 0;
+    };
+
+    bool readQueue(Queue& queue, NdnMatchRecord* head = nullptr) {
+        if (!readIndex("seq", queue.indexed) || !readIndex("saved", queue.saved)) return false;
+
+        queue.newest = queue.indexed;
+        const uint32_t orphan = queue.indexed == UINT32_MAX ? 0 : queue.indexed + 1;
+        std::string encoded;
+        // A payload may commit before its index, but a second append must first
+        // repair that index. Validate every slot against this one-orphan layout
+        // rather than treating an unreadable or future slot as free.
+        for (uint32_t slot = 1; slot <= CAPACITY; ++slot) {
+            const uint32_t expected =
+            queue.indexed < slot ? 0 : queue.indexed - (queue.indexed - slot) % CAPACITY;
+            char key[10];
+            slotKey(key, slot);
+            const StorageReadResult result = storage.readString(NDN_MATCH_NAMESPACE, key, encoded);
+            if (result == StorageReadResult::NOT_FOUND && expected <= queue.saved) continue;
+
+            uint32_t number = 0;
+            if (result != StorageReadResult::FOUND ||
+                !decodeEntry(encoded, number, queue.saved, head) || number == 0 ||
+                (number - 1) % CAPACITY != slot - 1 || (number != expected && number != orphan)) {
+                LOG_E("NDN_MATCH", "Uncertain match slot %s", key);
+                return false;
+            }
+            if (number == orphan) queue.newest = orphan;
+        }
+        if (queue.saved > queue.newest || queue.newest - queue.saved > CAPACITY) {
+            LOG_E("NDN_MATCH", "Inconsistent match sequence and receipt index");
+            return false;
+        }
+        return true;
     }
 
     static void slotKey(char (&key)[10], uint32_t number) {
         std::snprintf(key, sizeof(key), "m_%u", static_cast<unsigned>((number - 1) % CAPACITY));
     }
 
-    bool readEntry(uint32_t number, NdnMatchRecord& record) {
-        char key[10];
-        slotKey(key, number);
-        const std::string encoded = storage.read(NDN_MATCH_NAMESPACE, key, "");
-        if (encoded.size() != 2 * (sizeof(number) + sizeof(record))) return false;
-        uint8_t bytes[sizeof(number) + sizeof(record)];
+    static bool decodeEntry(const std::string& encoded, uint32_t& number, uint32_t saved,
+                            NdnMatchRecord* head) {
+        uint8_t bytes[sizeof(number) + sizeof(NdnMatchRecord)];
+        if (encoded.size() != 2 * sizeof(bytes)) return false;
         for (size_t i = 0; i < sizeof(bytes); ++i) {
             const unsigned high = hexDigit(encoded[2 * i]);
             const unsigned low = hexDigit(encoded[2 * i + 1]);
             if (high > 15 || low > 15) return false;
             bytes[i] = static_cast<uint8_t>(high * 16 + low);
         }
-        uint32_t storedNumber;
-        std::memcpy(&storedNumber, bytes, sizeof(storedNumber));
-        if (storedNumber != number) return false;
-        std::memcpy(&record, bytes + sizeof(storedNumber), sizeof(record));
+        std::memcpy(&number, bytes, sizeof(number));
+        if (head != nullptr && saved != UINT32_MAX && number == saved + 1) {
+            std::memcpy(head, bytes + sizeof(number), sizeof(*head));
+        }
         return true;
     }
 
@@ -97,9 +132,14 @@ private:
         return 16;
     }
 
-    uint32_t readIndex(const char* key) {
-        const std::string value = storage.read(NDN_MATCH_NAMESPACE, key, "0");
-        return static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+    bool readIndex(const char* key, uint32_t& number) {
+        const StorageReadResult result = storage.readUInt32String(NDN_MATCH_NAMESPACE, key, number);
+        if (result == StorageReadResult::ERROR ||
+            (result == StorageReadResult::FOUND && number == 0)) {
+            LOG_E("NDN_MATCH", "Invalid match index: %s", key);
+            return false;
+        }
+        return true;
     }
 
     bool writeIndex(const char* key, uint32_t number) {

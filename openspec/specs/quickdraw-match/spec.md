@@ -150,7 +150,7 @@ When a match resolves with a win or loss outcome:
 
 #### Scenario: Standalone win saves the match locally, notifies posse, and sleeps
 - **WHEN** a challenger wins a standalone match
-- **THEN** the finalized match is saved locally, a posse win event is broadcast, and the device enters its sleep cooldown after the eight-second result hold without starting an upload
+- **THEN** the device attempts local persistence if the match is eligible, broadcasts any applicable posse win event, and enters its sleep cooldown after the eight-second result hold. There is no upload state; after successful finalization clears the active match, ordinary background relay may run during that hold.
 
 #### Scenario: Result screen surfaces early-press countdown penalties alongside posse boosts
 - **WHEN** a player incurs 2 early-press penalties ($150\text{ ms}$) during the countdown and finishes a standalone match

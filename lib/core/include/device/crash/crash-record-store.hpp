@@ -2,7 +2,6 @@
 
 #include <ArduinoJson.h>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 #include "device/crash/crash-record.hpp"
@@ -15,19 +14,30 @@ inline constexpr const char CRASH_LOG_NAMESPACE[] = "crashlog";
 class CrashRecordStore {
 public:
     /** Storage must outlive this history. */
-    explicit CrashRecordStore(StorageInterface& storage)
-        : storage(storage) {}
+    explicit CrashRecordStore(StorageInterface& storage,
+                              const char* custodyNamespace = CRASH_LOG_NAMESPACE)
+        : storage(storage)
+        , custodyNamespace(custodyNamespace) {}
 
     /** Last recorded crash number. */
-    uint32_t getCrashSequence() const { return recoverSequence(readSequence("seq")); }
+    uint32_t getCrashSequence() const {
+        uint32_t indexed = 0;
+        uint32_t newest = 0;
+        return readNewest(indexed, newest) ? newest : 0;
+    }
 
     /** Historic reporting mark, retained for diagnostics; never advanced here. */
-    uint32_t getSentSequence() const { return readSequence("sentSeq"); }
+    uint32_t getSentSequence() const {
+        uint32_t sent = 0;
+        storage.readUInt32String(CRASH_LOG_NAMESPACE, "sentSeq", sent);
+        return sent;
+    }
 
     /** Writes a local crash; the sequence is a compatibility index, not a custody mark. */
     bool append(CrashRecord& record) {
-        const uint32_t indexed = readSequence("seq");
-        const uint32_t newest = recoverSequence(indexed);
+        uint32_t indexed = 0;
+        uint32_t newest = 0;
+        if (!readNewest(indexed, newest)) return false;
         if (newest == UINT32_MAX) {
             LOG_E("CrashRecordStore", "Crash sequence exhausted");
             return false;
@@ -62,15 +72,95 @@ public:
 
     /** Loads only the requested identity, not a later crash that reused the slot. */
     bool readRecord(uint32_t number, CrashRecord& output) const {
-        char key[12];
-        formatSlotKey(key, number);
-        JsonDocument document;
-        if (deserializeJson(document, storage.read(CRASH_LOG_NAMESPACE, key, "")) ||
-            (document["id"] | 0u) != number || number == 0) {
+        CrashRecord stored{};
+        if (readSlot(number, stored) != StorageReadResult::FOUND || stored.crashNumber != number) {
             return false;
         }
+        output = stored;
+        return true;
+    }
+
+    /** Finds the oldest retained crash not covered by a signed NDN receipt. */
+    bool readPending(uint32_t& number, CrashRecord& record) const {
+        uint32_t indexed = 0;
+        uint32_t newest = 0;
+        uint32_t saved = 0;
+        if (!readNewest(indexed, newest) || !readSaved(saved) || saved >= newest) return false;
+        const uint32_t oldest = newest >= MAX_CRASH_ENTRIES ? newest - MAX_CRASH_ENTRIES + 1 : 1;
+        const uint32_t candidate = saved + 1 > oldest ? saved + 1 : oldest;
+        if (!readRecord(candidate, record)) {
+            LOG_E("NDN_CRASH", "Cannot read the oldest pending crash");
+            return false;
+        }
+        number = candidate;
+        return true;
+    }
+
+    /** Persists NDN custody separately from the historic HTTP sent mark. */
+    bool markNdnSaved(uint32_t number) {
+        uint32_t pending = 0;
+        CrashRecord record{};
+        if (!readPending(pending, record) || pending != number) return false;
+        const std::string value = std::to_string(number);
+        if (storage.write(custodyNamespace, "ndnSaved", value) != value.size()) {
+            LOG_E("NDN_CRASH", "Crash receipt mark write failed");
+            return false;
+        }
+        return true;
+    }
+
+private:
+    bool readNewest(uint32_t& indexed, uint32_t& newest) const {
+        if (storage.readUInt32String(CRASH_LOG_NAMESPACE, "seq", indexed) ==
+            StorageReadResult::ERROR) {
+            LOG_E("CrashRecordStore", "Cannot read crash sequence");
+            return false;
+        }
+        newest = indexed;
+        if (indexed == UINT32_MAX) return true;
+
+        const uint32_t next = indexed + 1;
+        CrashRecord record{};
+        const StorageReadResult result = readSlot(next, record);
+        if (result == StorageReadResult::NOT_FOUND) return true;
+        if (result == StorageReadResult::FOUND) {
+            if (record.crashNumber == next) {
+                newest = next;
+                return true;
+            }
+            if (next > MAX_CRASH_ENTRIES && record.crashNumber == next - MAX_CRASH_ENTRIES) {
+                return true;
+            }
+        }
+        LOG_E("CrashRecordStore", "Uncertain next crash slot");
+        return false;
+    }
+
+    bool readSaved(uint32_t& saved) const {
+        StorageReadResult result = storage.readUInt32String(custodyNamespace, "ndnSaved", saved);
+        if (result == StorageReadResult::NOT_FOUND && custodyNamespace != CRASH_LOG_NAMESPACE) {
+            result = storage.readUInt32String(CRASH_LOG_NAMESPACE, "ndnSaved", saved);
+        }
+        if (result == StorageReadResult::ERROR) {
+            LOG_E("NDN_CRASH", "Cannot read crash receipt mark");
+            return false;
+        }
+        return true;
+    }
+
+    StorageReadResult readSlot(uint32_t number, CrashRecord& output) const {
+        char key[12];
+        formatSlotKey(key, number);
+        std::string value;
+        const StorageReadResult result = storage.readString(CRASH_LOG_NAMESPACE, key, value);
+        if (result != StorageReadResult::FOUND) return result;
+        JsonDocument document;
+        if (deserializeJson(document, value) || !document["id"].is<uint32_t>() ||
+            document["id"].as<uint32_t>() == 0) {
+            return StorageReadResult::ERROR;
+        }
         output = {};
-        output.crashNumber = number;
+        output.crashNumber = document["id"].as<uint32_t>();
         output.timestamp = document["timestamp"] | document["ts"] | 0u;
         output.resetReason = document["resetReason"] | document["rr"] | static_cast<uint8_t>(0);
         if (document["coreDumpDetails"].is<JsonObject>()) {
@@ -83,42 +173,7 @@ public:
             std::strncpy(values.taskName, detail["task"] | "", sizeof(values.taskName) - 1);
         }
         std::strncpy(output.commitHash, document["commitHash"] | "", sizeof(output.commitHash) - 1);
-        return true;
-    }
-
-    /** Finds the oldest retained crash not covered by a signed NDN receipt. */
-    bool readPending(uint32_t& number, CrashRecord& record) const {
-        const uint32_t newest = getCrashSequence();
-        const uint32_t saved = readSequence("ndnSaved");
-        if (saved >= newest) return false;
-        const uint32_t oldest = newest >= MAX_CRASH_ENTRIES ? newest - MAX_CRASH_ENTRIES + 1 : 1;
-        for (uint32_t candidate = saved + 1 > oldest ? saved + 1 : oldest;
-             candidate != 0 && candidate <= newest; ++candidate) {
-            if (readRecord(candidate, record)) {
-                number = candidate;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Persists NDN custody separately from the historic HTTP sent mark. */
-    bool markNdnSaved(uint32_t number) {
-        uint32_t pending = 0;
-        CrashRecord record{};
-        if (!readPending(pending, record) || pending != number) return false;
-        const std::string value = std::to_string(number);
-        if (storage.write(CRASH_LOG_NAMESPACE, "ndnSaved", value) != value.size()) {
-            LOG_E("NDN_CRASH", "Crash receipt mark write failed");
-            return false;
-        }
-        return true;
-    }
-
-private:
-    uint32_t recoverSequence(uint32_t indexed) const {
-        CrashRecord candidate{};
-        return indexed != UINT32_MAX && readRecord(indexed + 1, candidate) ? indexed + 1 : indexed;
+        return StorageReadResult::FOUND;
     }
 
     bool writeSequence(uint32_t number) {
@@ -130,15 +185,11 @@ private:
         return true;
     }
 
-    uint32_t readSequence(const char* key) const {
-        const std::string value = storage.read(CRASH_LOG_NAMESPACE, key, "0");
-        return static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
-    }
-
     static void formatSlotKey(char (&key)[12], uint32_t number) {
         std::snprintf(key, sizeof(key), "rec_%u",
                       static_cast<unsigned>(number % MAX_CRASH_ENTRIES));
     }
 
     StorageInterface& storage;
+    std::string custodyNamespace;
 };

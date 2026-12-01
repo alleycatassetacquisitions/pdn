@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import stat
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 PROOF_DOMAIN = b"PDN-ORIGIN-CHECKIN-V1\0"
+MAX_RESPONSE_LINE_BYTES = 512
 
 
 def read_json(path):
@@ -85,15 +87,32 @@ def save_registry(path, registry):
         Path(name).unlink(missing_ok=True)
 
 
+def response_lines(link, deadline):
+    line = bytearray()
+    overflowed = False
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not select.select([link], [], [], remaining)[0]:
+            return
+        for byte in link.read(MAX_RESPONSE_LINE_BYTES):
+            if byte == ord("\n"):
+                if not overflowed:
+                    yield line.strip()
+                line.clear()
+                overflowed = False
+            elif len(line) < MAX_RESPONSE_LINE_BYTES:
+                line.append(byte)
+            else:
+                # A suffix of an overlong log line is not a new response.
+                overflowed = True
+
+
 def request_proof(port, inventory_id, label, challenge, known):
     mode = "known" if known else "new"
     command = f"ORIGIN-CHECKIN {inventory_id.hex} {label} {challenge.hex()} {mode}\n"
-    with serial.Serial(port, 115200, timeout=0.3, write_timeout=2, exclusive=True) as link:
+    with serial.Serial(port, 115200, timeout=0, write_timeout=2, exclusive=True) as link:
         link.reset_input_buffer()
         link.write(command.encode("ascii"))
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            response = link.read_until(size=512).strip()
+        for response in response_lines(link, time.monotonic() + 8):
             if response == b"ORIGIN-REFUSED":
                 raise ValueError("device refused: check identity, storage, and prior enrollment")
             if response.startswith(b"ORIGIN-PROOF "):
@@ -145,10 +164,20 @@ def enroll(args):
         print(f"Enrolled PDN {identity} (label {args.label})")
 
 
+def event_uuid(value):
+    try:
+        event = uuid.UUID(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("expected a non-nil event UUID") from error
+    if event.int == 0:
+        raise argparse.ArgumentTypeError("expected a non-nil event UUID")
+    return str(event)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, required=True)
-    parser.add_argument("--event", required=True)
+    parser.add_argument("--event", type=event_uuid, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     enrollment = commands.add_parser("enroll", help="bind or confirm one physically checked PDN")
     enrollment.add_argument("--inventory", type=Path, required=True)
@@ -157,8 +186,6 @@ def main():
     enrollment.add_argument("--port", required=True)
     commands.add_parser("export", help="emit the public event mapping for out-of-band distribution")
     args = parser.parse_args()
-    if not args.event.strip():
-        parser.error("event must not be blank")
     try:
         if args.command == "enroll":
             enroll(args)

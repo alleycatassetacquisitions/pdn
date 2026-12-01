@@ -12,15 +12,17 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tty
 
 UUID = "1de8fc12-8a06-48a5-a776-f8d34ee2067d"
 OTHER_UUID = "1922cff9-fc44-4c22-a0a4-d14a050e272d"
+EVENT = "488dd485-0ab8-4540-a08e-05eaceb405ff"
 TOOL = Path(__file__).resolve().parents[2] / "scripts/origin_checkin.py"
 
 
 @contextlib.contextmanager
-def console(binary, storage, replacement=None):
+def console(binary, storage, replacement=None, send_reply=os.write):
     master, slave = pty.openpty()
     tty.setraw(slave)
     stopped = threading.Event()
@@ -37,7 +39,7 @@ def console(binary, storage, replacement=None):
                 reply = subprocess.run([binary, storage], input=command + b"\n", check=True,
                                        capture_output=True).stdout if replacement is None else replacement
                 traffic.append((command, reply))
-                os.write(master, reply)
+                send_reply(master, reply)
 
     thread = threading.Thread(target=bridge)
     thread.start()
@@ -50,13 +52,21 @@ def console(binary, storage, replacement=None):
         os.close(master)
 
 
-def run(root, *args, expected=None, registry="event.json"):
-    result = subprocess.run([sys.executable, TOOL, "--registry", root / registry, "--event", "synthetic",
+def write_fragmented_proof(master, reply):
+    os.write(master, b"x" * 512 + b"ORIGIN-REFUSED\n")
+    middle = len(reply) // 2
+    os.write(master, reply[:middle])
+    time.sleep(0.45)  # Longer than the old serial read timeout.
+    os.write(master, reply[middle:])
+
+
+def run(root, *args, expected=None, registry="event.json", event=EVENT, exit_code=1):
+    result = subprocess.run([sys.executable, TOOL, "--registry", root / registry, "--event", event,
                              *args], text=True, capture_output=True)
     if expected is None:
         assert result.returncode == 0, result.stderr
     else:
-        assert result.returncode == 1 and expected in result.stderr, result.stderr
+        assert result.returncode == exit_code and expected in result.stderr, result.stderr
     return result.stdout
 
 
@@ -71,14 +81,21 @@ def check(binary, root):
     for storage in (first, second, blank):
         storage.mkdir()
     enroll(root, "/not-a-real-port", label=4321, expected="physical label disagrees")
+    with console(binary, first, send_reply=write_fragmented_proof) as (port, traffic):
+        for invalid_event in ("", "synthetic", "00000000-0000-0000-0000-000000000000"):
+            error = {"event": invalid_event, "expected": "expected a non-nil event UUID", "exit_code": 2}
+            enroll(root, port, **error)
+            run(root, "export", **error)
+        assert not (root / "event.json.lock").exists() and not (root / "event.json").exists()
+        assert not traffic and not list(first.iterdir())
+        assert "Enrolled PDN" in enroll(root, port, event=EVENT.replace("-", "").upper())
+    first_command, stale_reply = traffic[0]
     with console(binary, first) as (port, traffic):
-        assert "Enrolled PDN" in enroll(root, port)
         assert "Confirmed existing PDN" in enroll(root, port)
         enroll(root, port, OTHER_UUID, 2345, expected="device refused")
-        assert traffic[0][0].split()[3] != traffic[1][0].split()[3]
-        assert traffic[0][1].split()[1] == traffic[1][1].split()[1]
-        assert len(traffic[0][1].split()) == 3 and len(traffic[0][1].split()[1]) == 182
-        stale_reply = traffic[0][1]
+        assert first_command.split()[3] != traffic[0][0].split()[3]
+        assert stale_reply.split()[1] == traffic[0][1].split()[1]
+        assert len(stale_reply.split()) == 3 and len(stale_reply.split()[1]) == 182
     with console(binary, first, stale_reply) as (port, _):
         enroll(root, port, expected="invalid proof of possession")
     with console(binary, second) as (port, _):
@@ -90,6 +107,7 @@ def check(binary, root):
     before = (root / "event.json").read_bytes()
     export = json.loads(run(root, "export"))
     assert export == json.loads(before)
+    assert export["event"] == EVENT
     public = export["devices"][UUID]
     assert public["label"] == 1234 and public["role"] == "PDN"
     public_der = root / "public.der"

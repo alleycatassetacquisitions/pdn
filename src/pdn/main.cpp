@@ -92,6 +92,24 @@ bool OriginCheckin::isDeviceEntropyReady() {
     return pdn != nullptr && pdn->getWirelessManager()->isEspNowReady();
 }
 
+static bool isGameplayActive() {
+    return matchManager->getCurrentMatch().has_value() || shootoutManager->active();
+}
+
+static bool canDispatchPacket(PktType type) {
+    return (type != PktType::kCrashRecord && type != PktType::kMatchRecord) || !isGameplayActive();
+}
+
+static void initializeNdnCustody() {
+    auto* ndnMatches = new NdnMatchStore(*storageDriver);
+    auto* ndnCrashes = new CrashRecordStore(*storageDriver, NDN_MATCH_NAMESPACE);
+    auto* ndnOrigin = new NdnOriginStore(*storageDriver, OriginCheckin::deviceKey());
+    matchManager->setNdnMatchStore(ndnMatches);
+    ndnRecordRelay =
+    new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes, *ndnOrigin,
+                       NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX, *storageDriver);
+}
+
 void setupEspNow(RemoteDebugManager* remoteDebugManager,
                  PeerCommsInterface* peerCommsDriver) {
     // Register packet handlers
@@ -105,10 +123,7 @@ void setupEspNow(RemoteDebugManager* remoteDebugManager,
 
 static void setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
-    // Before any driver, because two of them need it and neither can bring it
-    // up for the other: esp_wifi_init() fails with ESP_ERR_NVS_NOT_INITIALIZED
-    // and the preferences driver cannot open a namespace.
-    // Initializing the peer firmware must not erase pending records.
+    // Preserve records on initialization failure; the radio uses RAM station settings.
     const esp_err_t nvsStatus = nvs_flash_init();
     if (nvsStatus != ESP_OK) {
         ESP_LOGE("PDN", "nvs_flash_init failed: %s", esp_err_to_name(nvsStatus));
@@ -139,7 +154,8 @@ static void setup() {
     peerCommsDriver = EspNowDriver::CreateEspNowManager(PEER_COMMS_DRIVER_NAME);
     httpClientDriver = new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, wifiConfig);
     storageDriver = new Esp32S3PrefsDriver(
-    STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE, NDN_MATCH_NAMESPACE});
+    STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE, NDN_MATCH_NAMESPACE},
+    NDN_MATCH_NAMESPACE);
 
     // Create driver configuration
     DriverConfig pdnConfig = {
@@ -186,12 +202,8 @@ static void setup() {
     GameContext gameContext = gameSession->getContext();
     matchManager = gameContext.matchManager;
     shootoutManager = gameContext.shootoutManager;
-    auto* ndnMatches = new NdnMatchStore(*storageDriver);
-    auto* ndnCrashes = new CrashRecordStore(*storageDriver);
-    auto* ndnOrigin = new NdnOriginStore(*storageDriver, OriginCheckin::deviceKey());
-    matchManager->setNdnMatchStore(ndnMatches);
-    ndnRecordRelay = new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes,
-                                        *ndnOrigin, NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX);
+    if (firmwareStore->isRunningImageConfirmed()) initializeNdnCustody();
+    peerCommsDriver->setSendGate(canDispatchPacket);
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
                                         pdn->getFirmwareUpdateManager(), playerProvider);
     hubApp = new HubApp(gameContext);
@@ -199,16 +211,14 @@ static void setup() {
     shootoutApp = new ShootoutApp(gameContext);
     symbolApp = new SymbolApp(gameContext);
 
-    pdn->getDisplay()->
-    invalidateScreen()->
-        drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::LOGO_LEFT))->
-        drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::STAMP))->
-        render();
-    // Lets a crash upload finish before the output jack's handshake takes the radio back.
+    pdn->getDisplay()
+    ->invalidateScreen()
+    ->drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::LOGO_LEFT))
+    ->drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::STAMP))
+    ->render();
     SimpleTimer splashTimer;
     splashTimer.setTimer(SPLASH_HOLD_MS);
     while (!splashTimer.expired()) {
-        httpClientDriver->exec();
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 
@@ -229,7 +239,12 @@ void loop() {
         crashLogger->pollSerialCommand(OriginCheckin::handleUsbCommand);
     }
     pdn->loop();
-    ndnRecordRelay->sync(matchManager->getCurrentMatch().has_value() || shootoutManager->active());
+    const bool gameplayActive = isGameplayActive();
+    if (gameplayActive) peerCommsDriver->discardBlockedSends();
+    // A probationary image can roll back to a writer that does not know this store.
+    if (ndnRecordRelay == nullptr && firmwareStore->isRunningImageConfirmed())
+        initializeNdnCustody();
+    if (ndnRecordRelay != nullptr) ndnRecordRelay->sync(gameplayActive);
 }
 
 extern "C" void app_main() {

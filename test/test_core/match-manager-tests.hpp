@@ -105,7 +105,7 @@ TEST_F(OfflineMatchQueueTests, keepsUnindexedLegacyPayloadAndRefusesWhenFull) {
     EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_254", ""), older);
 }
 
-TEST_F(OfflineMatchQueueTests, onlyFullyIdentifiedDuelsEnterReceiptQueue) {
+TEST_F(OfflineMatchQueueTests, demoUsesOnlyLegacyStore) {
     NativePrefsDriver pendingStorage("receipt-matches", {NDN_MATCH_NAMESPACE});
     NdnMatchStore pending(pendingStorage);
     matchManager->initialize(player, &storage);
@@ -115,35 +115,7 @@ TEST_F(OfflineMatchQueueTests, onlyFullyIdentifiedDuelsEnterReceiptQueue) {
     uint32_t number = 0;
     NdnMatchRecord record{};
     EXPECT_FALSE(pending.readPending(number, record));
-    const std::string demo = storage.read(MATCHES_PREFS_NAMESPACE, "match_0", "");
-    ASSERT_FALSE(demo.empty());
-
-    UUIDBytes hunter;
-    UUIDBytes bounty;
-    ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunter));
-    ASSERT_TRUE(UUIDBytes::parse("af2818c8-dd16-4a12-a021-6e5c06c17bc6", bounty));
-    player->applyRegistrationProfile(hunter, "Hunter", Team{}, {});
-    setupMatchAsHunter();
-    ASSERT_TRUE(matchManager->getCurrentMatch().has_value());
-    const std::string matchId = matchManager->getCurrentMatch()->getMatchId();
-    const uint8_t peer[6] = {1, 2, 3, 4, 5, 6};
-    RegisteredMatchPacket ack{};
-    IdGenerator::copyId(ack.gameplay.matchId, matchId.c_str());
-    IdGenerator::copyId(ack.gameplay.playerId, "bnty");
-    ack.gameplay.command = MatchCmd::MATCH_ID_ACK;
-    std::memcpy(ack.registeredPlayer, bounty.bytes, UUIDBytes::SIZE);
-    radioTap.deliverBytesTo(peer, reinterpret_cast<const uint8_t*>(&ack), sizeof(ack));
-    matchManager->setHunterDrawTime(220);
-    matchManager->setBountyDrawTime(340);
-    matchManager->setReceivedDrawResult();
-    ASSERT_TRUE(matchManager->finalizeMatch());
-    ASSERT_TRUE(pending.readPending(number, record));
-    EXPECT_EQ(number, 1u);
-    EXPECT_EQ(record.hunterId, hunter);
-    EXPECT_EQ(record.bountyId, bounty);
-    EXPECT_EQ(record.winnerId, hunter);
-    EXPECT_EQ(record.occurredAtUnixMs, 0);
-    EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_0", ""), demo);
+    EXPECT_FALSE(storage.read(MATCHES_PREFS_NAMESPACE, "match_0", "").empty());
 }
 
 TEST_F(OfflineMatchQueueTests, legacyGameplayStillCompletesWithARegisteredSuccessor) {
@@ -154,6 +126,9 @@ TEST_F(OfflineMatchQueueTests, legacyGameplayStillCompletesWithARegisteredSucces
     UUIDBytes hunter;
     ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunter));
     player->applyRegistrationProfile(hunter, "Hunter", Team{}, {});
+    EXPECT_CALL(*device.mockPeerComms,
+                sendData(::testing::_, PktType::kMatchCommand, ::testing::_, sizeof(MatchPacket)))
+    .Times(1);
     setupMatchAsHunter();
     ASSERT_NE(radioTap.lastFrame(), nullptr);
 
@@ -166,11 +141,15 @@ TEST_F(OfflineMatchQueueTests, legacyGameplayStillCompletesWithARegisteredSucces
     ASSERT_TRUE(legacy.deliverBytes(peer, reinterpret_cast<const uint8_t*>(radioTap.lastFrame()),
                                     sizeof(MatchPacket)));
     ASSERT_EQ(received.command, MatchCmd::SEND_MATCH_ID);
+    EXPECT_EQ(received.boostMs, MatchCmd::REGISTRATION_OFFER);
+    // The old SEND_MATCH_ID handler never interprets boostMs and generates an ordinary ACK.
     received.seqId = 0;
     received.command = MatchCmd::MATCH_ID_ACK;
     received.isHunter = false;
+    received.boostMs = 0;
     IdGenerator::copyId(received.playerId, "bnty");
     radioTap.deliverFrameFrom(peer, &received);
+    ASSERT_TRUE(matchManager->isMatchReady());
     received.command = MatchCmd::DRAW_RESULT;
     received.playerDrawTime = 340;
     radioTap.deliverFrameFrom(peer, &received);
@@ -180,6 +159,232 @@ TEST_F(OfflineMatchQueueTests, legacyGameplayStillCompletesWithARegisteredSucces
     uint32_t number = 0;
     NdnMatchRecord record{};
     EXPECT_FALSE(pending.readPending(number, record));
+}
+
+struct CapturedMatchFrame {
+    std::array<uint8_t, sizeof(RegisteredMatchPacket)> bytes{};
+    size_t length = 0;
+
+    /** Returns the prefix shared by both wire lengths. */
+    MatchPacket getGameplay() const {
+        MatchPacket gameplay;
+        std::memcpy(&gameplay, bytes.data(), sizeof(gameplay));
+        return gameplay;
+    }
+
+    /** Delivers these bytes to the addressed peer's receive handler. */
+    void deliver(QuickdrawRadioTap& destination, const uint8_t* source) const {
+        destination.deliverBytesTo(source, bytes.data(), length);
+    }
+
+    /** Reports this attempt on the sending peer's own radio. */
+    void confirm(QuickdrawRadioTap& sender, const uint8_t* destination, bool success = true) const {
+        sender.confirmBytesTo(destination, bytes.data(), length, success);
+    }
+};
+
+class RegisteredMatchHandshakeTests : public OfflineMatchQueueTests {
+public:
+    /** Starts two cable-peered devices with registered Hunter and Bounty profiles. */
+    void SetUp() override {
+        OfflineMatchQueueTests::SetUp();
+        bountyTap.attach(bountyDevice.mockPeerComms);
+        bountyManager.emplace(bountyDevice.wirelessManager);
+        char bountyCode[] = "bnty";
+        bountyPlayer.setUserID(bountyCode);
+        bountyRdc.setPeerMac(SerialIdentifier::INPUT_JACK, hunterMac);
+        bountyManager->setRemoteDeviceCoordinator(&bountyRdc);
+        bountyManager->initialize(&bountyPlayer, &bountyStorage);
+        bountyManager->setNdnMatchStore(&bountyPending);
+        matchManager->initialize(player, &storage);
+        matchManager->setNdnMatchStore(&hunterPending);
+        capture(device.mockPeerComms, hunterFrames);
+        capture(bountyDevice.mockPeerComms, bountyFrames);
+        ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", hunterId));
+        ASSERT_TRUE(UUIDBytes::parse("af2818c8-dd16-4a12-a021-6e5c06c17bc6", bountyId));
+        ASSERT_TRUE(UUIDBytes::parse("b02818c8-dd16-4a12-a021-6e5c06c17bc6", hunterTeam.id));
+        ASSERT_TRUE(UUIDBytes::parse("c02818c8-dd16-4a12-a021-6e5c06c17bc6", bountyTeam.id));
+        player->applyRegistrationProfile(hunterId, "Hunter", hunterTeam, {});
+        bountyPlayer.applyRegistrationProfile(bountyId, "Bounty", bountyTeam, {});
+    }
+
+    /** Captures frames so the test can decide which peer sees each transmission. */
+    static void capture(MockPeerComms* radio, std::vector<CapturedMatchFrame>& frames) {
+        using ::testing::_;
+        ON_CALL(*radio, sendData(_, PktType::kMatchCommand, _, _))
+        .WillByDefault([&frames](const uint8_t*, PktType, const uint8_t* bytes, size_t length) {
+            if (length > sizeof(RegisteredMatchPacket)) return -1;
+            CapturedMatchFrame& frame = frames.emplace_back();
+            frame.length = length;
+            std::memcpy(frame.bytes.data(), bytes, length);
+            return 1;
+        });
+    }
+
+    /** Delivers the capability exchange, leaving the registered offer in flight. */
+    void negotiate() {
+        setupMatchAsHunter();
+        ASSERT_EQ(hunterFrames.size(), 1u);
+        ASSERT_EQ(hunterFrames.front().length, sizeof(MatchPacket));
+        hunterFrames.front().deliver(bountyTap, hunterMac);
+        hunterFrames.front().confirm(radioTap, bountyMac);
+        ASSERT_EQ(bountyFrames.size(), 1u);
+        ASSERT_EQ(bountyFrames.front().length, sizeof(MatchPacket));
+        EXPECT_EQ(bountyFrames.front().getGameplay().command, MatchCmd::ACCEPT_REGISTRATION);
+        bountyFrames.front().deliver(radioTap, bountyMac);
+        bountyFrames.front().confirm(bountyTap, hunterMac);
+        EXPECT_FALSE(matchManager->isMatchReady());
+        EXPECT_FALSE(bountyManager->isMatchReady());
+        ASSERT_EQ(hunterFrames.size(), 2u);
+        ASSERT_EQ(hunterFrames.back().length, sizeof(RegisteredMatchPacket));
+        EXPECT_EQ(hunterFrames.back().getGameplay().command, MatchCmd::SEND_REGISTERED_MATCH_ID);
+    }
+
+    uint8_t hunterMac[6] = {6, 5, 4, 3, 2, 1};
+    const uint8_t bountyMac[6] = {1, 2, 3, 4, 5, 6};
+    MockDevice bountyDevice;
+    QuickdrawRadioTap bountyTap;
+    Player bountyPlayer;
+    FakeRemoteDeviceCoordinator bountyRdc;
+    UUIDBytes hunterId;
+    UUIDBytes bountyId;
+    Team hunterTeam{{}, "Hunter"};
+    Team bountyTeam{{}, "Bounty"};
+    NativePrefsDriver bountyStorage{"bounty-local-matches", {MATCHES_PREFS_NAMESPACE}};
+    NativePrefsDriver hunterPendingStorage{"hunter-pending", {NDN_MATCH_NAMESPACE}};
+    NativePrefsDriver bountyPendingStorage{"bounty-pending", {NDN_MATCH_NAMESPACE}};
+    NdnMatchStore hunterPending{hunterPendingStorage};
+    NdnMatchStore bountyPending{bountyPendingStorage};
+    std::vector<CapturedMatchFrame> hunterFrames;
+    std::vector<CapturedMatchFrame> bountyFrames;
+    std::optional<MatchManager> bountyManager;
+};
+
+TEST_F(RegisteredMatchHandshakeTests, onlyRetriedRegisteredAckReadiesAndIdentifiesBothPeers) {
+    ASSERT_NO_FATAL_FAILURE(negotiate());
+
+    MatchPacket legacyAck = bountyFrames.front().getGameplay();
+    legacyAck.command = MatchCmd::MATCH_ID_ACK;
+    legacyAck.seqId = 0;
+    radioTap.deliverFrameFrom(bountyMac, &legacyAck);
+    EXPECT_FALSE(matchManager->isMatchReady());
+    // The former experimental extension cannot stand in for the negotiated ACK either.
+    RegisteredMatchPacket draftAck{};
+    draftAck.gameplay = legacyAck;
+    std::memcpy(draftAck.registeredPlayer, bountyId.bytes, UUIDBytes::SIZE);
+    radioTap.deliverBytesTo(bountyMac, reinterpret_cast<const uint8_t*>(&draftAck),
+                            sizeof(draftAck));
+    EXPECT_FALSE(matchManager->isMatchReady());
+
+    // Out-of-order repetitions must neither replace the registered offer nor create a legacy ACK.
+    bountyFrames.front().deliver(radioTap, bountyMac);
+    hunterFrames.front().deliver(bountyTap, hunterMac);
+    ASSERT_EQ(hunterFrames.size(), 2u);
+    ASSERT_EQ(bountyFrames.size(), 1u);
+    hunterFrames.back().deliver(bountyTap, hunterMac);
+    hunterFrames.back().confirm(radioTap, bountyMac);
+    ASSERT_EQ(bountyFrames.size(), 2u);
+    const CapturedMatchFrame firstAck = bountyFrames.back();
+    ASSERT_EQ(firstAck.length, sizeof(RegisteredMatchPacket));
+    ASSERT_EQ(firstAck.getGameplay().command, MatchCmd::REGISTERED_MATCH_ID_ACK);
+    hunterFrames.front().deliver(bountyTap, hunterMac);
+    hunterFrames.back().deliver(bountyTap, hunterMac);
+    ASSERT_EQ(bountyFrames.size(), 2u);
+
+    firstAck.confirm(bountyTap, hunterMac, false);
+    EXPECT_FALSE(matchManager->isMatchReady());
+    EXPECT_FALSE(bountyManager->isMatchReady());
+    fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    bountyManager->sync();
+    ASSERT_EQ(bountyFrames.size(), 3u);
+    EXPECT_EQ(bountyFrames.back().bytes, firstAck.bytes);
+
+    // The one registered ACK is the only gameplay ACK either radio sees on the wire.
+    bountyFrames.back().deliver(radioTap, bountyMac);
+    ASSERT_TRUE(matchManager->isMatchReady());
+    EXPECT_FALSE(bountyManager->isMatchReady());
+    bountyFrames.back().confirm(bountyTap, hunterMac);
+    ASSERT_TRUE(bountyManager->isMatchReady());
+
+    for (MatchManager* manager : {matchManager, &*bountyManager}) {
+        manager->setHunterDrawTime(220);
+        manager->setBountyDrawTime(340);
+        manager->setReceivedDrawResult();
+        ASSERT_TRUE(manager->finalizeMatch());
+        EXPECT_EQ(manager->getStoredMatchCount(), 0u);
+    }
+    for (NdnMatchStore* queue : {&hunterPending, &bountyPending}) {
+        uint32_t number = 0;
+        NdnMatchRecord record{};
+        ASSERT_TRUE(queue->readPending(number, record));
+        EXPECT_EQ(number, 1u);
+        EXPECT_EQ(record.hunterId, hunterId);
+        EXPECT_EQ(record.bountyId, bountyId);
+        EXPECT_EQ(record.hunterTeamId, hunterTeam.id);
+        EXPECT_EQ(record.bountyTeamId, bountyTeam.id);
+        EXPECT_EQ(record.winnerId, hunterId);
+        EXPECT_EQ(record.occurredAtUnixMs, 0);
+    }
+}
+
+TEST_F(RegisteredMatchHandshakeTests, deliveredAcceptanceCannotStartMatchWithoutRegisteredOffer) {
+    ASSERT_NO_FATAL_FAILURE(negotiate());
+    // Give the registered offer its full retry window, but drop every copy.
+    fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    matchManager->sync();
+    ASSERT_EQ(hunterFrames.size(), 3u);
+    fakeClock->advance(2 * Resender::STALE_AFTER_MS + 251);
+    bountyManager->sync();
+    EXPECT_FALSE(bountyManager->getCurrentMatch());
+    EXPECT_EQ(bountyFrames.size(), 1u);
+    EXPECT_FALSE(matchManager->isMatchReady());
+    matchManager->sync();
+    EXPECT_FALSE(matchManager->getCurrentMatch());
+}
+
+TEST_F(RegisteredMatchHandshakeTests, registeredBountyRepliesToOriginalHunterWithOnlyLegacyAck) {
+    MatchPacket original{};
+    IdGenerator::copyId(original.matchId, "a1111111-2222-4000-8000-333333333333");
+    IdGenerator::copyId(original.playerId, "hunt");
+    original.isHunter = true;
+    original.command = MatchCmd::SEND_MATCH_ID;
+    original.seqId = 1;
+    bountyTap.deliverFrameFrom(hunterMac, &original);
+    ASSERT_EQ(bountyFrames.size(), 1u);
+    ASSERT_EQ(bountyFrames.front().length, sizeof(MatchPacket));
+    EXPECT_EQ(bountyFrames.front().getGameplay().command, MatchCmd::MATCH_ID_ACK);
+    EXPECT_FALSE(bountyManager->isMatchReady());
+    bountyFrames.front().confirm(bountyTap, hunterMac);
+    EXPECT_TRUE(bountyManager->isMatchReady());
+    ASSERT_TRUE(bountyManager->finalizeMatch());
+    EXPECT_EQ(bountyManager->getStoredMatchCount(), 1u);
+    uint32_t number = 0;
+    NdnMatchRecord record{};
+    EXPECT_FALSE(bountyPending.readPending(number, record));
+}
+
+TEST_F(RegisteredMatchHandshakeTests, unregisteredSuccessorAnswersOfferWithoutNegotiating) {
+    bountyPlayer.clearRegistrationProfile();
+    setupMatchAsHunter();
+    ASSERT_EQ(hunterFrames.size(), 1u);
+    ASSERT_EQ(hunterFrames.front().getGameplay().boostMs, MatchCmd::REGISTRATION_OFFER);
+    hunterFrames.front().deliver(bountyTap, hunterMac);
+
+    ASSERT_EQ(bountyFrames.size(), 1u);
+    ASSERT_EQ(bountyFrames.front().length, sizeof(MatchPacket));
+    EXPECT_EQ(bountyFrames.front().getGameplay().command, MatchCmd::MATCH_ID_ACK);
+    bountyFrames.front().deliver(radioTap, bountyMac);
+    bountyFrames.front().confirm(bountyTap, hunterMac);
+    ASSERT_TRUE(matchManager->isMatchReady());
+    ASSERT_TRUE(bountyManager->isMatchReady());
+    for (MatchManager* manager : {matchManager, &*bountyManager}) {
+        ASSERT_TRUE(manager->finalizeMatch());
+        EXPECT_EQ(manager->getStoredMatchCount(), 1u);
+    }
+    uint32_t number = 0;
+    NdnMatchRecord record{};
+    EXPECT_FALSE(hunterPending.readPending(number, record));
+    EXPECT_FALSE(bountyPending.readPending(number, record));
 }
 
 // initializeMatch hands primeMatch the generator's own buffer rather than a copy,

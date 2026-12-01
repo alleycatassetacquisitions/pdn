@@ -1,6 +1,10 @@
 #pragma once
 
+#include <charconv>
+#include <cstdint>
 #include <string>
+
+enum class StorageReadResult { FOUND, NOT_FOUND, ERROR };
 
 class StorageInterface {
 public:
@@ -10,6 +14,26 @@ public:
     virtual size_t write(const std::string& ns, const std::string& key, const std::string& value) = 0;
     /** Reads a string back, or `defaultValue` when the key is unset. */
     virtual std::string read(const std::string& ns, const std::string& key, const std::string& defaultValue) = 0;
+    /** Distinguishes confirmed absence from a failed read; changes `value` only on success. */
+    virtual StorageReadResult readString(const std::string&, const std::string&, std::string&) {
+        return StorageReadResult::ERROR;
+    }
+    /** Reads a canonical decimal uint32 string without collapsing errors to zero. */
+    StorageReadResult readUInt32String(const std::string& ns, const std::string& key,
+                                       uint32_t& value) {
+        std::string text;
+        const StorageReadResult result = readString(ns, key, text);
+        if (result != StorageReadResult::FOUND) return result;
+        uint32_t number = 0;
+        const char* end = text.data() + text.size();
+        const std::from_chars_result parsed = std::from_chars(text.data(), end, number);
+        if (parsed.ec != std::errc{} || parsed.ptr != end ||
+            (text.size() > 1 && text.front() == '0')) {
+            return StorageReadResult::ERROR;
+        }
+        value = number;
+        return StorageReadResult::FOUND;
+    }
     /** Drops one key from `ns`. True when something was removed. */
     virtual bool remove(const std::string& ns, const std::string& key) = 0;
     /** Drops every key in `ns`. */

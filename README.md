@@ -112,11 +112,11 @@ pio run -e esp32-s3_pdn_release
 
 ## Usage
 
-The **Network Data Node (NDN)** listens continuously on ESP-NOW and uses Wi-Fi and LoRa for backhaul. The optional Fixed Data Node (FDN) remains an ordinary gameplay peer. A staffed-check-in PDN signs its record; the NDN separately signs a receipt after saving that exact object. This protects record attribution and integrity, not secrecy or delivery to the server. It does not authenticate unrelated peer/debug traffic.
+The [Network Data Node (NDN) contract](openspec/specs/match-collection/spec.md) calls for an independently authorized receiver to verify and save the exact PDN-signed object before issuing a signed receipt. This firmware implements the PDN side only. Neither the receipt nor the FDN, an optional ordinary gameplay peer, supplies server delivery, authoritative time or scoring. Record signatures protect attribution and integrity, not secrecy or unrelated peer traffic.
 
 1. **Enter a pairing code:** The top button cycles digits; the bottom button confirms each digit. A normal code uses direct Wi-Fi PIN lookup. An FDN is not needed.
 
-2. **Play locally without Wi-Fi:** Enter `0000`, choose Hunter or Bounty, and confirm. Demo has no server identity; its matches stay local. Staffed check-in and [event/NDN configuration](openspec/specs/match-collection/spec.md) enable signed transfer of representable registered matches and retained crashes.
+2. **Play locally without Wi-Fi:** Enter `0000`, choose Hunter or Bounty, and confirm. Demo has no server identity; its matches stay local. Signed transfer of representable registered matches and retained crashes requires staffed check-in and [initial NDN route provisioning](openspec/specs/match-collection/spec.md#staff-provisioning-and-evidence-retention).
 
 3. **For Simulated Development**: See CLI_README.md for development without a hardware device.
 

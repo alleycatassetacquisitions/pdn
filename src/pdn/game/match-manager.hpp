@@ -38,6 +38,14 @@ struct LastMatchDisplay {
     bool hasData = false;
 };
 
+enum class MatchHandshake {
+    NONE,
+    SENT_LEGACY_OFFER,
+    SENT_REGISTRATION_OFFER,
+    AWAITING_REGISTERED_MATCH_ID,
+    SENT_REGISTERED_MATCH_ID
+};
+
 struct ActiveMatchState {
     bool matchIsReady = false;
     // The draw slot for THIS match, which a shootout assigns from MAC
@@ -47,7 +55,9 @@ struct ActiveMatchState {
     bool hasPressedButton = false;
     bool gracePeriodExpiredNoResult = false;
     bool opponentNeverPressed = false;
-    // Bounty: seqId of the MATCH_ID_ACK whose delivery report is awaited (0 = none).
+    MatchHandshake handshake = MatchHandshake::NONE;
+    SimpleTimer handshakeTimer;
+    // Responder: seqId of the one ACK whose delivery may begin countdown (0 = none).
     uint8_t pendingAckSeqId = 0;
     // Earned at the local button press; taken off the raw time and shown.
     unsigned long boostMs = 0;
@@ -124,10 +134,10 @@ public:
     /** Returns the active match, or std::nullopt if none. */
     std::optional<Match>& getCurrentMatch() { return activeMatchState.match; }
 
-    /** Serializes all stored matches to a JSON array string. */
+    /** Serializes the legacy-only match store to a JSON array string. */
     std::string toJson();
 
-    /** Returns the number of stored matches. */
+    /** Returns the number of matches kept in the legacy-only store. */
     size_t getStoredMatchCount();
 
     /** Supplies the durable queue for fully identified standalone matches; not owned. */
@@ -205,11 +215,21 @@ private:
     StorageInterface* storage;
     NdnMatchStore* ndnMatchStore = nullptr;
     Resender resender;
-    WirelessManager* wirelessManager = nullptr;
     MatchFrameChannel matchChannel;
     /** @return the seqId the frame went out under. */
     uint8_t sendCommand(const uint8_t* mac, int command, const char* matchId, long drawTime,
                         unsigned long boostMs, bool isHunter);
+    /** Handles a matching wire frame with any registration claims present in that frame. */
+    void listenForMatchEvents(const MatchCommand& command,
+                              const RegisteredMatchPacket* registration);
+    /** Primes the responder for a legacy ACK or for the registered round-trip. */
+    void receiveMatchOffer(const MatchCommand& command);
+    /** Sends the responder's only gameplay ACK and awaits its delivery. */
+    void acknowledgeMatch(int command);
+    /** Stores the claims supplied by the negotiated peer before readiness. */
+    void setOpponentRegistration(const RegisteredMatchPacket& registration);
+    /** Whether the unnegotiated offer can still take a legacy reply. */
+    bool isAwaitingInitialMatchReply() const;
     // The slot's raw draw time minus its player's boost. Needs an active match.
     long getEffectiveDrawTime(bool hunterSlot) const;
     // The recorded winner: a side that never pressed or (for the opponent)

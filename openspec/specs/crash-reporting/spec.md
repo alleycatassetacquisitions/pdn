@@ -20,7 +20,7 @@ Terms used throughout:
 The device SHALL continuously record its current uptime in milliseconds into reset-surviving memory on every main-loop pass alongside a validity marker:
 
 - At the start of boot, before any subsystem initializes, the device SHALL read and clear the validity marker.
-- If the validity marker is present, the stored millisecond value SHALL be taken as the crashed-boot uptime for any crash captured on this boot.
+- If the validity marker is present, use the stored millisecond value only when the crash record is attributable to the preceding boot.
 - If the validity marker is absent (such as after a cold power-on), the crashed-boot uptime SHALL be `0`.
 
 #### Scenario: Panic restart preserves uptime from last main-loop pass
@@ -36,10 +36,9 @@ The device SHALL continuously record its current uptime in milliseconds into res
 At boot, after non-volatile storage is initialized, the device SHALL inspect the platform reset reason and check whether a core-dump summary is present in flash:
 
 - A crash record SHALL be captured if and only if a core-dump summary is present in flash OR the hardware reset reason is one of: panic, interrupt watchdog, task watchdog, other hardware watchdog, brownout, or CPU lockup.
-- Clean resets (power-on, external reset pin, deliberate software restart without a core dump, deep sleep wake, USB reset, or JTAG reset) SHALL NOT produce a crash record.
-- When a core-dump summary is present, has a non-empty task name, and carries a valid exception cause, the crash record SHALL include the crashed task name (truncated to at most `15` ASCII characters) and the 32-bit program counter.
-- For any captured core-dump summary whose reset reason is not task watchdog, the crash record SHALL also include the 32-bit exception cause (including cause `0`, `IllegalInstruction`). For a task-watchdog reset, the exception cause SHALL be omitted because the saved interrupt frame carries no exception cause.
-- Every crash record SHALL include the firmware commit hash (up to `8` ASCII characters, or `"unknown"` when built without commit metadata).
+- Clean resets without a core-dump summary do not produce a crash record.
+- A usable core-dump summary includes the crashed task (up to 15 characters) and program counter. A dump that may predate the preceding boot is recorded with unknown reset reason, zero uptime and no exception cause, not that boot's metadata.
+- Attribute a dump's exception cause only when its reset is known and not a task watchdog; `0` is a valid cause. Attribute a commit hash to a dump only if its ELF identity matches the recording firmware.
 - The device SHALL erase a core-dump image only after the local crash payload is committed. If storage fails, keep the image.
 
 #### Scenario: Deliberate software restart without core dump is ignored

@@ -1,0 +1,35 @@
+# PDN record custody threat model
+
+Scope: PDN origin signing, local retention, and NDN saved receipts. The NDN side is an external integration contract, not implemented or demonstrated by this firmware. See the [exact wire contract](../openspec/specs/match-collection/spec.md#esp-now-wire-contract).
+
+## Principals and gates
+
+```text
+Trusted inventory → supervised desk → USB proof of possession → authorized public PDN binding
+Trusted NDN operator → authenticated event / MAC / receipt public key → PDN route provisioning
+PDN persisted signed object → untrusted ESP-NOW → authorized NDN durable store (external)
+NDN persisted-object receipt → untrusted ESP-NOW → PDN pinned verifier → durable local mark
+Exact object + exact receipt + both immutable role bindings → independent archive/verifier
+```
+
+- The fleet release operator authorizes firmware; it does not sign player records or saved receipts. The desk operator authorizes the PDN inventory binding by checking the unit, label and trusted inventory over a physically supervised USB path. Firmware limits key creation to USB and proves possession against a fresh challenge, not the operator's identity. The PDN key signs only for that device; a player PIN, cable peer, FDN or radio source is not a commissioning authority. See [staffed check-in](staffed-origin-checkin.md), [`origin-key.hpp`](../src/pdn/checkin/origin-key.hpp), and [`origin_checkin.py`](../scripts/origin_checkin.py).
+- Staff separately authorize the event's NDN receipt public key and MAC out of band. The PDN accepts neither a first-airborne key nor a receipt based on the MAC, CRC or link success alone. It pins the route and verifies the receipt signature over the NDN MAC and exact persisted signed-object digest, then commits the local mark. See [`ndn-record-relay.hpp`](../src/pdn/game/ndn-record-relay.hpp) and [`ndn-origin-object.hpp`](../src/pdn/game/ndn-origin-object.hpp).
+- The NDN must verify the origin's event, role, label, inventory/key binding and source MAC, then deduplicate and commit the exact object before issuing the signature. It must never issue a saved receipt on a write failure. The NDN operator can lie about having saved data; a valid receipt is its attributed statement, not independent evidence about its disk or backhaul.
+
+## Assets, mitigations and accepted risks
+
+| Asset / blast radius | Abuse and mitigation |
+| --- | --- |
+| Fleet image signing key / every device that trusts it | A malicious accepted image can bypass custody gates or extract per-device keys. Preserve fleet key isolation and image review; signed OTA is not physical secure boot. |
+| NDN signer / PDNs pinned to that key and route | Theft or issuer misuse allows false saved receipts and slot release for objects the signer can obtain. Keep a distinct receipt-only key, limit its event scope, and independently retain its authorization record. A transport MAC is not a credential. |
+| Per-PDN origin key / one inventory binding | Theft allows forged origin records. USB possession proof, the desk's duplicate/replacement refusals and the firmware commit guard protect enrollment, not raw flash or firmware compromise. Retain prior bindings even if a device is replaced. |
+| Local queue and retained signed bytes / one PDN | Read uncertainty blocks mutation; offer persistence precedes dispatch, and only signed receipt then durable mark can release capacity. The match queue refuses overflow. Crashes instead have a separate finite diagnostic retention policy. See [`ndn-match-store.hpp`](../src/pdn/game/ndn-match-store.hpp), [`ndn-origin-store.hpp`](../src/pdn/game/ndn-origin-store.hpp) and [crash retention](../openspec/specs/crash-reporting/spec.md). |
+| Public evidence / records and their verification history | The archive must preserve the exact object and receipt plus their authorization context; editing any object byte or substituting either key invalidates independent verification. Public signed fields may identify players/devices or disclose crash details; signatures do not encrypt these fields. |
+
+Separate origin-proof, origin-record and saved-receipt signature domains prevent role/format substitution. The record domain binds an object nonce generated and persisted once with the signed bytes, not a refreshable per-send nonce. Replay of a valid receipt for that exact still-pending object is intentional; replay for a different object cannot release it. No AEAD, confidentiality, or authenticated gameplay transport is added. Jamming, spoofed traffic consuming bounded receipt work, physical/debug/flash access, insider misuse, complete erase, device loss and key loss remain risks. Do not distribute raw flash or core dumps. An uninitialized NVS is not authority to erase; preserve it for bench recovery. Player/team values are peer gameplay claims, and UTC is a local estimate from the HTTP Date source or unknown. Do not use either alone for scoring, access, eligibility, identity, or timestamp authorization.
+
+## Archive, build and review controls
+
+- Archive exact signed-object bytes and exact saved-receipt bytes with immutable references to the *authorized at the time* event-scoped PDN role, inventory UUID, label and SPKI, and to the authorized NDN receipt role, event, public key and MAC. Retain the referenced public data and provenance, not just a mutable registry URL or key label. The receipt frame has neither the NDN key nor MAC; archive both even when the receive transport logged the MAC. Never archive private keys as verification evidence. Registry export is public and not self-authenticating; obtain it and the NDN authorization over an authenticated channel. Retain historical entries across rotation and revocation.
+- [`platformio.ini`](../platformio.ini) consumes the local ignored INI (Wi-Fi credentials, endpoint, public NDN bootstrap tuple). A healthy seeded route survives supported OTA independently of image flags, but a trusted release must preserve the partition mapping and route/offer/key formats and must not erase custody state. [`sign_image.py`](../scripts/sign_image.py) consumes `FIRMWARE_SIGNING_KEY` for fleet builds; absence selects a developer-machine key and is not a fleet release. [`pr-checks.yml`](../.github/workflows/pr-checks.yml) uses dummy Wi-Fi settings and an unprovisioned NDN route; its compile checks do not authorize a release, first provisioning, or a live integration. No production credentials or signer belong in a checkout or fixture.
+- Review owners: PDN firmware maintainers own on-device storage, wire format and signed OTA compatibility; the event operations owner owns supervised inventory/enrollment and authorization; the NDN integration owner owns durable save, signing and archive retention. Changes to USB/RF entry points, signed preimages or transport framing, enrollment/route/key lifecycle, archive format, partition/erase/OTA behavior or production signing inputs require corresponding same-change review. Hardware sign-off separately covers power cuts, radio behavior and independent NDN save/backhaul.

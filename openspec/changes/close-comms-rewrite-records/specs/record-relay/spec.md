@@ -1,3 +1,5 @@
+> Historical delta, not a supported wire contract. The [signed NDN contract](../../../../specs/match-collection/spec.md) supersedes this unsigned FDN flow.
+
 ## ADDED Requirements
 
 ### Requirement: Record frame
