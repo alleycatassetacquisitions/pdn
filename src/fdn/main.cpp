@@ -99,11 +99,8 @@ static void setup() {
     // Before any driver, because two of them need it and neither can bring it
     // up for the other: esp_wifi_init() fails with ESP_ERR_NVS_NOT_INITIALIZED
     // and the preferences driver cannot open a namespace.
-    esp_err_t nvsStatus = nvs_flash_init();
-    if (nvsStatus == ESP_ERR_NVS_NO_FREE_PAGES || nvsStatus == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvsStatus = nvs_flash_init();
-    }
+    // The only copy of an older record may still be in NVS.
+    const esp_err_t nvsStatus = nvs_flash_init();
     if (nvsStatus != ESP_OK) {
         ESP_LOGE("FDN", "nvs_flash_init failed: %s", esp_err_to_name(nvsStatus));
     }
@@ -165,10 +162,8 @@ static void setup() {
 
     setupEspNow(peerCommsDriver);
 
-    crashLogger = new CrashLogger(storageDriver, fdn->getWirelessManager());
-    crashLogger->capture(crashedBootUptimeMs);
-    crashLogger->transmitPending();
-    // After transmitPending(): a broadcast in flight when ESP-NOW shuts down wedges its send queue.
+    crashLogger = new CrashLogger(*storageDriver);
+    if (nvsStatus == ESP_OK) crashLogger->capture(crashedBootUptimeMs);
     remotePlayerManager->StartBroadcastingPlayerInfo(&fdnPlayer, PLAYER_BROADCAST_INTERVAL_MS);
 
     // Apps
@@ -199,13 +194,8 @@ void loop() {
     if (crashLogger != nullptr) {
         CrashLogger::noteUptime();
         crashLogger->pollSerialCommand();
-        crashLogger->restoreEspNowAfterUploads();
     }
     fdn->loop();
-    // After the device loop, so the one offer per boot runs with exec() having
-    // pumped the radio at least once: the channel pin is retried from there, and a
-    // frame sent before it lands goes out where nobody is listening.
-    if (crashLogger != nullptr) crashLogger->transmitPending();
 }
 
 extern "C" void app_main() {

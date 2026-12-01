@@ -238,7 +238,6 @@ bool MatchManager::finalizeMatch() {
     }
 
     if (appendMatchToStorage(&*activeMatchState.match)) {
-        updateStoredMatchCount(getStoredMatchCount() + 1);
         clearCurrentMatch();
         LOG_I(MATCH_MANAGER_TAG, "Successfully finalized match %s\n", matchId.c_str());
         return true;
@@ -313,14 +312,13 @@ std::string MatchManager::toJson() {
     return output;
 }
 
-void MatchManager::clearStorage() {
-    storage->clear(MATCHES_PREFS_NAMESPACE);
-    updateStoredMatchCount(0);
-    LOG_I("PDN", "Cleared match storage\n");
-}
-
 size_t MatchManager::getStoredMatchCount() {
-    return storage->readUChar(MATCHES_PREFS_NAMESPACE, PREF_COUNT_KEY, 0);
+    size_t count = storage->readUChar(MATCHES_PREFS_NAMESPACE, PREF_COUNT_KEY, 0);
+    // A reboot between the payload and count writes must not overwrite that payload.
+    while (count < MAX_MATCHES && !readStoredMatchJson(static_cast<uint8_t>(count)).empty()) {
+        ++count;
+    }
+    return count;
 }
 
 bool MatchManager::appendMatchToStorage(const Match* match) {
@@ -332,56 +330,27 @@ bool MatchManager::appendMatchToStorage(const Match* match) {
         return false;
     }
 
-    // Convert match to JSON for storage
-    std::string matchJson = match->toJson();
-    
-    // Create key for this match
+    const std::string matchJson = match->toJson();
     char key[16];
     snprintf(key, sizeof(key), "%s%d", PREF_MATCH_KEY, count);
-
-    LOG_W(MATCH_MANAGER_TAG, "Attempting to save match to storage at key %s (JSON length: %d bytes)", 
-            key, matchJson.length());
-    LOG_W(MATCH_MANAGER_TAG, "Match JSON: %s", matchJson.c_str());
-    
-    // Try to check if preferences is working
-    if (storage->writeUChar(MATCHES_PREFS_NAMESPACE, "test_key", 123) != 1) {
-        LOG_E(MATCH_MANAGER_TAG, "NVS Preference test write failed! Potential hardware or NVS issue");
-    } else {
-        uint8_t testValue = storage->readUChar(MATCHES_PREFS_NAMESPACE, "test_key", 0);
-        LOG_W(MATCH_MANAGER_TAG, "NVS test write/read successful: wrote 123, read %d", testValue);
-    }
-
-    // Save match JSON to preferences
     if (storage->write(MATCHES_PREFS_NAMESPACE, key, matchJson) != matchJson.length()) {
-        LOG_E(MATCH_MANAGER_TAG, "Failed to save match to storage - key: %s, length: %d", 
-                key, matchJson.length());
-        
+        LOG_E(MATCH_MANAGER_TAG, "Failed to store match in slot %u", static_cast<unsigned>(count));
         return false;
     }
-
-    LOG_W(MATCH_MANAGER_TAG, "Successfully saved match to storage at index %d", count);
+    if (storage->writeUChar(MATCHES_PREFS_NAMESPACE, PREF_COUNT_KEY, count + 1) != 1) {
+        LOG_E(MATCH_MANAGER_TAG, "Match stored, but count update failed");
+    }
     return true;
 }
 
-void MatchManager::updateStoredMatchCount(uint8_t count) {
-    if (storage->writeUChar(MATCHES_PREFS_NAMESPACE, PREF_COUNT_KEY, count) != 1) {
-        LOG_E("PDN", "Failed to update match count\n");
-    } else {
-        LOG_I("PDN", "Updated stored match count to %d\n", count);
-    }
+std::string MatchManager::readStoredMatchJson(uint8_t index) {
+    char key[16];
+    snprintf(key, sizeof(key), "%s%d", PREF_MATCH_KEY, index);
+    return storage->read(MATCHES_PREFS_NAMESPACE, key, "");
 }
 
 Match* MatchManager::readMatchFromStorage(uint8_t index) {
-    if (index >= getStoredMatchCount()) {
-        return nullptr;
-    }
-
-    // Create key for this match
-    char key[16];
-    snprintf(key, sizeof(key), "%s%d", PREF_MATCH_KEY, index);
-    
-    // Read match JSON from preferences
-    std::string matchJson = storage->read(MATCHES_PREFS_NAMESPACE, key, "");
+    std::string matchJson = readStoredMatchJson(index);
     if (matchJson.empty()) {
         return nullptr;
     }

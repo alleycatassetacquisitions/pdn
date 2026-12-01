@@ -13,7 +13,6 @@ namespace PlayerFetchStateId {
 constexpr int PIN_ENTRY = 0;
 constexpr int FETCH_USER = 1;
 constexpr int CHOOSE_TEAM = 2;
-constexpr int DEMO_STUB = 3;
 constexpr int WELCOME = 4;
 constexpr int FIRMWARE_UPDATE = 31;
 }  // namespace PlayerFetchStateId
@@ -105,36 +104,16 @@ public:
     void onStateLoop(PDN* pdn) override;
     /** @copydoc TypedState::onStateDismounted */
     void onStateDismounted(PDN* pdn) override;
-    /** @return true when demo team selection should mount the stub state. */
-    bool transitionToDemoStub() const;
+    /** @return true when the player confirmed a role for local play. */
+    bool transitionToWelcome() const;
 
 private:
     void renderUi(PDN* pdn) const;
 
     PlayerProvider* playerProvider = nullptr;
-    bool transitionToDemoStubState = false;
+    bool transitionToWelcomeState = false;
     bool displayIsDirty = false;
     bool hunterSelected = true;
-};
-
-class DemoStubState : public TypedState<PDN> {
-public:
-    /** Placeholder demo mode after choose-team. */
-    DemoStubState();
-    /** @copydoc TypedState::~TypedState */
-    ~DemoStubState() override;
-
-    /** @copydoc TypedState::onStateMounted */
-    void onStateMounted(PDN* pdn) override;
-    /** @copydoc TypedState::onStateLoop */
-    void onStateLoop(PDN* pdn) override;
-    /** @copydoc TypedState::onStateDismounted */
-    void onStateDismounted(PDN* pdn) override;
-    /** @return true when the stub should return to pin entry. */
-    bool transitionToPinEntry() const;
-
-private:
-    bool transitionToPinEntryState = false;
 };
 
 class PlayerFetchWelcome : public TypedState<PDN> {

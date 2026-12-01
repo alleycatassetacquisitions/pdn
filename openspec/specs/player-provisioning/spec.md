@@ -2,7 +2,7 @@
 
 ## Purpose
 
-PDNs do not connect to Wi-Fi, do not issue HTTP requests directly, and do not support offline registration. Instead, a player registers a PDN by connecting it to an FDN (Fixed Data Node) on a serial jack and scanning their player credential at the FDN. The FDN resolves the player's profile from the central server over Wi-Fi using the protobuf device API and delivers the resolved profile to the cabled PDN over a reliable peer-to-peer provisioning channel. The `player-provisioning` capability defines the unprovisioned PDN state, FDN credential lookup, protobuf profile decoding and bounds, cabled FDN-to-PDN profile delivery, session profile application, and the PDN provisioning user experience.
+Canonical PDN firmware performs optional direct PIN lookup and applies a server profile on success. The `0000` Demo flow uses no network and does not register a server identity. Cabled desk provisioning below describes a separate proposal, not a prerequisite or an NDN transport.
 
 This specification states the required outcomes, invariants, and environmental constraints of player provisioning.
 
@@ -11,27 +11,24 @@ Terms used throughout:
 - **Player UUID**: the non-nil 16-byte universally unique identifier assigned to a registered player by the server.
 - **Team UUID**: the 16-byte identifier of the player's assigned game role team (`Hunter` or `Bounty`), or the nil UUID (`16` zero bytes) when unassigned.
 - **Affiliation**: a `(category UUID, category name, affiliation UUID, affiliation name)` tuple describing a player's lore allegiance or faction membership.
-- **Provisioned profile**: the registration record delivered from an FDN to a PDN, comprising the 16-byte player UUID, display name, team UUID and team name, affiliations, and optional initial player statistics.
+- **Provisioned profile**: a server-provided player UUID, display name, team identity and affiliations.
 
 ## Requirements
 
-### Requirement: Unprovisioned PDN state and prohibition of offline or PDN Wi-Fi registration
+### Requirement: Online PIN or local play
 
-An unprovisioned PDN SHALL wait for FDN-delivered registration without using Wi-Fi or offering offline fallback paths:
-
-- On boot, a PDN SHALL initialize with no registered profile and a nil 16-byte player UUID (never generating a random player ID at boot that could masquerade as a provisioned profile). After the boot splash hold, an unprovisioned PDN SHALL remain in the provisioning app waiting to be connected to an FDN.
-- A PDN SHALL NOT enable Wi-Fi station mode, SHALL NOT issue HTTP player-lookup requests directly, and SHALL NOT offer offline registration, PIN entry, or manual role selection.
+- At boot the PDN SHALL have no server player UUID. Entering an ordinary PIN SHALL use direct HTTP lookup. Entering `0000` SHALL let the player choose a role and start local play without a server player UUID.
 - While waiting on the provisioning screen, the PDN SHALL remain eligible to receive peer-to-peer firmware distribution images and SHALL start seeding its running firmware image when the secondary button is released and held for `5000 ms` (`firmware-distribution`).
 
-#### Scenario: Unprovisioned PDN waits for FDN without Wi-Fi or offline fallback
-- **WHEN** a PDN boots with no provisioned profile and no FDN connected
-- **THEN** the PDN has a nil player UUID, stays on the provisioning screen with the peer-to-peer radio enabled, and never offers offline registration or manual role selection
+#### Scenario: A PDN plays locally without an FDN or Wi-Fi
+- **WHEN** a player enters `0000` and confirms a role
+- **THEN** the PDN enters gameplay without contacting the server or acquiring a server identity
 
 #### Scenario: Holding secondary button for 5 seconds on provisioning screen starts firmware seeding
 - **WHEN** a user releases and holds the secondary button for `5000 ms` on the PDN provisioning screen
 - **THEN** the PDN enters the firmware distribution seeding state (`firmware-distribution`)
 
-### Requirement: FDN server lookup and protobuf profile decoding
+### Proposed optional desk: FDN server lookup and protobuf profile decoding
 
 When a player's credential is presented at an FDN while a PDN is Connected on a serial jack, the FDN SHALL validate the credential and look up the player's registration from the server:
 
@@ -52,7 +49,7 @@ When a player's credential is presented at an FDN while a PDN is Connected on a 
 - **WHEN** the server responds with a player or affiliation UUID whose length is not 16 bytes or whose 16 bytes are all zero
 - **THEN** the codec rejects the response as undecodable and no profile is delivered to the PDN
 
-### Requirement: Cabled FDN-to-PDN profile delivery and wire identity
+### Proposed optional desk: Cabled FDN-to-PDN profile delivery and wire identity
 
 Once the FDN decodes a valid player profile (or a lookup failure) for a Connected PDN, the FDN SHALL deliver the result to that cabled PDN over a reliable peer-to-peer provisioning channel:
 
@@ -68,7 +65,7 @@ Once the FDN decodes a valid player profile (or a lookup failure) for a Connecte
 - **WHEN** an unprovisioned PDN receives a wireless profile-delivery or lookup-failure frame from a sender MAC that is not Connected as an FDN on a physical serial jack
 - **THEN** the PDN ignores the frame and remains on the provisioning screen
 
-### Requirement: Session profile application, role/allegiance mapping, and welcome flow
+### Proposed optional desk: Session profile application, role/allegiance mapping, and welcome flow
 
 When an unprovisioned PDN in the provisioning app receives a resolved player profile from its cabled FDN:
 

@@ -124,9 +124,6 @@ public:
     /** Serializes all stored matches to a JSON array string. */
     std::string toJson();
 
-    /** Clears all matches from storage. */
-    void clearStorage();
-
     /** Returns the number of stored matches. */
     size_t getStoredMatchCount();
 
@@ -217,10 +214,7 @@ private:
      */
     bool appendMatchToStorage(const Match* match);
 
-    /**
-     * Updates the stored match count
-     */
-    void updateStoredMatchCount(uint8_t count);
+    std::string readStoredMatchJson(uint8_t index);
 
     /**
      * Reads a match from storage at the specified index

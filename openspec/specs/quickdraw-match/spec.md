@@ -142,15 +142,15 @@ When a match resolves with a win or loss outcome:
 
 - The device SHALL increment the player's total matches played, and either increment wins and win streak (on a win) or increment losses and reset win streak to 0 (on a loss).
 - **Standalone match**:
-  - The finalized match record (storing the winner player UUID decided by effective draw time alongside both players' raw reaction times) SHALL be appended to the 32-slot non-volatile match ring buffer for subsequent FDN collection (`match-collection`).
+  - The finalized match SHALL be appended to the existing bounded local queue (`match-collection`), subject to available capacity. No peer is required to store it.
   - The device SHALL display the win or loss result screen for **8000 ms**, showing the player's effective draw time, the opponent's effective draw time, the number of posse supporter boosts applied, and any early-press countdown penalty incurred by the player, while broadcasting a posse win or loss event to its posse supporters.
   - After 8000 ms on the win or loss screen, the device SHALL pass through the dormant sleep and awaken screens before returning to idle.
 - **Shootout match**:
   - The match SHALL NOT be written to non-volatile match storage and SHALL NOT trigger sleep; the winner reports the match result to the tournament and enters the between-matches spectator screen, and the loser enters the eliminated screen.
 
-#### Scenario: Standalone win saves match for FDN collection, notifies posse, and sleeps
+#### Scenario: Standalone win saves the match locally, notifies posse, and sleeps
 - **WHEN** a challenger wins a standalone match
-- **THEN** the finalized match record is saved to the 32-slot non-volatile match ring buffer for FDN collection, a posse win event is broadcast to its posse supporters, the win screen displays for 8 seconds, and the device proceeds through sleep and awaken before returning to idle
+- **THEN** the finalized match is saved locally, a posse win event is broadcast, and the device enters its sleep cooldown after the eight-second result hold without starting an upload
 
 #### Scenario: Result screen surfaces early-press countdown penalties alongside posse boosts
 - **WHEN** a player incurs 2 early-press penalties ($150\text{ ms}$) during the countdown and finishes a standalone match

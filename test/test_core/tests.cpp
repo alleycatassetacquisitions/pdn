@@ -28,6 +28,7 @@
 #include "storage-tests.hpp"
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
+#include "crash-record-store-tests.hpp"
 #include "device-player-codec-tests.hpp"
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
@@ -630,8 +631,8 @@ TEST(QuickdrawStateGraph, appsRegisterStatesInDeclaredOrder) {
     quickdrawAppsRegisterStatesInDeclaredOrder();
 }
 
-TEST(QuickdrawStateGraph, appEdgesMatchPreSplitGraph) {
-    quickdrawAppEdgesMatchPreSplitGraph();
+TEST(QuickdrawStateGraph, appEdgesMatchDeclaredRoutes) {
+    quickdrawAppEdgesMatchDeclaredRoutes();
 }
 
 TEST(QuickdrawStateGraph, crossAppEdgesAreAppTransitions) {
@@ -1105,8 +1106,8 @@ TEST_F(PlayerFetchTestSuite, fetchUserFailureReturnsToPinAfterPageTimeout) {
     fetchUserFailureReturnsToPinAfterPageTimeout(this);
 }
 
-TEST_F(PlayerFetchTestSuite, chooseTeamConfirmReachesDemoStub) {
-    chooseTeamConfirmReachesDemoStub(this);
+TEST_F(PlayerFetchTestSuite, chooseTeamConfirmsLocalPlayWithoutServerIdentity) {
+    chooseTeamConfirmsLocalPlayWithoutServerIdentity(this);
 }
 
 // ============================================
@@ -1747,8 +1748,8 @@ TEST_F(RDCHelloTests, announceOverCapIsDroppedNotAdmitted) {
 TEST_F(RDCHelloTests, headTransferCarriesFullCapRoster) {
     rdcHeadTransferCarriesFullCapRoster(this);
 }
-TEST_F(RDCHelloTests, fdnContextSyncsPdnWallClockOnlyFromCabledFdn) {
-    rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(this);
+TEST_F(RDCHelloTests, fdnContextConnectsWithoutChangingPdnClock) {
+    rdcFdnContextConnectsWithoutChangingPdnClock(this);
 }
 TEST_F(RDCHelloTests, staleTransferDoesNotReforkClaimedUpstream) {
     rdcStaleTransferDoesNotReforkClaimedUpstream(this);

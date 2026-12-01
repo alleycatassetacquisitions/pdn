@@ -5,6 +5,7 @@
 #include "game/match-manager.hpp"
 #include "game/player.hpp"
 #include "device-mock.hpp"
+#include "device/drivers/native/native-prefs-driver.hpp"
 #include "utility-tests.hpp"
 
 // ============================================
@@ -76,6 +77,32 @@ public:
     FakePlatformClock* fakeClock;
     QuickdrawRadioTap radioTap;
 };
+
+class OfflineMatchQueueTests : public MatchManagerTestSuite {
+public:
+    NativePrefsDriver storage{"local-matches", {MATCHES_PREFS_NAMESPACE}};
+};
+
+TEST_F(OfflineMatchQueueTests, keepsUnindexedLegacyPayloadAndRefusesWhenFull) {
+    matchManager->initialize(player, &storage);
+    const std::string older = Match("f2818c84-dd16-4a12-a021-6e5c06c17bc6", "old1", true).toJson();
+    ASSERT_EQ(storage.write(MATCHES_PREFS_NAMESPACE, "match_0", older), older.size());
+    // A legacy boot wrote its payload but reset before committing count.
+    setupMatchAsHunter();
+    ASSERT_TRUE(matchManager->finalizeMatch());
+    EXPECT_EQ(matchManager->getStoredMatchCount(), 2u);
+    EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_0", ""), older);
+    EXPECT_FALSE(storage.read(MATCHES_PREFS_NAMESPACE, "match_1", "").empty());
+    EXPECT_NE(matchManager->toJson().find("f2818c84-dd16-4a12-a021-6e5c06c17bc6"),
+              std::string::npos);
+
+    ASSERT_EQ(storage.writeUChar(MATCHES_PREFS_NAMESPACE, "count", 254), 1u);
+    ASSERT_EQ(storage.write(MATCHES_PREFS_NAMESPACE, "match_254", older), older.size());
+    setupMatchAsHunter();
+    EXPECT_FALSE(matchManager->finalizeMatch());
+    EXPECT_EQ(matchManager->getStoredMatchCount(), 255u);
+    EXPECT_EQ(storage.read(MATCHES_PREFS_NAMESPACE, "match_254", ""), older);
+}
 
 // initializeMatch hands primeMatch the generator's own buffer rather than a copy,
 // so this pins that the id survives as far as the Match. Nothing else in the suite

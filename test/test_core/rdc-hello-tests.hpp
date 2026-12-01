@@ -3115,26 +3115,12 @@ inline void rdcEmitHelloReadsPublishedSnapshotOnly(RDCHelloTests* suite) {
     EXPECT_EQ(0, memcmp(suite->rdc.getHeadMac(), realHead, 6));
 }
 
-// A PDN connected to an FDN on a serial jack syncs its UTC wall clock from the
-// FDN's context without disturbing its monotonic millisecond clock, while
-// ignoring unsynchronized (0) timestamps and senders never cabled.
-inline void rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(RDCHelloTests* suite) {
+inline void rdcFdnContextConnectsWithoutChangingPdnClock(RDCHelloTests* suite) {
     const uint8_t fdnMac[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
-    const uint8_t uncabledMac[6] = {0xEE, 0x02, 0x03, 0x04, 0x05, 0x06};
     constexpr int64_t SYNCED_UTC_MS = 1792359000000LL;
 
     suite->fakeClock->setTime(5000);
     suite->fakeClock->setUnixTimeMs(0);
-
-    FdnConnectionContext uncabledCtx{};
-    uncabledCtx.seqId = 1;
-    uncabledCtx.chainRole = 0;
-    uncabledCtx.fdn.utcUnixMs = SYNCED_UTC_MS;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, uncabledMac,
-                                        reinterpret_cast<const uint8_t*>(&uncabledCtx),
-                                        sizeof(uncabledCtx));
-    suite->rdc.sync(&suite->device);
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0);
 
     suite->deliverHello(suite->outJack, suite->helloFrame(0xA1));
     suite->rdc.sync(&suite->device);
@@ -3148,18 +3134,8 @@ inline void rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(RDCHelloTests* suite
                                         sizeof(cabledCtx));
     suite->rdc.sync(&suite->device);
 
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::FDN);
+    EXPECT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
+    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0);
     EXPECT_EQ(suite->fakeClock->milliseconds(), 5000UL);
-
-    // A 0 timestamp must not overwrite a valid clock.
-    FdnConnectionContext unsyncedCtx{};
-    unsyncedCtx.seqId = 3;
-    unsyncedCtx.chainRole = 0;
-    unsyncedCtx.fdn.utcUnixMs = 0;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, fdnMac,
-                                        reinterpret_cast<const uint8_t*>(&unsyncedCtx),
-                                        sizeof(unsyncedCtx));
-    suite->rdc.sync(&suite->device);
-
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
 }

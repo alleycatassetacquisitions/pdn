@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A PDN runs multiple top-level gameplay and provisioning apps (player provisioning, hub, 1v1 match, multi-player shootout, and FDN symbol matching) that share underlying peer-to-peer radio state, posse membership, match storage, and physical jack coordination. A PDN never connects to Wi-Fi; instead, it communicates with peer PDNs and with FDNs over serial jacks and the peer-to-peer radio. The `pdn-session-routing` capability defines the boot splash hold, top-level app registration, background session tick, hub awaken and idle screen behavior, hub idle outgoing transition priority, posse supporter UI lifecycle, and post-match sleep cooldown routing.
+The PDN shares peer radio, posse, match storage and jack coordination across its apps. Peer gameplay uses ESP-NOW and serial jacks; optional PIN lookup uses direct HTTP. An FDN can host a symbol-match but is not an upstream for records or time.
 
 This specification states the required outcomes, invariants, and environmental constraints of PDN session management and cross-app routing.
 
@@ -20,7 +20,7 @@ At boot, before entering gameplay apps, the PDN SHALL display the faction boot s
 
 - The PDN SHALL render the boot splash screen and hold for `3000 ms`.
 - After the splash hold, the PDN SHALL register its top-level apps — player provisioning, hub, match, shootout, and symbol — and mount the initial provisioning app (`player-provisioning`).
-- When player provisioning completes (after the `5000 ms` welcome hold in the provisioning app), the PDN SHALL transition into the hub app, which enters via its awaken sequence before mounting the hub idle state.
+- An accepted online profile or confirmation of a Demo role after entering `0000` SHALL lead to the welcome screen, then the hub awaken sequence. Demo SHALL NOT request a server profile or mint a server identity.
 
 #### Scenario: Boot splash holds for 3000 ms before mounting initial provisioning app
 - **WHEN** a PDN completes hardware and crash-reporting initialization at boot
