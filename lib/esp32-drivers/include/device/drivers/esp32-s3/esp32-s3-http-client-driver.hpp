@@ -259,6 +259,7 @@ private:
         wifi_mode_t mode;
         if (esp_wifi_get_mode(&mode) == ESP_ERR_WIFI_NOT_INIT) {
             wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+            init.nvs_enable = 0;
             if (esp_wifi_init(&init) != ESP_OK) {
                 LOG_E(HTTP_TAG, "esp_wifi_init failed");
                 return;

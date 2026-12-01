@@ -19,7 +19,6 @@ void PlayerFetchApp::populateStateMap() {
     PinEntryState* pinEntry = new PinEntryState(playerProvider);
     FetchUserState* fetchUser = new FetchUserState(wirelessManager, playerProvider);
     ChooseTeamState* chooseTeam = new ChooseTeamState(playerProvider);
-    DemoStubState* demoStub = new DemoStubState();
     PlayerFetchWelcome* welcome = new PlayerFetchWelcome(playerProvider);
 
     pinEntry->addTransition(
@@ -33,10 +32,7 @@ void PlayerFetchApp::populateStateMap() {
     new StateTransition([fetchUser]() { return fetchUser->transitionToPinEntry(); }, pinEntry));
 
     chooseTeam->addTransition(
-    new StateTransition([chooseTeam]() { return chooseTeam->transitionToDemoStub(); }, demoStub));
-
-    demoStub->addTransition(
-    new StateTransition([demoStub]() { return demoStub->transitionToPinEntry(); }, pinEntry));
+    new StateTransition([chooseTeam]() { return chooseTeam->transitionToWelcome(); }, welcome));
 
     // Nothing checks a top-level app's own transition list, so registration's
     // hand-off to gameplay lives on the state that triggers it.
@@ -47,7 +43,6 @@ void PlayerFetchApp::populateStateMap() {
     stateMap.push_back(pinEntry);
     stateMap.push_back(fetchUser);
     stateMap.push_back(chooseTeam);
-    stateMap.push_back(demoStub);
     stateMap.push_back(welcome);
 
     if (firmwareUpdateManager != nullptr) {

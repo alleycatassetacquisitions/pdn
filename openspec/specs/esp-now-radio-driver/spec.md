@@ -2,7 +2,7 @@
 
 ## Purpose
 
-PDN and FDN devices use connectionless 802.11 vendor-action frames (ESP-NOW) for low-latency peer-to-peer broadcasts and unicast game traffic (posse heartbeats, game events, match and shootout result replication, FDN proximity beacons, PDN to FDN data exchange, and wireless symbol matching). PDNs operate exclusively on the peer-to-peer radio and never associate with Wi-Fi access points, while FDNs may temporarily disable the peer-to-peer radio when communicating with the central server. The `esp-now-radio-driver` capability defines the frame size bounds, radio enable/disable lifecycle, fixed channel pinning, single-slot non-blocking transmit pipeline, bounded deferred receive queue, and unicast peer-table eviction.
+PDN and optional FDN peers use ESP-NOW for gameplay, jack context and proximity broadcasts. Optional PDN PIN lookup and desk hack reporting can temporarily switch the shared radio to Wi-Fi station mode. Neither use makes a peer a record collector. The radio driver defines frame bounds, lifecycle, fixed channel pinning and the deferred send and receive queues.
 
 This specification states the required outcomes, invariants, and environmental constraints of the peer-to-peer radio driver.
 
@@ -32,7 +32,7 @@ The peer-to-peer radio driver SHALL enforce frame size limits and reject outboun
 
 ### Requirement: Radio enable sequence and verified channel pinning
 
-When enabling the peer-to-peer radio (at boot on a PDN or FDN, or when an FDN re-enables the peer-to-peer radio after a server upload), the driver SHALL guarantee that the radio operates in station mode with power-save disabled and is verified to be on the fixed peer-to-peer channel:
+Whenever enabling the peer-to-peer radio, the driver SHALL guarantee that it operates in station mode with power-save disabled and on the fixed peer-to-peer channel:
 
 - Enabling the peer-to-peer radio SHALL ensure the 802.11 radio is initialized and started in station (`STA`) mode, disassociate any active or connecting access-point state without stopping the radio, and disable radio power-save so link-layer unicast acknowledgements are not missed between sleep intervals.
 - The driver SHALL register the broadcast MAC address (`FF:FF:FF:FF:FF:FF`) in the hardware peer table on initialization.
@@ -40,7 +40,7 @@ When enabling the peer-to-peer radio (at boot on a PDN or FDN, or when an FDN re
 - If an in-flight background station scan or association attempt prevents the channel change from taking effect immediately (hardware readback does not match the fixed channel), the driver SHALL mark the channel pin as pending and retry every `100 ms` on the main-loop tick (re-issuing a station disassociation before each attempt) until the hardware readback confirms the fixed channel or the peer-to-peer radio is disabled.
 
 #### Scenario: Enabling peer-to-peer radio from a non-peer-to-peer channel restores and verifies channel 6
-- **WHEN** an FDN finishes a server upload on channel 11 (or a device boots with the radio initialized on default channel 1) and enables the peer-to-peer radio
+- **WHEN** a device enables the peer-to-peer radio after a Wi-Fi session on another channel or after boot
 - **THEN** the driver disassociates any station connection, disables radio power-save, sets the channel to `6`, and verifies via hardware readback that the operating channel is `6`
 
 #### Scenario: Blocked channel change retries every 100 ms until hardware readback matches

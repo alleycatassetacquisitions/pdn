@@ -7,8 +7,8 @@
 #   pio run -e esp32-s3_pdn_debug   -t multi_flash
 #
 # Per-environment extra flags are configured via custom_multi_flash_args in
-# platformio.ini. To also erase flash, append --erase at runtime. --erase and
-# --clear-nvs wipe stored matches and crash records; never use them for release:
+# platformio.ini. --erase destroys all records; --clear-nvs clears shared NVS
+# including the PDN key but not isolated custody. Neither is a recovery action:
 #   $env:MULTI_FLASH_ARGS="--erase"; pio run -e esp32-s3_pdn_debug -t multi_flash
 
 Import("env")  # noqa: F821  (PlatformIO injects this)

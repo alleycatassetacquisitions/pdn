@@ -141,13 +141,23 @@ public:
     }
 
     /** Sends a peer-to-peer packet via ESP-NOW, rejecting sends while WiFi holds the radio. */
-    int sendEspNowData(const uint8_t* dst, PktType packetType, const uint8_t* data, size_t length) {
+    int sendEspNowData(const uint8_t* dst, PktType packetType, const uint8_t* data, size_t length,
+                       const SimpleTimer* deadline = nullptr) {
         if (!isEspNowReady()) {
             LOG_W(WM_TAG, "Cannot send ESP-NOW data - ESP-NOW not ready");
             return -1;
         }
 
+        if (deadline != nullptr) {
+            return peerComms->sendDataWithDeadline(dst, packetType, data, length, *deadline);
+        }
         return peerComms->sendData(dst, packetType, data, length);
+    }
+
+    /** Cancels software-pending copies of an exact frame without changing wireless mode. */
+    void cancelEspNowSends(const uint8_t* dst, PktType packetType, const uint8_t* data,
+                           size_t length) {
+        peerComms->cancelPendingSends(dst, packetType, data, length);
     }
 
     /** Registers a handler for incoming ESP-NOW packets of the specified type. */

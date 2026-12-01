@@ -48,7 +48,7 @@ void Resender::addGroup(PktType type, uint8_t seqId,
     // because onAck matches the recipient's MAC as well as the seqId.
     for (std::vector<Group>::iterator it = groups.begin(); it != groups.end(); ++it) {
         if (it->type == type && it->seqId == seqId && it->destination == destination) {
-            groups.erase(it);
+            eraseGroup(it);
             break;
         }
     }
@@ -61,6 +61,7 @@ void Resender::addGroup(PktType type, uint8_t seqId,
     g.recipients = recipients;
     g.retransmitTimer.setTimer(backoffMs(0));
     g.deadlineTimer.setTimer(RETRANSMIT_SPAN_MS);
+    g.expiresInRadio = mode == SendMode::EXPIRE_IN_RADIO;
     groups.push_back(std::move(g));
 
     stats.sends++;
@@ -80,7 +81,7 @@ void Resender::supersedeRecipients(PktType type,
                 std::find(recipients.begin(), recipients.end(), *r) != recipients.end();
             r = superseded ? g->recipients.erase(r) : r + 1;
         }
-        g = g->recipients.empty() ? groups.erase(g) : g + 1;
+        g = g->recipients.empty() ? eraseGroup(g) : g + 1;
     }
 }
 
@@ -93,7 +94,7 @@ bool Resender::onAck(PktType type, uint8_t seqId, const uint8_t* fromMac) {
             if (memcmp(r->data(), fromMac, 6) != 0) continue;
             g->recipients.erase(r);
             // The frame is done once nobody is left owing an answer for it.
-            if (g->recipients.empty()) groups.erase(g);
+            if (g->recipients.empty()) eraseGroup(g);
             return true;
         }
     }
@@ -107,9 +108,19 @@ void Resender::cancel(PktType type, const uint8_t* target) {
     supersedeRecipients(type, {mac});
 }
 
+void Resender::cancelExpiringUnicast(PktType type, uint8_t seqId, const uint8_t* target) {
+    for (std::vector<Group>::iterator g = groups.begin(); g != groups.end(); ++g) {
+        if (g->expiresInRadio && g->type == type && g->seqId == seqId &&
+            memcmp(g->destination.data(), target, 6) == 0) {
+            eraseGroup(g);
+            return;
+        }
+    }
+}
+
 void Resender::cancelAll(PktType type) {
     for (std::vector<Group>::iterator g = groups.begin(); g != groups.end();) {
-        g = (g->type == type) ? groups.erase(g) : g + 1;
+        g = (g->type == type) ? eraseGroup(g) : g + 1;
     }
 }
 
@@ -117,14 +128,14 @@ void Resender::cancelMatching(
 PktType type, const std::function<bool(const uint8_t* payload, size_t len)>& matches) {
     for (std::vector<Group>::iterator g = groups.begin(); g != groups.end();) {
         const bool drop = g->type == type && matches(g->payload.data(), g->payload.size());
-        g = drop ? groups.erase(g) : g + 1;
+        g = drop ? eraseGroup(g) : g + 1;
     }
 }
 
 void Resender::cancelAllExcept(PktType type, uint8_t keepSeqId) {
     for (std::vector<Group>::iterator g = groups.begin(); g != groups.end();) {
         const bool drop = g->type == type && g->seqId != keepSeqId;
-        g = drop ? groups.erase(g) : g + 1;
+        g = drop ? eraseGroup(g) : g + 1;
     }
 }
 
@@ -149,7 +160,7 @@ void Resender::sync() {
                 abandoned.push_back({g.type, g.seqId, target, g.payload});
                 stats.abandons++;
             }
-            groups.erase(groups.begin() + gi);
+            eraseGroup(groups.begin() + gi);
             continue;
         }
 
@@ -183,6 +194,15 @@ bool Resender::transmit(const Group& g) {
     // A negative return means the local send path would not take the frame at all
     // (a payload over the packet size, a failed allocation, a radio held out of
     // ESP-NOW mode).
-    return wirelessManager->sendEspNowData(g.destination.data(), g.type,
-                                           g.payload.data(), g.payload.size()) >= 0;
+    return wirelessManager->sendEspNowData(g.destination.data(), g.type, g.payload.data(),
+                                           g.payload.size(),
+                                           g.expiresInRadio ? &g.deadlineTimer : nullptr) >= 0;
+}
+
+std::vector<Resender::Group>::iterator Resender::eraseGroup(std::vector<Group>::iterator group) {
+    if (group->expiresInRadio && wirelessManager != nullptr) {
+        wirelessManager->cancelEspNowSends(group->destination.data(), group->type,
+                                           group->payload.data(), group->payload.size());
+    }
+    return groups.erase(group);
 }

@@ -160,7 +160,7 @@ inline void fetchUserFailureReturnsToPinAfterPageTimeout(PlayerFetchTestSuite* s
     fetch.onStateDismounted(&suite->device);
 }
 
-inline void chooseTeamConfirmReachesDemoStub(PlayerFetchTestSuite* suite) {
+inline void chooseTeamConfirmsLocalPlayWithoutServerIdentity(PlayerFetchTestSuite* suite) {
     ChooseTeamState chooseTeam(&suite->playerProvider);
     parameterizedCallbackFunction secondaryPress = nullptr;
     void* secondaryCtx = nullptr;
@@ -172,6 +172,7 @@ inline void chooseTeamConfirmReachesDemoStub(PlayerFetchTestSuite* suite) {
     chooseTeam.onStateMounted(&suite->device);
     ASSERT_NE(secondaryPress, nullptr);
     secondaryPress(secondaryCtx);
-    EXPECT_TRUE(chooseTeam.transitionToDemoStub());
+    EXPECT_TRUE(chooseTeam.transitionToWelcome());
+    EXPECT_TRUE(suite->playerProvider.getPlayer()->getServerPlayerId().isZero());
     chooseTeam.onStateDismounted(&suite->device);
 }

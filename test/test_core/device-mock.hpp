@@ -188,7 +188,21 @@ public:
 
 class MockPeerComms : public PeerCommsInterface {
 public:
+    /** Uses immediate dispatch unless the fixture supplies a software queue. */
+    MockPeerComms() {
+        using ::testing::_;
+        ON_CALL(*this, sendDataWithDeadline(_, _, _, _, _))
+        .WillByDefault([this](const uint8_t* dst, PktType type, const uint8_t* data, size_t length,
+                              SimpleTimer deadline) {
+            return PeerCommsInterface::sendDataWithDeadline(dst, type, data, length, deadline);
+        });
+    }
+
     MOCK_METHOD(int, sendData, (const uint8_t*, PktType, const uint8_t*, const size_t), (override));
+    MOCK_METHOD(int, sendDataWithDeadline,
+                (const uint8_t*, PktType, const uint8_t*, size_t, SimpleTimer), (override));
+    MOCK_METHOD(void, cancelPendingSends, (const uint8_t*, PktType, const uint8_t*, size_t),
+                (override));
     MOCK_METHOD(void, setPacketHandler, (PktType, PacketCallback, void*), (override));
     MOCK_METHOD(void, clearPacketHandler, (PktType), (override));
     MOCK_METHOD(const uint8_t*, getGlobalBroadcastAddress, (), (override));
@@ -377,9 +391,8 @@ public:
      * drivers do.
      */
     void confirmSend(const MatchPacket& frame) {
-        ASSERT_NE(sendStatusHandler, nullptr);
-        sendStatusHandler(lastDestination.data(), reinterpret_cast<const uint8_t*>(&frame),
-                          sizeof(frame), true, sendStatusContext);
+        confirmBytesTo(lastDestination.data(), reinterpret_cast<const uint8_t*>(&frame),
+                       sizeof(frame));
     }
 
     /** confirmSend for the frame this radio last sent. */
@@ -393,6 +406,13 @@ public:
         if (frame == nullptr) return;
         deliverBytesTo(senderMac, reinterpret_cast<const uint8_t*>(frame),
                        sizeof(*frame));
+    }
+
+    /** Delivers the real send verdict for a captured wire frame of either length. */
+    void confirmBytesTo(const uint8_t* destination, const uint8_t* data, size_t length,
+                        bool success = true) {
+        ASSERT_NE(sendStatusHandler, nullptr);
+        sendStatusHandler(destination, data, length, success, sendStatusContext);
     }
 
     /** Feeds raw wire bytes into this radio's manager as the driver would. */

@@ -2,88 +2,68 @@
 
 ## Purpose
 
-PDNs do not connect to Wi-Fi and cannot upload completed 1v1 Quickdraw matches directly to the central server. Instead, each PDN persists its completed standalone matches in a bounded non-volatile ring buffer with a persistent collection watermark, transfers uncollected match records over the peer-to-peer radio when Connected to an FDN on a serial jack, and relies on the FDN to batch-upload collected matches to the server via the protobuf match endpoint (`POST /quickdraw-matches`). The `match-collection` capability defines the match record schema, bounded PDN ring buffer and watermark, PDN-to-FDN match transfer, bounded FDN spool, FDN protobuf batch upload, and per-entry rejection handling.
-
-This specification states the required outcomes, invariants, and environmental constraints of match storage, collection, and server upload.
-
-Terms used throughout:
-
-- **Match record**: the durable record of a completed standalone 1v1 match, containing the 16-byte match UUID, both players' 16-byte UUIDs, both players' 16-byte team UUIDs (or nil UUID when unassigned), both players' 6-byte MAC addresses, the 16-byte winner player UUID (determined from the players' posse-boosted effective draw times), both players' raw reaction times in milliseconds, and the UTC occurrence timestamp in epoch milliseconds.
-- **Match sequence number**: a monotonically increasing 1-based unsigned integer assigned to each standalone match persisted on a PDN.
-- **Collected high-water mark**: the highest match sequence number confirmed ingested by an FDN from a PDN.
+This specification defines the PDN side and the external Network Data Node (NDN) contract. PDNs play without an NDN or FDN. An FDN is an optional ordinary gameplay peer, not a record, login, or clock authority. The authorized NDN must verify and durably save the exact PDN-signed object before signing a saved receipt. The PDN verifies that receipt and commits its own saved mark before reusing a match slot. The receipt neither waits for nor proves onward delivery over Wi-Fi, LoRa or any other backhaul.
 
 ## Requirements
 
-### Requirement: Bounded persistent match ring buffer and collection watermark on PDN
+- The independent 32-slot `ndn_matches` queue accepts standalone matches only with a readable enrolled origin key, a ready custody route, safe storage, two distinct registered player UUIDs and a real match UUID. An unassigned team is nil and unavailable UTC is zero. Shootout bouts do not enter this queue.
+- Demo, mixed-version and unrepresentable results stay in the bounded local JSON `matches` store. When signed admission is unavailable, refused, or cannot be confirmed, the PDN attempts that same local save without claiming NDN delivery. This does not clear a reservation or replace an uncertain signed-queue entry.
+- A detected custody error is not an empty index, slot or offer. The signed queue and its marks use isolated flash so unrelated shared NVS writes cannot consume their drain space. Numbers do not wrap. Crash capture retains at most its newest ten independently of custody and legacy `sentSeq`.
+- Only one object of each kind is pending at a time. No new relay record dispatch or software retry occurs during a match or shootout; an attempt already handed to the radio can finish. Receipt verification starts within 1,500 ms of the local offer attempt, at most once per lane per idle tick. If no mark commits, a later attempt is eligible after 12 seconds on an ESP-NOW-ready idle tick. Before marking, the PDN must still be able to read the exact committed object bound by the receipt. No FDN beacon, player context, radio success, or unsigned ACK can change a mark.
 
-Every completed standalone 1v1 match on a PDN SHALL be persisted in a bounded non-volatile ring buffer in binary form alongside a monotonic sequence counter and collection watermark:
+### Storage and recovery
 
-- Each persisted standalone match SHALL increment the PDN's persisted `match_sequence_number` by `1` (starting at `1`) and write the binary match record into a `32`-slot circular buffer indexed by `(match_sequence_number - 1) mod 32`.
-- Binary match records containing raw 16-byte UUIDs (which may include `0x00` bytes) SHALL round-trip through non-volatile storage without null-byte truncation.
-- If more than `32` matches occur before an FDN collects them, newer matches SHALL overwrite the oldest slots in the `32`-slot ring buffer without failing or blocking gameplay.
-- The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially). If `collected_high_water_mark > match_sequence_number` (such as after storage corruption), the PDN SHALL clamp `collected_high_water_mark` to `match_sequence_number`. A retained match with sequence number `N` is pending FDN collection whenever `N > collected_high_water_mark` and `N > match_sequence_number - 32`.
-- Advancing `collected_high_water_mark` to `M` marks all matches `<= M` as collected while leaving any newer matches `> M` pending.
+On the supported 8 MiB layout, before initializing either NVS store the PDN verifies its confirmed boot selection and compatible fallback inventory. Alternate app slots must be empty or declare `pdn-custody-v3p`. On first use, both shared NVS and the entire tail `[0x7E1000,0x800000)` must read as erased. Only then does the PDN write and verify the raw provenance seal in the first tail sector. Subsequent boots require that exact seal before initializing shared NVS; the remaining 30 tail sectors are reserved for custody NVS.
 
-#### Scenario: 33rd match overwrites oldest slot without losing newer uncollected matches
-- **WHEN** a PDN has 32 uncollected matches (`1..32`) and records a 33rd standalone match before encountering an FDN
-- **THEN** match `33` overwrites slot `0`, `match_sequence_number` becomes `33`, and matches `2..33` remain available in ascending order for FDN collection
+A programmed shared partition without this seal, a previous draft's marker, a torn or unreadable seal, and any unrecognized occupied tail require supervised reconciliation. A surviving key or post-init absence does not prove that startup would preserve legacy evidence. This firmware will not mount such storage for local saves, enrollment, or custody. Gameplay remains available without durable storage. On supported media, a positive shared NVS inventory is still required before opening custody. No old tail or shared history is automatically migrated. Inventory actual installed and rescue images; older descriptors cannot serve as compatible fallback.
 
-#### Scenario: Binary UUIDs containing zero bytes round-trip intact through storage
-- **WHEN** a match record whose 16-byte match UUID, player UUIDs, or team UUIDs contain `0x00` bytes is written to and read back from non-volatile storage
-- **THEN** all 16 bytes of every UUID and all numeric fields read back identically without null-byte truncation
+The match reservation, offer intent and route have page-separated replicas. Reserve the next number before writing its payload; a surviving reservation without a matching payload blocks reuse. Signing a new head requires committed offer replicas. Incomplete replicas with a recoverable, exact pending artifact can resume only that artifact; an already-saved mark is not authority for a new offer. A signed offer must remain readable and exact to accept a receipt and mark its slot. These checks do not cover arbitrary flash destruction, firmware rollback outside the checked boot path, or complete erase.
 
-### Requirement: PDN-to-FDN match transfer, FDN spool bounds, and watermark advancement
+If storage initialization or a custody read fails, do not erase or reformat the partition. Stop normal use of the affected custody lane, preserve both stores, and recover under the firmware and custody owners' supervision. `--clear-nvs` erases shared NVS, including the origin key, but leaves the isolated region; it is not a custody reset or repair. A full-device erase is a data-loss action. RAM-only station settings allow the radio to start without record storage; it cannot make up for an unavailable save.
 
-When a PDN with pending match records is Connected to an FDN on a physical serial jack:
+### ESP-NOW wire contract
 
-- The PDN SHALL read retained uncollected match records in oldest-first order (from `max(collected_high_water_mark + 1, match_sequence_number - 31)` to `match_sequence_number`) and transmit them to the cabled FDN's verified MAC address over the peer-to-peer radio.
-- The PDN SHALL accept match ingestion acknowledgements only from the verified MAC address of an FDN currently Connected on a serial jack (ignoring wireless acknowledgements from any uncabled sender MAC) and SHALL advance its persisted `collected_high_water_mark` to a match's sequence number only after that cabled FDN acknowledges ingesting the record.
-- The FDN SHALL stage ingested PDN match records in a capacity-bounded non-volatile spool (retaining up to `64` match records awaiting server upload). If the FDN's spool is full, the FDN SHALL withhold ingestion acknowledgement so the PDN retains the uncollected records in its own 32-slot ring buffer until the FDN drains its spool to the server.
-- If the PDN disconnects before all pending matches are acknowledged by the FDN, `collected_high_water_mark` SHALL reflect the last acknowledged match so only the remaining uncollected matches are sent on the next FDN contact.
+Use normal unicast on the PDN peer channel (currently 6), to the configured NDN. The driver's one-byte packet type precedes these payloads. The longest payload is 248 bytes (249 with the type).
 
-#### Scenario: Partial FDN collection advances watermark only for acknowledged matches
-- **WHEN** a PDN has uncollected matches `1..5` and unplugs from a Connected FDN after the FDN acknowledges matches `1`, `2`, and `3`
-- **THEN** the PDN's `collected_high_water_mark` advances to `3`, and on the next FDN contact the PDN transmits only matches `4` and `5`
+| Packet ID | Payload |
+| --- | --- |
+| 23 `kCrashRecord` | Signed-object frame (178 bytes) with a 42-byte crash record, kind 1 |
+| 24 `kMatchRecord` | Signed-object frame (248 bytes) with a 112-byte match record, kind 2 |
+| 25 `kRecordAck` | 72 bytes: transport sequence `u8`, kind `u8`, record number `u32le`, content CRC-16/XMODEM `u16le`, P-256 `r[32] || s[32]` (unsigned big-endian) |
 
-#### Scenario: Spoofed wireless acknowledgement from uncabled sender is ignored
-- **WHEN** a PDN with uncollected matches `1..5` receives a match ingestion acknowledgement from a wireless sender MAC that is not Connected as an FDN on a serial jack
-- **THEN** the PDN ignores the acknowledgement and leaves `collected_high_water_mark` unchanged
+The signed-object frame is the transport sequence `u8`, then canonical bytes, then `DER_length:u8` and `DER_signature[72]`. The DER length is 1–72, with the unused bytes zero. Canonical bytes, in order:
 
-### Requirement: FDN protobuf batch encoding and upload to server
+| Canonical field | Encoding |
+| --- | --- |
+| Kind and number | `u8`, then `u32le` |
+| Origin role | `u8 = 1` (PDN) |
+| Event and inventory | 16 bytes each, UUID in text order |
+| Staffed label | `u16be` |
+| Origin MAC | 6 bytes, equal to the ESP-NOW source |
+| Object nonce | 16 random bytes, generated once and persisted; never renewed for a retry |
+| Record content | Retained 42- or 112-byte codec, below |
 
-An FDN holding ingested match records SHALL upload them to the central server in batches over authenticated HTTPS (`Authorization: Bearer <token>`):
+**Origin:** ECDSA P-256 DER over `SHA256(ASCII("PDN-ORIGIN-RECORD-V1") || 00 || canonical_bytes)`, using the same key as staffed USB proof. A PDN commits the full signed object before sending and reloads the exact bytes after reboot. It does not use a fresh signature to replace an absent or ambiguous old object. An earlier artifact with an absent, stale or conflicting witness is not repaired automatically. Preserve the original storage and reconcile an authenticated backup or NDN evidence of the exact original artifact, pending record and prior route under supervision. If that evidence is unavailable, leave the lane blocked and keep new play local. The event field names the custody event, not the time of the record.
 
-- Each upload batch SHALL contain between `1` and `100` match records; a request with `0` or more than `100` matches SHALL be rejected locally without queuing an HTTP request.
-- The FDN SHALL encode the batch via the quickdraw-match protobuf codec as a `POST /quickdraw-matches` request with content type `application/protobuf`.
-- For each match record in the batch, the codec SHALL write:
-  - the match UUID, both player UUIDs (`player_a_id` and `player_b_id`), and the winner UUID (`winner_player_id`) formatted as lowercase `8-4-4-4-12` hexadecimal text;
-  - each player's team UUID (`player_a_team_id`, `player_b_team_id`) as lowercase `8-4-4-4-12` hexadecimal text if and only if that team UUID is not nil;
-  - both players' raw reaction times (`player_a_draw_time_ms`, `player_b_draw_time_ms`) as unsigned 64-bit millisecond values (`0..INT64_MAX`) and the UTC occurrence timestamp (`occurred_at_unix_ms`), marked present on the wire even when their numeric value is `0`.
+**Receipt:** ECDSA P-256 over `SHA256(ASCII("PDN-NDN-SAVED-v2") || ndn_mac[6] || SHA256(signed_object))`, with no NUL following the receipt domain. `signed_object` is the complete record payload excluding the transport sequence, including DER length, DER bytes and zero padding. The receive MAC must equal the configured NDN MAC. The legacy CRC covers record content only (polynomial `0x1021`, init `0`, no reflection or final XOR); sequence IDs and the CRC are not authenticators. The older v1 receipt signature and unsigned eight-byte ACK cannot release records.
 
-#### Scenario: Batch of matches is encoded and queued to POST /quickdraw-matches with raw reaction times and effective-time winner
-- **WHEN** an FDN queues an upload of 2 collected match records (including a match won via posse boost where the winner's raw reaction time is `210 ms` against the opponent's `195 ms`, and one nil team UUID)
-- **THEN** the FDN sends `POST /quickdraw-matches` with `application/protobuf`, both players' unsigned raw reaction times (`210 ms` and `195 ms`) and the posse-boosted winner's `winner_player_id` explicitly present on the wire, and the nil team UUID omitted
+Match content order: match UUID, hunter and bounty draw times (`u32` each), hunter and bounty player UUIDs, hunter and bounty team UUIDs, winner UUID, UTC milliseconds (`i64`). UUIDs are 16 raw bytes in text order. Crash content order: crash number and uptime milliseconds (`u32` each), reset reason (`u8`), PC and exception cause (`u32` each), task name (16 bytes) and commit hash (9 bytes). An empty task name means no dump details; with a task present, exception cause `0xffff` means unavailable.
 
-#### Scenario: Batch count outside 1..100 is rejected without queuing HTTP
-- **WHEN** a caller attempts to encode a match upload batch with `0` or `101` records
-- **THEN** the request is rejected locally and no HTTP request is queued
+### Staff provisioning and evidence retention
 
-### Requirement: Server batch acceptance and per-entry rejection handling
+- At [staffed event check-in](../../../docs/staffed-origin-checkin.md), use the event UUID as the registry event. The NDN verifies the frame against the trusted event registry's `PDN` role, inventory UUID, label and public key, and the source MAC against the signed origin MAC. Never accept a first-airborne key. The NDN has a distinct key authorized only for saved receipts.
+- Staff authenticate the initial event UUID, NDN MAC and uncompressed receipt public key out of band. In local `wifi_credentials.ini`, set `[ndn]` `event_id`, `mac_hex` (12 hex digits), `receipt_key_hex` (130 hex digits) and `allow_bootstrap = 1` only to seed a verified fresh custody store. Leave bootstrap disabled on routine OTA; image defaults do not replace a persisted pin. The exact previous staffed tuple is necessary for supervised recovery but cannot prove a missing pin, reservation, witness, or signed object. Supplying it does not unblock an ambiguous existing store. The route inputs are public but the local INI may contain credentials.
+- Before signing, the NDN must verify the origin signature, authorized context and shape, and durably commit the exact signed object. Archive the exact object and receipt with immutable references to the authenticated event-scoped PDN binding and the authorized NDN receipt public key **and MAC**; neither the key nor MAC is in the receipt payload. Reissue only for the identical committed object. A different nonce/object is not a duplicate, even with the same record number. A failed save emits no receipt. See the [custody threat model](../../../docs/custody-threat-model.md).
+- A valid signed receipt is the authorized NDN's attestation that it saved the exact object. It is not independent observation of that disk or proof of onward delivery.
+- The signature gives origin attribution and integrity, not secrecy, opponent authentication, truthful score or authoritative time. Player/team values are gameplay claims, and UTC is an estimate based on the HTTP service's Date header, or zero. Neither can authorize scoring, identity, access, or time-sensitive decisions without corroboration. Unrelated gameplay and debug frames are not authenticated by the signatures.
+- The original `7cee919585` gameplay shape is supported. New registered peers negotiate registration using an unused field in the original offer, then exchange reliable extended identity frames; once negotiated, there is no parallel or fallback ACK. An old or unregistered peer uses the original handshake and local JSON. FDN symbol/cable-context framing is unchanged. The experimental `619951a7` extended gameplay layout and the former draft's parallel extension are not negotiated protocols.
 
-When the FDN receives a response (bounded in size so an oversized response body is rejected without exhausting memory) to `POST /quickdraw-matches`:
+### Public interoperability fixture
 
-- **Full acceptance (`204 No Content` or empty `200 OK` body)**:
-  - All matches in the submitted batch are confirmed stored by the server; the FDN SHALL remove the uploaded batch from its pending upload spool.
-- **Partial acceptance with per-entry rejections (non-empty `200 OK` body)**:
-  - The FDN SHALL validate and decode the protobuf rejection list in response order, where each rejection carries `match_index`, `match_id` (`8-4-4-4-12` hexadecimal UUID text), up to `2` offending field names, and a rejection error code (mapping unrecognized future numeric codes to an unknown-error placeholder while preserving the raw numeric code).
-  - Because the server commits all valid entries in the batch via per-match savepoints and permanently rejects the listed entries, the FDN SHALL retire the processed batch from its pending upload spool so rejected entries do not wedge or poison subsequent uploads, and SHALL log or surface the rejected entries.
-- **Undecodable response or transport/batch-wide error (network error, timeout, `409 Conflict` when no active event is running, or `5xx`)**:
-  - If a non-empty response body is malformed (such as a non-UUID `match_id` or more than `2` field names in a rejection) or the HTTP request fails with a transport or batch-wide error, the FDN SHALL retain the entire batch in its spool for retry on a subsequent upload cycle.
+The [synthetic native sender capture](../../../test/ndn-receipt/synthetic-vector.json) contains packet 24 and 25 payloads without their one-byte type prefixes, the exact SHA-256 signing inputs, both DER signatures, and separate PDN and NDN SPKI public keys. All identities and keys are disposable test data; never configure the fixture keys as production trust. Run from the repository root with Python 3 and OpenSSL:
 
-#### Scenario: Partial rejection retires processed batch without poisoning future uploads
-- **WHEN** an FDN uploads a batch of 10 matches and the server responds with `200 OK` listing 1 rejected match (`SAME_PLAYER` on `player_a_id` and `player_b_id`)
-- **THEN** the FDN decodes and logs the rejection, retires the processed batch so the 1 rejected entry is not re-sent endlessly, and continues uploading subsequent batches
+```sh
+python3 test/ndn-receipt/verify-synthetic-vector.py
+```
 
-#### Scenario: Transient network or 5xx failure retains batch for retry
-- **WHEN** an FDN's `POST /quickdraw-matches` request times out or receives an HTTP 503 error
-- **THEN** the FDN retains all matches in the batch for the next upload cycle
+The verifier checks both signatures and recomputes the saved receipt's binding to the exact signed object, including the origin signature and padding. It does not demonstrate an NDN storage commit or any backhaul delivery.

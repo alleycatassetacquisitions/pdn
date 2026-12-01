@@ -18,6 +18,7 @@
 #include "utility-tests.hpp"
 #include "fake-firmware-store.hpp"
 #include "protocol-constants.hpp"
+#include "device/drivers/native/native-prefs-driver.hpp"
 
 using ::testing::_;
 using ::testing::Return;
@@ -119,6 +120,45 @@ public:
     GameContext ctx;
     FakePlatformClock* fakeClock;
 };
+
+TEST_F(IdleStateTests, failedRegisteredHandshakeLeavesAnIdleWindowBeforeEachRetry) {
+    UUIDBytes id{};
+    ASSERT_TRUE(UUIDBytes::parse("8f2818c8-dd16-4a12-a021-6e5c06c17bc6", id));
+    player->applyRegistrationProfile(id, "Hunter", {}, {});
+    player->setIsHunter(true);
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    rdc.setJackStatus(SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    static_cast<StateLifecycle*>(idleState)->mount(&device);
+
+    // The game-session tick runs before Idle, and relay observes the result after both.
+    const auto tick = [this]() {
+        matchManager->sync();
+        idleState->onStateLoop(&device);
+    };
+    const unsigned long replyWindow = 2 * Resender::STALE_AFTER_MS + 250;
+    const unsigned long retryDelay = 2 * Resender::RETRANSMIT_SPAN_MS + 250;
+    tick();
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        fakeClock->advance(replyWindow);
+        tick();
+        ASSERT_TRUE(matchManager->getCurrentMatch());
+
+        fakeClock->advance(1);
+        tick();
+        EXPECT_FALSE(matchManager->getCurrentMatch());
+
+        fakeClock->advance(retryDelay);
+        tick();
+        EXPECT_FALSE(matchManager->getCurrentMatch());
+
+        fakeClock->advance(1);
+        tick();
+        EXPECT_TRUE(matchManager->getCurrentMatch());
+    }
+    static_cast<StateLifecycle*>(idleState)->dismount(&device);
+}
 
 // Test: Idle state mounts and registers button callbacks
 inline void idleMountRegistersButtonCallbacks(IdleStateTests* suite) {
@@ -576,8 +616,7 @@ public:
         posseManager = new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         // Create a match for testing via the production wireless path
-        uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
-        matchManager->initializeMatch(dummyMac);
+        matchManager->initializeMatch(opponentMac);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
@@ -606,6 +645,7 @@ public:
     MatchManager* matchManager;
     PosseManager* posseManager;
     GameContext ctx;
+    uint8_t opponentMac[6] = {1, 2, 3, 4, 5, 6};
     FakePlatformClock* fakeClock;
 };
 
@@ -738,7 +778,7 @@ inline void matchButtonPressAppliesMasherPenalty(MatchStateTests* suite) {
     EXPECT_EQ(suite->matchManager->getCurrentMatch()->getHunterDrawTime(), 350);
 }
 
-inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
+inline void legacyAckStopsOfferRetriesAndDrawStillRetries(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
 
     auto countOf = [suite](int command) {
@@ -750,9 +790,25 @@ inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
     };
 
     ASSERT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
+    ASSERT_FALSE(suite->matchManager->isMatchReady());
+    MatchPacket ack = suite->wirelessManager->sentFrames.front();
+    ack.command = MatchCmd::MATCH_ID_ACK;
+    ack.seqId = 1;
+    ack.isHunter = false;
+    IdGenerator::copyId(ack.playerId, "boun");
+    // No link-level confirmation: the peer's reply must cancel the pending offer.
+    suite->wirelessManager->deliverFrameFrom(suite->opponentMac, &ack);
+    ASSERT_TRUE(suite->matchManager->isMatchReady());
+    suite->fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    suite->matchManager->sync();
+    EXPECT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
+
+    MatchState matchState(suite->ctx);
+    StateLifecycle& lifecycle = matchState;
+    lifecycle.mount(&suite->device);
 
     suite->fakeClock->advance(200);
-    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
     ASSERT_EQ(countOf(MatchCmd::DRAW_RESULT), 1u);
 
     for (int i = 0; i < 4; i++) {
@@ -761,6 +817,7 @@ inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
     }
     EXPECT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
     EXPECT_GT(countOf(MatchCmd::DRAW_RESULT), 1u);
+    lifecycle.dismount(&suite->device);
 }
 
 inline void matchButtonPressBroadcastsDrawResult(MatchStateTests* suite) {
@@ -1219,13 +1276,9 @@ inline void resultPlayerStatsUpdatedOnLoss(MatchResultTests* suite) {
 // Test: Match finalized on result
 inline void resultMatchFinalizedOnResult(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
-    
-    EXPECT_CALL(suite->storage, write(_, _, _))
-        .Times(testing::AtLeast(1))
-        .WillRepeatedly(Return(100));
-    EXPECT_CALL(suite->storage, writeUChar(_, _, _))
-        .Times(testing::AtLeast(1))
-        .WillRepeatedly(Return(1));
+
+    NativePrefsDriver storage("match-result", {MATCHES_PREFS_NAMESPACE});
+    suite->matchManager->initialize(suite->player, &storage);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     suite->matchManager->setHunterDrawTime(200);
@@ -1235,10 +1288,9 @@ inline void resultMatchFinalizedOnResult(MatchResultTests* suite) {
 
     MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
-    
-    // Match should be finalized (saved to storage)
-    // We verify this by checking the mock was called
-    SUCCEED();
+
+    EXPECT_EQ(suite->matchManager->getStoredMatchCount(), 1u);
+    suite->matchManager->initialize(suite->player, &suite->storage);
 }
 
 // The ordinary press-and-lose path, with no timeout involved. The winner's
@@ -1758,6 +1810,13 @@ inline void idleEntersSymbolOnlyFromTheOutputJack(StateCleanupTests* suite) {
        "bounces straight back to Idle";
 
     rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::FDN);
+    EXPECT_TRUE(idleState.transitionToSymbol());
+
+    uint8_t opponent[6] = {2, 1, 2, 3, 4, 5};
+    suite->matchManager->initializeMatch(opponent);
+    EXPECT_FALSE(idleState.transitionToSymbol());
+    suite->fakeClock->advance(2 * Resender::RETRANSMIT_SPAN_MS + 251);
+    suite->matchManager->sync();
     EXPECT_TRUE(idleState.transitionToSymbol());
 }
 

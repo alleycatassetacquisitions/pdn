@@ -1,3 +1,5 @@
+> Historical proposal: the unsigned FDN relay, spool, uploader, test-only identity and erase guidance below do not define the signed NDN flow. See the [current match-collection contract](../../specs/match-collection/spec.md).
+
 ## Why
 
 PDNs do not use Wi-Fi, so crash and match records reach the server only through an FDN. Today the PDN still uploads matches itself, FDNs store nothing they hear, and release flashing clears NVS, so a firmware update erases every stored match. Tests also need a player identity without a server.

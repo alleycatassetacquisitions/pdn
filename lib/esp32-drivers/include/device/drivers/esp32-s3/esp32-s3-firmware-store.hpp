@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bootloader_common.h>
 #include <esp_app_format.h>
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
@@ -14,6 +15,7 @@
 #include <tuple>
 
 #include "device/drivers/driver-interface.hpp"
+#include "device/drivers/esp32-s3/esp32-s3-custody-gates.hpp"
 #include "device/drivers/logger.hpp"
 #include "utils/simple-timer.hpp"
 
@@ -53,12 +55,14 @@ public:
         : FirmwareStoreDriverInterface(name) {
         runningPartition = esp_ota_get_running_partition();
         updatePartition = esp_ota_get_next_update_partition(nullptr);
-        esp_ota_img_states_t state;
-        runningImagePending = runningPartition != nullptr &&
-                              esp_ota_get_state_partition(runningPartition, &state) == ESP_OK &&
-                              state == ESP_OTA_IMG_PENDING_VERIFY;
-        guardingPendingImage = runningImagePending && esp_task_wdt_add(nullptr) == ESP_OK;
-        if (runningImagePending && !guardingPendingImage) {
+        confirmation = readImageConfirmation();
+        fallbackIsCompatible = hasCompatibleFallbacks();
+        if (confirmation == ImageConfirmation::UNKNOWN || !fallbackIsCompatible) {
+            LOG_W(TAG, "Custody disabled: boot confirmation or fallback compatibility is unknown");
+        }
+        guardingPendingImage =
+        confirmation == ImageConfirmation::PENDING && esp_task_wdt_add(nullptr) == ESP_OK;
+        if (confirmation == ImageConfirmation::PENDING && !guardingPendingImage) {
             LOG_E(TAG, "could not put the main task on the task watchdog");
         }
     }
@@ -144,9 +148,14 @@ public:
     /** Nothing to set up beyond the constructor. */
     int initialize() override { return 0; }
 
+    /** Enables custody only once the current boot and every bootable fallback are compatible. */
+    bool canEnableCustody() const {
+        return confirmation == ImageConfirmation::CONFIRMED && fallbackIsCompatible;
+    }
+
     /** Feeds the watchdog while the image is pending; confirms it after PENDING_IMAGE_CONFIRM_MS of loop(). */
     void exec() override {
-        if (!runningImagePending) {
+        if (confirmation != ImageConfirmation::PENDING) {
             return;
         }
         if (!confirmTimer.isRunning()) {
@@ -158,9 +167,12 @@ public:
             }
             return;
         }
-        runningImagePending = false;
-        if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
-            LOG_E(TAG, "could not confirm the running image; the next boot rolls it back");
+        confirmation = esp_ota_mark_app_valid_cancel_rollback() == ESP_OK
+                       ? readImageConfirmation()
+                       : ImageConfirmation::UNKNOWN;
+        if (confirmation != ImageConfirmation::CONFIRMED) {
+            confirmation = ImageConfirmation::FAILED;
+            LOG_E(TAG, "Could not verify image confirmation; custody remains disabled");
         }
         if (guardingPendingImage) {
             guardingPendingImage = false;
@@ -172,6 +184,56 @@ public:
     void restart() override { esp_restart(); }
 
 private:
+    enum class ImageConfirmation { UNKNOWN, PENDING, CONFIRMED, FAILED };
+
+    ImageConfirmation readImageConfirmation() const {
+        const esp_partition_t* data =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+        esp_ota_select_entry_t selectors[2];
+        if (runningPartition == nullptr || data == nullptr ||
+            esp_partition_read(data, 0, &selectors[0], sizeof(selectors[0])) != ESP_OK ||
+            esp_partition_read(data, data->erase_size, &selectors[1], sizeof(selectors[1])) !=
+            ESP_OK) {
+            return ImageConfirmation::UNKNOWN;
+        }
+        if (Esp32S3Custody::isErased(selectors, sizeof(selectors))) {
+            // IDF tries factory first, then ota_0 on a newly provisioned table.
+            const esp_partition_t* initial = esp_partition_find_first(
+            ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+            if (initial == nullptr) {
+                initial = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
+                                                   ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+            }
+            return runningPartition == initial ? ImageConfirmation::CONFIRMED
+                                               : ImageConfirmation::UNKNOWN;
+        }
+        const int active = bootloader_common_get_active_otadata(selectors);
+        const unsigned count = esp_ota_get_app_partition_count();
+        if (active < 0 || count == 0 || selectors[active].ota_seq == 0 ||
+            (selectors[active].ota_seq - 1) % count + ESP_PARTITION_SUBTYPE_APP_OTA_MIN !=
+            runningPartition->subtype) {
+            return ImageConfirmation::UNKNOWN;
+        }
+        if (selectors[active].ota_state == ESP_OTA_IMG_PENDING_VERIFY)
+            return ImageConfirmation::PENDING;
+        if (selectors[active].ota_state == ESP_OTA_IMG_VALID) return ImageConfirmation::CONFIRMED;
+        return ImageConfirmation::UNKNOWN;
+    }
+
+    bool hasCompatibleFallbacks() const {
+        return Esp32S3Custody::inventoryFallbacks(
+        esp_partition_find(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr),
+        runningPartition, esp_partition_get, esp_partition_next, esp_partition_iterator_release,
+        [](const esp_partition_t* partition) {
+            esp_image_header_t header;
+            if (esp_partition_read(partition, 0, &header, sizeof(header)) != ESP_OK) return false;
+            if (Esp32S3Custody::isErased(&header, sizeof(header))) return true;
+            esp_app_desc_t descriptor;
+            return esp_ota_get_partition_description(partition, &descriptor) == ESP_OK &&
+                   Esp32S3Custody::hasCustodyFormat(descriptor.project_name);
+        });
+    }
+
     // The bootloader checks no signature and falls back to any loadable slot,
     // so a refused or abandoned image must not stay intact.
     void makeUnbootable() { esp_partition_erase_range(updatePartition, 0, SPI_FLASH_SEC_SIZE); }
@@ -179,7 +241,9 @@ private:
     static constexpr size_t APP_DESC_OFFSET = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
 
     static bool isNewer(const esp_app_desc_t& candidate) {
-        return candidate.magic_word == ESP_APP_DESC_MAGIC_WORD && builtAfter(candidate, *esp_app_get_description());
+        return candidate.magic_word == ESP_APP_DESC_MAGIC_WORD &&
+               Esp32S3Custody::hasCustodyFormat(candidate.project_name) &&
+               builtAfter(candidate, *esp_app_get_description());
     }
 
     // Stamps are UTC: firmware_commit_hash.py sets SOURCE_DATE_EPOCH.
@@ -211,6 +275,7 @@ private:
     // 0 means no write is open; IDF handles start at 1.
     esp_ota_handle_t otaHandle = 0;
     SimpleTimer confirmTimer;
-    bool runningImagePending = false;
+    ImageConfirmation confirmation = ImageConfirmation::UNKNOWN;
+    bool fallbackIsCompatible = false;
     bool guardingPendingImage = false;
 };

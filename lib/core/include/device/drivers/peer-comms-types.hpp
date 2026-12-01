@@ -27,13 +27,17 @@ enum class PktType : uint8_t {
     // their kFoo spelling rather than splitting the enum across two conventions.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kChainJoin = 20,
-    // Was 15 on main, where this branch had already taken that slot. Nothing
-    // reads the number — one firmware version ships at a time — so it moves
-    // rather than renumbering the context types every handler already uses.
+    // Retired crash report slot. Keep its number separate from peer protocols.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kCrashLog = 21,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFirmwareUpdate = 22,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kCrashRecord = 23,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kMatchRecord = 24,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kRecordAck = 25,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
 
@@ -59,8 +63,7 @@ struct PdnConnectionContext {
     PlayerProfile player;
 } __attribute__((packed));
 
-// FDN self-description exchanged on cabled connection context. Carries the FDN's
-// synchronized UTC wall clock in epoch milliseconds (or 0 when unsynchronized).
+// FDN cabled peer context; the legacy UTC slot is sent as zero and ignored.
 struct FdnProfile {
     int64_t utcUnixMs;
 } __attribute__((packed));

@@ -49,7 +49,6 @@ enum QuickdrawStateId {
     MATCH_RESULT = 17,
     WIN = 18,
     LOSE = 19,
-    UPLOAD_MATCHES = 20,
     SUPPORTER_READY = 21,
     SHOOTOUT_PROPOSAL = 22,
     SHOOTOUT_BRACKET_REVEAL = 23,
@@ -117,7 +116,6 @@ private:
     Player *player;
     MatchManager* matchManager;
     PosseManager* posseManager;
-    bool matchInitialized = false;
     bool displayIsDirty = false;
     int statsIndex = 0;
     int statsCount = 7;
@@ -125,14 +123,6 @@ private:
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
-
-    SimpleTimer matchInitializationTimer;
-    // Two retransmit spans (the hunter's SEND_MATCH_ID, then the bounty's ack) plus
-    // 250 ms margin: a bounty whose ack lands after the hunter gave up counts down alone.
-    static constexpr int MATCH_INITIALIZATION_TIMEOUT =
-    2 * static_cast<int>(Resender::RETRANSMIT_SPAN_MS) + 250;
-
-    // void serialEventCallbacks(const std::string& message);
 };
 
 class SupporterReady : public ConnectState<PDN> {
@@ -423,30 +413,6 @@ private:
     PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
-};
-
-class UploadMatchesState : public TypedState<PDN> {
-public:
-    explicit UploadMatchesState(const GameContext& ctx);
-    ~UploadMatchesState();
-
-    void onStateMounted(PDN* pdn) override;
-    void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-    bool transitionToSleep();
-    void showLoadingGlyphs(PDN* pdn);
-    void attemptUpload();
-
-private:
-    Player* player;
-    WirelessManager* wirelessManager;
-    MatchManager* matchManager;
-    SimpleTimer uploadMatchesTimer;
-    int matchUploadRetryCount = 0;
-    const int UPLOAD_MATCHES_TIMEOUT = 10000;
-    std::string matchesJson;
-    bool transitionToSleepState = false;
-    bool shouldRetryUpload = false;
 };
 
 class ShootoutProposal : public TypedState<PDN> {

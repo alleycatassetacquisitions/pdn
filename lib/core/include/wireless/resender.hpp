@@ -28,8 +28,9 @@ public:
     // stale state. KEEP_DISTINCT: the payload is one item of a stream (a bracket
     // slot, one of several command families sharing a PktType), so each send
     // keeps its own retry slot and a dropped one still retransmits.
-    enum class SendMode { SUPERSEDE_PER_TARGET,
-                          KEEP_DISTINCT };
+    // EXPIRE_IN_RADIO is distinct too, but gives the driver the same deadline so
+    // it cannot submit stale copies before the next Resender tick.
+    enum class SendMode { SUPERSEDE_PER_TARGET, KEEP_DISTINCT, EXPIRE_IN_RADIO };
 
     /**
      * First retransmit backoff; doubles each round for three retransmits within
@@ -49,8 +50,8 @@ public:
                   "a frame would be sent once and given up on, never retransmitted");
 
     /**
-     * RETRANSMIT_SPAN_MS bounds queue hand-off, not airtime; the extra 500ms covers
-     * radio drain for a copy queued just inside the span.
+     * Retry span plus a drain budget for frames not bound to a software
+     * submission deadline. Not a guarantee of airtime.
      */
     static constexpr unsigned long STALE_AFTER_MS = RETRANSMIT_SPAN_MS + 500;
 
@@ -74,7 +75,7 @@ public:
     /** wirelessManager may be nullptr in unit tests; transmit() then no-ops. */
     explicit Resender(WirelessManager* wirelessManager)
         : wirelessManager(wirelessManager) {}
-    /** Groups own their payload copies; nothing external to release. */
+    /** Owners of EXPIRE_IN_RADIO sends cancel them before teardown. */
     ~Resender() = default;
 
     /** Registers the once-per-abandoned-recipient callback (see AbandonCallback). */
@@ -144,6 +145,12 @@ public:
      * target is known unreachable. No abandon callback.
      */
     void cancel(PktType type, const uint8_t* target);
+
+    /**
+     * Silently drops one EXPIRE_IN_RADIO unicast and cancels its exact software
+     * copies in the driver. Uses the same identity as send().
+     */
+    void cancelExpiringUnicast(PktType type, uint8_t seqId, const uint8_t* target);
 
     /**
      * Silent drop of every obligation on this channel, to every recipient. For
@@ -229,6 +236,7 @@ private:
         SimpleTimer retransmitTimer;
         SimpleTimer deadlineTimer;
         uint8_t round = 0;
+        bool expiresInRadio = false;
     };
 
     void addGroup(PktType type, uint8_t seqId, const std::array<uint8_t, 6>& destination,
@@ -246,6 +254,9 @@ private:
     // and the log read this: it is not evidence the frame reached the air either
     // way, since sendData discards the radio's own result and reports the queue.
     bool transmit(const Group& g);
+
+    // For deadline-bound unicast, ending a group also ends its queued copies.
+    std::vector<Group>::iterator eraseGroup(std::vector<Group>::iterator group);
 
     struct AbandonedEntry {
         PktType type;

@@ -28,6 +28,10 @@
 #include "storage-tests.hpp"
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
+#include "crash-record-store-tests.hpp"
+#include "ndn-receipt-tests.hpp"
+#include "ndn-admission-tests.hpp"
+#include "ndn-crash-generation-tests.hpp"
 #include "device-player-codec-tests.hpp"
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
@@ -630,9 +634,7 @@ TEST(QuickdrawStateGraph, appsRegisterStatesInDeclaredOrder) {
     quickdrawAppsRegisterStatesInDeclaredOrder();
 }
 
-TEST(QuickdrawStateGraph, appEdgesMatchPreSplitGraph) {
-    quickdrawAppEdgesMatchPreSplitGraph();
-}
+TEST(QuickdrawStateGraph, appEdgesMatchDeclaredRoutes) { quickdrawAppEdgesMatchDeclaredRoutes(); }
 
 TEST(QuickdrawStateGraph, crossAppEdgesAreAppTransitions) {
     quickdrawCrossAppEdgesAreAppTransitions();
@@ -1105,8 +1107,8 @@ TEST_F(PlayerFetchTestSuite, fetchUserFailureReturnsToPinAfterPageTimeout) {
     fetchUserFailureReturnsToPinAfterPageTimeout(this);
 }
 
-TEST_F(PlayerFetchTestSuite, chooseTeamConfirmReachesDemoStub) {
-    chooseTeamConfirmReachesDemoStub(this);
+TEST_F(PlayerFetchTestSuite, chooseTeamConfirmsLocalPlayWithoutServerIdentity) {
+    chooseTeamConfirmsLocalPlayWithoutServerIdentity(this);
 }
 
 // ============================================
@@ -1304,8 +1306,8 @@ TEST_F(MatchStateTests, buttonPressBroadcastsDrawResult) {
     matchButtonPressBroadcastsDrawResult(this);
 }
 
-TEST_F(MatchStateTests, laterCommandSupersedesEarlierRetries) {
-    matchLaterCommandSupersedesEarlierRetries(this);
+TEST_F(MatchStateTests, legacyAckStopsOfferRetriesAndDrawStillRetries) {
+    legacyAckStopsOfferRetriesAndDrawStillRetries(this);
 }
 
 TEST_F(MatchStateTests, pushedWaitsForOpponentResult) { matchPushedWaitsForOpponentResult(this); }
@@ -1747,8 +1749,8 @@ TEST_F(RDCHelloTests, announceOverCapIsDroppedNotAdmitted) {
 TEST_F(RDCHelloTests, headTransferCarriesFullCapRoster) {
     rdcHeadTransferCarriesFullCapRoster(this);
 }
-TEST_F(RDCHelloTests, fdnContextSyncsPdnWallClockOnlyFromCabledFdn) {
-    rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(this);
+TEST_F(RDCHelloTests, fdnContextConnectsWithoutChangingPdnClock) {
+    rdcFdnContextConnectsWithoutChangingPdnClock(this);
 }
 TEST_F(RDCHelloTests, staleTransferDoesNotReforkClaimedUpstream) {
     rdcStaleTransferDoesNotReforkClaimedUpstream(this);

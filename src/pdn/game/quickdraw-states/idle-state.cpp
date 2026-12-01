@@ -69,24 +69,13 @@ void Idle::onStateLoop(PDN* pdn) {
         displayIsDirty = false;
     }
 
-    ShootoutManager* shMgr = matchManager->getShootoutManager();
-    bool shootoutActive = shMgr && shMgr->active();
-    if (!shootoutActive && isConnected()) {
-        if (posseManager->canInitiateMatch()) {
-            if (!matchInitialized) {
-                const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
-                if (peerMac != nullptr) {
-                    matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
-                    matchInitialized = true;
-                    matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
-                }
-            }
+    ShootoutManager* shootoutManager = matchManager->getShootoutManager();
+    const bool shootoutActive = shootoutManager && shootoutManager->active();
+    if (!shootoutActive && isConnected() && posseManager->canInitiateMatch()) {
+        const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
+        if (peerMac != nullptr) {
+            matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
         }
-    }
-
-    if(matchInitializationTimer.expired()) {
-        matchInitialized = false;
-        matchManager->clearCurrentMatch();
     }
 }
 
@@ -96,8 +85,6 @@ void Idle::onStateDismounted(PDN* pdn) {
         matchManager->clearCurrentMatch();
     }
     statsIndex = 0;
-    matchInitializationTimer.invalidate();
-    matchInitialized = false;
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     pdn->getPrimaryButton()->removeButtonCallbacks();
     pdn->getSecondaryButton()->removeButtonCallbacks();
@@ -152,5 +139,6 @@ bool Idle::isAuxRequired() {
 bool Idle::transitionToSymbol() {
     // An in-flight match init owns the device until its timeout clears, so an
     // FDN cabled during that window routes to symbol match once it does.
-    return !matchInitialized && getPeerDeviceType(SerialIdentifier::OUTPUT_JACK) == DeviceType::FDN;
+    return !matchManager->getCurrentMatch() &&
+           getPeerDeviceType(SerialIdentifier::OUTPUT_JACK) == DeviceType::FDN;
 }

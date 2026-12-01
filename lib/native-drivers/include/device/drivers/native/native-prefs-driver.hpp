@@ -33,15 +33,32 @@ public:
     /** Stores a string under a registered namespace; returns its length. */
     size_t write(const std::string& ns, const std::string& key, const std::string& value) override {
         requireRegisteredNamespace(ns);
-        stringStorage[compositeKey(ns, key)] = value;
+        const std::string composite = compositeKey(ns, key);
+        ucharStorage.erase(composite);
+        stringStorage[composite] = value;
         return value.size();
     }
 
     /** Reads a string back, or `defaultValue` when the key is unset. */
     std::string read(const std::string& ns, const std::string& key, const std::string& defaultValue) override {
+        std::string value;
+        if (readString(ns, key, value) == StorageReadResult::FOUND) return value;
+        return defaultValue;
+    }
+
+    /** A key holding a different type is not an absent key. */
+    StorageReadResult readString(const std::string& ns, const std::string& key,
+                                 std::string& value) override {
         requireRegisteredNamespace(ns);
-        auto it = stringStorage.find(compositeKey(ns, key));
-        return it != stringStorage.end() ? it->second : defaultValue;
+        const std::string composite = compositeKey(ns, key);
+        const std::map<std::string, std::string>::const_iterator entry =
+        stringStorage.find(composite);
+        if (entry == stringStorage.end()) {
+            return ucharStorage.count(composite) == 0 ? StorageReadResult::NOT_FOUND
+                                                      : StorageReadResult::ERROR;
+        }
+        value = entry->second;
+        return StorageReadResult::FOUND;
     }
 
     /** Drops both the string and byte entries for one key. */
@@ -84,7 +101,9 @@ public:
     /** Stores one byte under a registered namespace; throws if it is not one. */
     size_t writeUChar(const std::string& ns, const std::string& key, uint8_t value) override {
         requireRegisteredNamespace(ns);
-        ucharStorage[compositeKey(ns, key)] = value;
+        const std::string composite = compositeKey(ns, key);
+        stringStorage.erase(composite);
+        ucharStorage[composite] = value;
         return 1;
     }
 

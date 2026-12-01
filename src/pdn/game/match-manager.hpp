@@ -24,6 +24,7 @@
 #include "device/drivers/storage-interface.hpp"
 
 class ShootoutManager;
+class NdnMatchStore;
 
 // Preferences namespace and keys
 inline constexpr const char MATCHES_PREFS_NAMESPACE[] = "matches";
@@ -37,6 +38,15 @@ struct LastMatchDisplay {
     bool hasData = false;
 };
 
+enum class MatchHandshake {
+    NONE,
+    SENT_LEGACY_OFFER,
+    SENT_REGISTRATION_OFFER,
+    AWAITING_REGISTERED_MATCH_ID,
+    SENT_REGISTERED_MATCH_ID,
+    AWAITING_ACK_DELIVERY
+};
+
 struct ActiveMatchState {
     bool matchIsReady = false;
     // The draw slot for THIS match, which a shootout assigns from MAC
@@ -46,8 +56,10 @@ struct ActiveMatchState {
     bool hasPressedButton = false;
     bool gracePeriodExpiredNoResult = false;
     bool opponentNeverPressed = false;
-    // Bounty: seqId of the MATCH_ID_ACK whose delivery report is awaited (0 = none).
-    uint8_t pendingAckSeqId = 0;
+    MatchHandshake handshake = MatchHandshake::NONE;
+    SimpleTimer handshakeTimer;
+    // The local handshake frame for the current stage (0 = none).
+    uint8_t handshakeSeqId = 0;
     // Earned at the local button press; taken off the raw time and shown.
     unsigned long boostMs = 0;
     unsigned long penaltyMs = 0;
@@ -58,6 +70,8 @@ struct ActiveMatchState {
     int buttonMasherCount = 0;
     std::optional<Match> match;
     std::array<uint8_t, 6> opponentMac = {};
+    UUIDBytes opponentPlayerId;
+    UUIDBytes opponentTeamId;
 
     unsigned long calculateButtonMasherPenalty() {
         return BUTTON_MASHER_PENALTY_MS * buttonMasherCount;
@@ -70,7 +84,7 @@ public:
     explicit MatchManager(WirelessManager* wirelessManager);
     ~MatchManager();
 
-    /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
+    /** Starts a local match unless one is active or the failed-handshake cooldown is running. */
     void initializeMatch(uint8_t* opponentMac);
 
     /** Primes a match from an incoming SEND_MATCH_ID and replies with MATCH_ID_ACK. */
@@ -121,14 +135,17 @@ public:
     /** Returns the active match, or std::nullopt if none. */
     std::optional<Match>& getCurrentMatch() { return activeMatchState.match; }
 
-    /** Serializes all stored matches to a JSON array string. */
+    /** Serializes the legacy-only store as a JSON object with a matches array. */
     std::string toJson();
 
-    /** Clears all matches from storage. */
-    void clearStorage();
-
-    /** Returns the number of stored matches. */
+    /** Returns the number of matches kept in the legacy-only store. */
     size_t getStoredMatchCount();
+
+    /** Supplies the signed match queue and its admission gate; the queue is not owned. */
+    void setNdnMatchStore(NdnMatchStore* store, std::function<bool()> canAdmit) {
+        ndnMatchStore = store;
+        canAdmitNdnMatch = std::move(canAdmit);
+    }
 
     /** Clears the active match and resets all per-match state flags. */
     void clearCurrentMatch();
@@ -195,16 +212,37 @@ private:
 
     ActiveMatchState activeMatchState;
     LastMatchDisplay lastMatchDisplay;
+    SimpleTimer matchRetryTimer;
 
     parameterizedCallbackFunction matchButtonPush;
     parameterizedCallbackFunction buttonMasher;
 
     StorageInterface* storage;
+    NdnMatchStore* ndnMatchStore = nullptr;
+    std::function<bool()> canAdmitNdnMatch;
     Resender resender;
-    ReliableChannel<MatchPacket> matchChannel;
+    MatchFrameChannel matchChannel;
     /** @return the seqId the frame went out under. */
     uint8_t sendCommand(const uint8_t* mac, int command, const char* matchId, long drawTime,
-                        unsigned long boostMs, bool isHunter);
+                        unsigned long boostMs, bool isHunter,
+                        Resender::SendMode mode = Resender::SendMode::KEEP_DISTINCT);
+    /** Replaces the outbound handshake frame for the active match. */
+    void sendHandshakeCommand(int command, unsigned long boostMs = 0);
+    /** Cancels only this match's outbound handshake frame, if still pending. */
+    void cancelHandshake();
+    /** Clears a failed handshake and delays another local offer. */
+    void abandonHandshake();
+    /** Handles a matching wire frame with any registration claims present in that frame. */
+    void listenForMatchEvents(const MatchCommand& command,
+                              const RegisteredMatchPacket* registration);
+    /** Primes the responder for a legacy ACK or for the registered round-trip. */
+    void receiveMatchOffer(const MatchCommand& command);
+    /** Sends the responder's only gameplay ACK and awaits its delivery. */
+    void acknowledgeMatch(int command);
+    /** Stores the claims supplied by the negotiated peer before readiness. */
+    void setOpponentRegistration(const RegisteredMatchPacket& registration);
+    /** Whether the unnegotiated offer can still take a legacy reply. */
+    bool isAwaitingInitialMatchReply() const;
     // The slot's raw draw time minus its player's boost. Needs an active match.
     long getEffectiveDrawTime(bool hunterSlot) const;
     // The recorded winner: a side that never pressed or (for the opponent)
@@ -217,10 +255,7 @@ private:
      */
     bool appendMatchToStorage(const Match* match);
 
-    /**
-     * Updates the stored match count
-     */
-    void updateStoredMatchCount(uint8_t count);
+    std::string readStoredMatchJson(uint8_t index);
 
     /**
      * Reads a match from storage at the specified index

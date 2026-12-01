@@ -5,6 +5,9 @@
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
+#include <ArduinoJson.h>
+
+#include "wireless/remote-player-manager.hpp"
 
 // CLI-specific test headers
 #include "cli-broker-tests.hpp"
@@ -423,6 +426,101 @@ TEST_F(CliCommandTestSuite, RebootFromLaterState) {
 
 TEST_F(CliCommandTestSuite, RebootClearsHistory) {
     cliCommandRebootClearsHistory(this);
+}
+
+TEST(OfflinePlay, DemoCanDuelAndKeepBothRecordsWithoutHttpOrFdn) {
+    class SimulationClock : public PlatformClock {
+    public:
+        /** Drives both devices and the radio from the same monotonic time. */
+        unsigned long milliseconds() override { return now; }
+        unsigned long now = 1000;
+    } clock;
+    struct Devices {
+        Devices() {
+            entries[0] = cli::DeviceFactory::createDevice(0, true);
+            entries[1] = cli::DeviceFactory::createDevice(1, false);
+        }
+        ~Devices() {
+            for (cli::DeviceInstance& device : entries) {
+                cli::DeviceFactory::destroyDevice(device);
+            }
+            SimpleTimer::setPlatformClock(nullptr);
+        }
+        cli::DeviceInstance entries[2];
+    };
+    SimpleTimer::setPlatformClock(&clock);
+    IdGenerator::initialize(clock.now);
+    Devices devices;
+    for (cli::DeviceInstance& device : devices.entries) {
+        device.httpClientDriver->setMockServerEnabled(false);
+        device.httpClientDriver->disconnect();
+        device.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID));
+        for (int digit = 0; digit < 4; ++digit) {
+            device.secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+            device.pdn->loop();
+        }
+        ASSERT_EQ(device.getCurrentState()->getStateId(), PlayerFetchStateId::CHOOSE_TEAM);
+    }
+    devices.entries[1].primaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+    for (cli::DeviceInstance& device : devices.entries) {
+        device.secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+        device.pdn->loop();
+        ASSERT_EQ(device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
+        ASSERT_TRUE(device.player->getServerPlayerId().isZero());
+    }
+    ASSERT_TRUE(cli::SerialCableBroker::getInstance().connect(0, 1));
+    for (int tick = 0; tick < 20000; ++tick) {
+        clock.now += 5;
+        NativePeerBroker::getInstance().deliverPackets();
+        cli::SerialCableBroker::getInstance().transferData();
+        bool bothSleeping = true;
+        for (cli::DeviceInstance& device : devices.entries) {
+            // Native devices do not spawn the firmware's HELLO task.
+            device.pdn->getRemoteDeviceCoordinator()->emitHello();
+            device.pdn->loop();
+            ASSERT_EQ(device.peerCommsDriver->getPeerCommsState(), PeerCommsState::ENABLED);
+            const int state = device.getCurrentState()->getStateId();
+            MatchManager* matchManager = device.gameSession->getContext().matchManager;
+            if (state == MATCH && !matchManager->getHasPressedButton()) {
+                device.primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
+            }
+            bothSleeping &= state == SLEEP;
+        }
+        if (bothSleeping) break;
+    }
+    JsonDocument matches[2];
+    for (int index = 0; index < 2; ++index) {
+        cli::DeviceInstance& device = devices.entries[index];
+        ASSERT_EQ(device.getCurrentState()->getStateId(), SLEEP);
+        EXPECT_EQ(device.peerCommsDriver->getPeerCommsState(), PeerCommsState::ENABLED);
+        const std::string local = device.gameSession->getContext().matchManager->toJson();
+        ASSERT_FALSE(deserializeJson(matches[index], local));
+        ASSERT_EQ(matches[index]["matches"].size(), 1u);
+    }
+    const std::string matchId = matches[0]["matches"][0]["match_id"] | "";
+    EXPECT_EQ(matchId.size(), IdGenerator::UUID_STRING_LENGTH);
+    EXPECT_EQ(matchId, matches[1]["matches"][0]["match_id"] | "");
+
+    NativePeerCommsDriver fdnRadio("optional-fdn");
+    fdnRadio.initialize();
+    fdnRadio.enable();
+    RemotePlayerManager beacon(&fdnRadio);
+    Player deskPlayer;
+    char deskId[] = "desk";
+    deskPlayer.setUserID(deskId);
+    beacon.StartBroadcastingPlayerInfo(&deskPlayer, 12000);
+    NativePeerBroker::getInstance().deliverPackets();
+    for (cli::DeviceInstance& device : devices.entries) {
+        device.pdn->loop();
+        bool heardDesk = false;
+        for (const PacketHistoryEntry& packet : device.peerCommsDriver->getPacketHistory()) {
+            heardDesk |= !packet.isSent && packet.packetType == PktType::kPlayerInfoBroadcast &&
+                         packet.srcMac == fdnRadio.getMacString();
+        }
+        EXPECT_TRUE(heardDesk);
+        EXPECT_EQ(device.gameSession->getContext().matchManager->getStoredMatchCount(), 1u);
+    }
+    NativePeerBroker::getInstance().deliverPackets();
 }
 
 // ============================================

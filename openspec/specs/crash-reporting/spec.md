@@ -2,14 +2,14 @@
 
 ## Purpose
 
-PDN and FDN devices operating in the field can experience unexpected faults (panics, watchdog timeouts, brownouts, or CPU lockups) without a bench monitor attached. The crash-reporting capability captures the fault context of an abnormal reset on the subsequent boot, retains a bounded persistent history in non-volatile storage, exposes the history over the USB diagnostic interface, and transmits unreported crash records — from a PDN over peer-to-peer wireless to a Connected FDN (without using Wi-Fi on a PDN), and from an FDN to the central server.
+Both device types capture abnormal resets at boot and retain a bounded local crash history, visible over USB. No crash HTTP upload or ESP-NOW broadcast advances a reporting mark.
 
 This specification states the required outcomes, invariants, and environmental constraints of crash capture, storage, and reporting.
 
 Terms used throughout:
 
 - **Crash sequence number**: a monotonically increasing 1-based unsigned integer assigned to each captured crash on a device.
-- **Sent high-water mark**: the highest local crash sequence number confirmed transmitted by the device.
+- **Historical sent mark**: the previous firmware's `sentSeq`; kept for diagnostics and not advanced. It is not evidence of NDN custody.
 - **Crashed-boot uptime**: the elapsed milliseconds the previous boot had run as of its last main-loop pass before the abnormal reset.
 - **Core-dump summary**: the post-mortem fault metadata (crashed task name, program counter, and exception cause) written to flash by the platform panic handler prior to reboot.
 
@@ -20,7 +20,7 @@ Terms used throughout:
 The device SHALL continuously record its current uptime in milliseconds into reset-surviving memory on every main-loop pass alongside a validity marker:
 
 - At the start of boot, before any subsystem initializes, the device SHALL read and clear the validity marker.
-- If the validity marker is present, the stored millisecond value SHALL be taken as the crashed-boot uptime for any crash captured on this boot.
+- If the validity marker is present, use the stored millisecond value only when the crash record is attributable to the preceding boot.
 - If the validity marker is absent (such as after a cold power-on), the crashed-boot uptime SHALL be `0`.
 
 #### Scenario: Panic restart preserves uptime from last main-loop pass
@@ -36,70 +36,43 @@ The device SHALL continuously record its current uptime in milliseconds into res
 At boot, after non-volatile storage is initialized, the device SHALL inspect the platform reset reason and check whether a core-dump summary is present in flash:
 
 - A crash record SHALL be captured if and only if a core-dump summary is present in flash OR the hardware reset reason is one of: panic, interrupt watchdog, task watchdog, other hardware watchdog, brownout, or CPU lockup.
-- Clean resets (power-on, external reset pin, deliberate software restart without a core dump, deep sleep wake, USB reset, or JTAG reset) SHALL NOT produce a crash record.
-- When a core-dump summary is present, has a non-empty task name, and carries a valid exception cause, the crash record SHALL include the crashed task name (truncated to at most `15` ASCII characters) and the 32-bit program counter.
-- For any captured core-dump summary whose reset reason is not task watchdog, the crash record SHALL also include the 32-bit exception cause (including cause `0`, `IllegalInstruction`). For a task-watchdog reset, the exception cause SHALL be omitted because the saved interrupt frame carries no exception cause.
-- Every crash record SHALL include the firmware commit hash (up to `8` ASCII characters, or `"unknown"` when built without commit metadata).
-- After inspecting a core-dump summary, the device SHALL erase the core-dump flash partition so that a subsequent clean reset cannot re-ingest the same core dump.
+- Clean resets without a core-dump summary do not produce a crash record.
+- A usable core-dump summary includes the crashed task (up to 15 characters) and program counter. A dump that may predate the preceding boot is recorded with unknown reset reason, zero uptime and no exception cause, not that boot's metadata.
+- Attribute a dump's exception cause only when its reset is known and not a task watchdog; `0` is a valid cause. Attribute a commit hash to a dump only if its ELF identity matches the recording firmware.
+- The device SHALL erase a core-dump image only after the local crash payload is committed. If storage fails, keep the image.
 
 #### Scenario: Deliberate software restart without core dump is ignored
 - **WHEN** the device restarts for an OTA firmware switch or deliberate reboot and no core-dump summary exists in flash
 - **THEN** no crash record is created and `crash_sequence_number` is unchanged
 
 #### Scenario: Panic with core dump records task, program counter, and cause zero
-- **WHEN** the device reboots from an `abort()` panic that wrote a core-dump summary with exception cause `0` (`IllegalInstruction`), program counter `0x42001234`, and task `"main"`
-- **THEN** a new crash record is persisted containing task `"main"`, program counter `0x42001234`, exception cause `0`, and the core-dump partition is erased
+- **WHEN** the preceding boot verified the core-dump partition was empty and then a panic writes a fresh summary with cause `0`, PC `0x42001234`, and task `"main"`
+- **THEN** the record includes those fields; the dump is erased only if the local record was committed
 
 #### Scenario: Task watchdog reset omits exception cause
-- **WHEN** the device reboots from a task-watchdog reset with a core-dump summary for task `"loopTask"` at program counter `0x42005678`
-- **THEN** the captured crash record includes task `"loopTask"` and program counter `0x42005678`, and omits the exception cause
+- **WHEN** the preceding boot verified the core-dump partition was empty and a task-watchdog reset writes a summary for task `"loopTask"` at PC `0x42005678`
+- **THEN** the record includes the task and PC but omits the exception cause
 
 ### Requirement: Bounded persistent ring buffer and sequence tracking
 
-Captured crash records SHALL be persisted in non-volatile storage under a dedicated namespace:
-
-- Each captured crash SHALL increment the persisted `crash_sequence_number` by `1` (starting at `1` for the first crash ever recorded on the device).
-- Records SHALL be stored in a `10`-slot circular buffer indexed by `crash_sequence_number mod 10`, so at most the `10` most recent local crash records are retained in storage at any time.
-- The device SHALL persist a separate `sent_high_water_mark` (`0` initially). If `sent_high_water_mark > crash_sequence_number` (such as after storage corruption), the device SHALL clamp `sent_high_water_mark` to `crash_sequence_number`. When scanning for pending local crash records, the device SHALL start at `max(sent_high_water_mark + 1, crash_sequence_number - 9)` so a large gap between `sent_high_water_mark` and `crash_sequence_number` never scans more than the `10` retained slots.
-- When loading slot `N mod 10` for sequence number `N`, if the slot is empty, corrupt, or holds a record whose stored crash number does not equal `N` (because a later crash overwrote that ring-buffer slot), the device SHALL treat crash `N` as no longer retained and advance `sent_high_water_mark` past `N` without transmitting it.
+Keep the existing `crashlog` namespace, including JSON `rec_0` through `rec_9`, decimal-string indexes, and legacy abbreviated timestamp/reset fields. Replacing a slot after ten newer captures remains the local retention bound; empty, corrupt or reused slots do not count as reported. Recover a matching payload written immediately before a failed `seq` update before appending another record. Do not erase NVS during initialization.
 
 #### Scenario: Eleventh crash overwrites the first slot while preserving monotonic sequence
 - **WHEN** a device has already recorded 10 crashes (`1..10`) and captures an 11th crash
-- **THEN** crash `11` is written to slot `11 mod 10 = 1`, `crash_sequence_number` becomes `11`, and scanning pending records starts at `max(sent_high_water_mark + 1, 2)`
+- **THEN** crash `11` is written to slot `1`, the local sequence becomes `11`, and `sentSeq` is unchanged
 
-### Requirement: PDN-to-FDN crash collection and FDN server upload
+Crash timestamps are previous-boot uptime, not UTC occurrence time. PDNs can send retained crashes over ESP-NOW to the NDN. Only a verified saved receipt advances the independent `ndnSaved` mark; it does not alter the ten-record retention limit or historical `sentSeq`. The FDN's own crash history stays local.
 
-Unreported crash records SHALL be collected from PDNs by FDNs over peer-to-peer wireless and uploaded by FDNs to the central server over authenticated HTTPS (`Authorization: Bearer <token>`):
+The PDN establishes its fresh crash generation with the shared-storage provenance seal, before its first capture and independently of NDN provisioning. The captured records are local until a valid route is provisioned; provisioning does not reclassify them as legacy. If the shared store cannot be opened safely, the PDN preserves it rather than capturing over it. A previously established legacy cutoff is not silently reset.
 
-- **PDN peer-to-peer reporting to a Connected FDN**:
-  - A PDN SHALL transfer its retained pending crash records sequentially in ascending crash-number order (from `max(sent_high_water_mark + 1, crash_sequence_number - 9)` to `crash_sequence_number`) over unicast on the crash-log packet type to an FDN Connected on a serial jack, including the PDN's 6-byte `device_mac` and the record's `crash_number`.
-  - The PDN SHALL advance its persisted `sent_high_water_mark` to a record's crash number only when the Connected FDN confirms ingestion of that record (stopping on the first unconfirmed record so earlier records are never skipped).
-- **FDN server reporting**:
-  - An FDN SHALL stage crash records collected from PDNs in a bounded relay queue (preserving each originating PDN's `device_mac` and `crash_number` separately from the FDN's own local 10-slot crash ring buffer).
-  - When an FDN has pending local crash records or queued PDN crash records, the FDN SHALL upload them sequentially within a `15,000 ms` upload timeout window.
-  - Each record SHALL be encoded via the crash protobuf codec as a device-log protobuf payload containing the originating device's lowercase colon-separated MAC address (`aa:bb:cc:dd:ee:ff`), `crash_number`, `uptime_ms`, `software_version`, `reset_reason`, and (when present) `program_counter`, `exception_cause`, and `task_name`, and sent via HTTP `POST` to `/device-logs` with content type `application/protobuf`.
-  - Upon each successful response for an FDN's own crash record, the FDN SHALL advance its local `sent_high_water_mark` to that record's crash number; upon each successful response for a relayed PDN crash record, the FDN SHALL retire that record from its relay queue and queue the next pending record.
-  - Upon an encode or HTTP error, the FDN SHALL stop uploading further records on the current cycle and leave the failed record (and any subsequent records) pending.
-  - Once all queued HTTP requests have completed, or when the `15,000 ms` upload timeout expires, the FDN SHALL re-enable the peer-to-peer radio.
-
-#### Scenario: PDN transfers pending crash records to Connected FDN and advances watermark on confirmation
-- **WHEN** a PDN with pending crash records `1` and `2` connects to an FDN on a serial jack and the FDN confirms ingestion of both records
-- **THEN** the PDN transmits record `1` followed by record `2` over peer-to-peer wireless with its own `device_mac` and advances its `sent_high_water_mark` to `2`
-
-#### Scenario: FDN sequential server upload advances high-water mark and restores peer-to-peer radio
-- **WHEN** an FDN has local crash records `1` and `2` pending upload and the server responds with HTTP 204 to both `POST /device-logs` requests within `15,000 ms`
-- **THEN** record `1` is uploaded first, `sent_high_water_mark` advances to `1`, record `2` is uploaded next, `sent_high_water_mark` advances to `2`, and the FDN re-enables the peer-to-peer radio once the request queue drains
-
-#### Scenario: Unreachable server on FDN times out after 15 seconds and restores peer-to-peer radio
-- **WHEN** an FDN attempts to upload pending crash records and the server is unreachable for `15,000 ms`
-- **THEN** the upload timeout expires, unconfirmed records remain pending for a subsequent upload cycle, and the FDN re-enables the peer-to-peer radio
+During custody drain a missing or unreadable retained crash is not a legacy gap. Skip only a positively identified previous-cycle occupant within the recorded legacy cutoff, and never skip an outstanding offer. The receipt-mark path checks the same rule. A blocked relay does not increase the local retention bound.
 
 ### Requirement: USB diagnostic crash-log dump
 
 On every main-loop pass, the device SHALL poll the USB diagnostic serial interface for the case-insensitive line command `CRASHLOG`:
 
-- When `CRASHLOG` is received, the device SHALL write a human-readable summary to the USB diagnostic interface showing the total device crash count, the number of pending records, and one line per retained record in the 10-slot ring buffer (including whether each record is `sent` or `pending`, its numeric and symbolic reset reason, crashed-boot uptime, core-dump details when present, and firmware commit hash).
+- `CRASHLOG` SHALL print a local history and distinguish entries at or below the historical sent mark from newer local records.
 
 #### Scenario: Bench operator sends CRASHLOG over USB serial
 - **WHEN** `CRASHLOG` is received on the USB diagnostic serial interface of a device with stored crash records
-- **THEN** the device prints the crash count, pending count, and each retained crash record in the ring buffer
+- **THEN** the device prints the local crash count and each retained crash record

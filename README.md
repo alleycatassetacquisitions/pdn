@@ -112,9 +112,11 @@ pio run -e esp32-s3_pdn_release
 
 ## Usage
 
-1. **Power on the PDN**: Once powered, the PDN will ask for your player registration code. This is a 4 digit code that is transmitted to the server to fetch player details. The **top button** cycles through digits, 0 through 9, while the **bottom button** functions as a confirm operation.
+The [Network Data Node (NDN) contract](openspec/specs/match-collection/spec.md) calls for an independently authorized receiver to verify and save the exact PDN-signed object before issuing a signed receipt. This firmware implements the PDN side only. Neither the receipt nor the FDN, an optional ordinary gameplay peer, supplies server delivery, authoritative time or scoring. Record signatures protect attribution and integrity, not secrecy or unrelated peer traffic.
 
-2. **Log in to Device**: After entering the code, the device will attempt to fetch data from the server. If there is no server running, it will default to offline mode. You will need to **confirm the player code**, **select a role - Hunter/Bounty** and then confirm. The device will launch into the idle state and you will then be able to practice quickdraw duels with another device.
+1. **Enter a pairing code:** The top button cycles digits; the bottom button confirms each digit. A normal code uses direct Wi-Fi PIN lookup. An FDN is not needed.
+
+2. **Play locally without Wi-Fi:** Enter `0000`, choose Hunter or Bounty, and confirm. Demo has no server identity; its matches stay local. Signed transfer of representable registered matches and retained crashes requires staffed check-in and [initial NDN route provisioning](openspec/specs/match-collection/spec.md#staff-provisioning-and-evidence-retention).
 
 3. **For Simulated Development**: See CLI_README.md for development without a hardware device.
 
