@@ -1,13 +1,13 @@
 ## Why
 
-PDNs do not use Wi-Fi, so crash and match records reach the server only through an FDN. Today the PDN still uploads matches itself, FDNs store nothing they hear, and release flashing clears NVS, so a firmware update erases every stored match. Tests also need a player identity without a server.
+Keep match and crash records on the device without depending on a radio peer or server. A firmware update must not erase those records, and tests need a player identity without a server.
 
 ## What Changes
 
-- PDN→FDN record relay over ESP-NOW (`record-relay`): one frame per record, triggered by any FDN beacon, retired only on the FDN's stored acknowledgement. PDN match ring with player UUIDs in its own namespace; full ring refuses new matches.
-- FDN record store; upload at boot and every 300 s to today's `POST /quickdraw-matches` and `POST /device-logs`, request formats unchanged.
-- Matches stored by older firmware stay in NVS untouched and are not relayed; they wait for a server route. Release flashing never clears NVS.
-- Test-only registration in a test build and the simulator; release builds have none. `Authorization: Bearer` is dropped from the upload requirements: neither firmware nor server uses it.
+- Store PDN match records with player UUIDs in a dedicated local ring. A full ring refuses new records without blocking gameplay.
+- Capture crash records locally on both PDNs and FDNs and keep the USB crash dump. Remove automatic crash transmission; no FDN beacon, custody store, or record uploader is part of this change.
+- Preserve older-firmware matches unchanged in NVS and preserve NVS during firmware updates.
+- Provide test-only registration in a test build and the simulator.
 
 ## Non-goals
 
@@ -19,4 +19,4 @@ This change is test-only and is not flashed to event devices until the registrat
 
 ## Capabilities
 
-New: `record-relay`. Modified: `match-collection`, `crash-reporting`, `fdn-apps`, `player-provisioning`, `firmware-distribution`, `quickdraw-match`. Impact: `platformio.ini`, `scripts/multi_flash_target.py`; later PRs touch `src/pdn`, `src/fdn` and `lib/core`.
+Modified: `match-collection`, `crash-reporting`, `fdn-apps`, `player-provisioning`, `firmware-distribution`, `quickdraw-match`.

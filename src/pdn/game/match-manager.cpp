@@ -4,6 +4,7 @@
 #include "game/posse-manager.hpp"
 #include "game/shootout-manager.hpp"
 #include "id-generator.hpp"
+#include "utils/record-ring.hpp"
 #include <optional>
 #include <algorithm>
 #include <cstring>
@@ -302,12 +303,16 @@ uint32_t MatchManager::getCollectedHighWaterMark() {
                     getMatchSequenceNumber());
 }
 
-uint32_t MatchManager::getFirstPendingSequenceNumber() {
-    const uint32_t newest = getMatchSequenceNumber();
-    const uint32_t oldestInRing =
-    newest > MATCH_RING_CAPACITY ? newest - MATCH_RING_CAPACITY + 1 : 1;
-    const uint32_t first = std::max(getCollectedHighWaterMark() + 1, oldestInRing);
-    return first <= newest ? first : 0;
+bool MatchManager::readLowestPending(uint32_t& recordNumber,
+                                     uint8_t (&recordBytes)[MATCH_BINARY_SIZE]) {
+    MatchRecord record{};
+    if (!findLowestReadableRecord(
+        getCollectedHighWaterMark(), getMatchSequenceNumber(), MATCH_RING_CAPACITY, recordNumber,
+        [this, &record](uint32_t number) { return readRecord(number, record); })) {
+        return false;
+    }
+    memcpy(recordBytes, &record, sizeof(record));
+    return true;
 }
 
 bool MatchManager::readRecord(uint32_t sequenceNumber, MatchRecord& record) {
@@ -337,9 +342,9 @@ bool MatchManager::markCollected(uint32_t sequenceNumber) {
 
 bool MatchManager::appendRecordToStorage(const Match& match) {
     const uint32_t newest = getMatchSequenceNumber();
-    // Every slot holds a record no FDN has taken yet; overwriting one would lose it.
+    // Do not overwrite an uncollected record.
     if (newest - getCollectedHighWaterMark() >= MATCH_RING_CAPACITY) {
-        LOG_E(MATCH_MANAGER_TAG, "Match %s not stored: %u matches wait for an FDN",
+        LOG_E(MATCH_MANAGER_TAG, "Match %s not stored: %u records are still pending",
               match.getMatchId(), MATCH_RING_CAPACITY);
         return false;
     }

@@ -1145,6 +1145,7 @@ void cliDuelStoresOneRecordOnEachPdn(CliSimulationTestSuite* suite) {
     MatchRecord records[2] = {};
     for (int i = 0; i < 2; i++) {
         ASSERT_EQ(matchManagers[i]->getMatchSequenceNumber(), 1u) << "device " << i;
+        EXPECT_EQ(matchManagers[i]->getCollectedHighWaterMark(), 0u);
         ASSERT_TRUE(matchManagers[i]->readRecord(1, records[i]));
         EXPECT_EQ(records[i].hunterPlayerId, hunterId);
         EXPECT_EQ(records[i].bountyPlayerId, bountyId);

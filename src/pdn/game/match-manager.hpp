@@ -1,7 +1,6 @@
 /*
     Runs the match handshake and draw for this PDN and keeps qualifying
-    standalone matches as 112-byte records in a 32-slot ring until an FDN
-    collects them.
+    standalone matches as 112-byte records in a 32-slot ring.
 */
 #pragma once
 
@@ -127,11 +126,14 @@ public:
     /** @return number of the newest stored record (0 when none was ever stored). */
     uint32_t getMatchSequenceNumber();
 
-    /** @return number of the newest record an FDN has collected. */
+    /** @return The stored collection watermark, bounded by the newest record. */
     uint32_t getCollectedHighWaterMark();
 
-    /** @return number of the oldest record still waiting for collection, or 0 when none waits. */
-    uint32_t getFirstPendingSequenceNumber();
+    /**
+     * Reads the oldest readable record above the watermark. An unreadable slot
+     * is skipped without moving the mark. On failure both outputs are unchanged.
+     */
+    bool readLowestPending(uint32_t& recordNumber, uint8_t (&recordBytes)[MATCH_BINARY_SIZE]);
 
     /**
      * Reads record @p sequenceNumber into @p record.

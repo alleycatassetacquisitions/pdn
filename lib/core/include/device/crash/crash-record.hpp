@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <cstring>
 #include <optional>
 
 constexpr size_t  TASK_NAME_LENGTH   = 16;
@@ -22,7 +23,7 @@ struct CoreDumpDetails {
  * Canonical in-memory representation of a captured crash event.
  *
  * Written by CrashLogger on boot after inspecting the reset reason and core
- * dump summary. Read by the Alleycat server codec for HTTP upload.
+ * dump summary.
  */
 struct CrashRecord {
     /** Monotonic crash count for this device (1 = first crash ever recorded). */
@@ -36,3 +37,39 @@ struct CrashRecord {
     std::optional<CoreDumpDetails> coreDumpDetails;
     char     commitHash[COMMIT_HASH_LENGTH];
 };
+
+/**
+ * Compact crash record representation. An empty task name means core dump
+ * details are absent; CRASH_PACKET_NO_EXCEPTION_CAUSE means only the cause
+ * is absent.
+ */
+struct CrashPacket {
+    uint32_t crashNumber;
+    uint32_t timestamp;
+    uint8_t resetReason;
+    uint32_t programCounter;
+    uint32_t exceptionCause;
+    char taskName[TASK_NAME_LENGTH];
+    char commitHash[COMMIT_HASH_LENGTH];
+} __attribute__((packed));
+
+static_assert(sizeof(CrashPacket) == 42, "CrashPacket layout changed");
+
+// IDF also uses this value when a core dump cannot supply an exception cause.
+constexpr uint32_t CRASH_PACKET_NO_EXCEPTION_CAUSE = 0xFFFF;
+
+/** @return The compact representation of @p record. */
+inline CrashPacket toCrashPacket(const CrashRecord& record) {
+    CrashPacket packet{};
+    packet.crashNumber = record.crashNumber;
+    packet.timestamp = record.timestamp;
+    packet.resetReason = record.resetReason;
+    if (record.coreDumpDetails) {
+        packet.programCounter = record.coreDumpDetails->programCounter;
+        packet.exceptionCause =
+        record.coreDumpDetails->exceptionCause.value_or(CRASH_PACKET_NO_EXCEPTION_CAUSE);
+        memcpy(packet.taskName, record.coreDumpDetails->taskName, TASK_NAME_LENGTH);
+    }
+    memcpy(packet.commitHash, record.commitHash, COMMIT_HASH_LENGTH);
+    return packet;
+}
