@@ -41,7 +41,7 @@ TEST(ServerTrust, refusedRequestLeavesEspNowActive) {
     testing::NiceMock<MockHttpClient> httpClient;
     WirelessManager wirelessManager(&peerComms, &httpClient);
     ON_CALL(httpClient, queueRequest(testing::_)).WillByDefault(testing::Return(false));
-    EXPECT_FALSE(wirelessManager.queueHttpRequest(HttpRequest{}));
+    EXPECT_FALSE(wirelessManager.queueHttpRequest(HttpRequest{"/players", "GET", "", "", {}, {}}));
     EXPECT_EQ(wirelessManager.getCurrentMode(), WirelessMode::ESPNOW);
 }
 
