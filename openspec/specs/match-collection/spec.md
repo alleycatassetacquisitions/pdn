@@ -25,7 +25,7 @@ Every completed standalone 1v1 match SHALL be persisted on the PDN in a bounded 
 - The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially), clamped to `match_sequence_number` if larger. Match `N` is pending whenever `N > collected_high_water_mark` and `N > match_sequence_number - 32`. Advancing the mark to `M` marks matches `<= M` as collected and leaves newer matches pending.
 
 #### Scenario: 33rd match is refused while 32 are pending
-- **WHEN** a PDN has 32 pending matches (`1..32`) and finishes a 33rd standalone match before encountering an FDN
+- **WHEN** a PDN has 32 pending matches (`1..32`) and finishes a 33rd standalone match
 - **THEN** the 33rd match is not stored, `match_sequence_number` stays `32`, and matches `1..32` remain pending in ascending order
 
 #### Scenario: Binary UUIDs containing zero bytes round-trip intact through storage
@@ -45,7 +45,7 @@ A PDN with pending match records SHALL deliver them to any FDN it hears by beaco
 - **WHEN** a PDN has pending matches `1..5` and leaves an FDN's range after the FDN acknowledges matches `1`, `2`, and `3`
 - **THEN** the PDN's `collected_high_water_mark` advances to `3`, and on the next FDN beacon the PDN sends only matches `4` and `5`
 
-#### Scenario: Acknowledgement from a different sender is ignored
+#### Scenario: Spoofed wireless acknowledgement from uncabled sender is ignored
 - **WHEN** a PDN that sent match `1` to an FDN receives a stored acknowledgement for match `1` from a different sender MAC
 - **THEN** the PDN ignores the acknowledgement and leaves `collected_high_water_mark` unchanged
 

@@ -75,6 +75,7 @@ private:
     MatchManager* matchManager = nullptr;
     PosseManager* posseManager = nullptr;
     ShootoutManager* shootoutManager = nullptr;
+    // Destroy before the managers it reads.
     RecordRelay* recordRelay = nullptr;
 
     SimpleTimer statsLogTimer;

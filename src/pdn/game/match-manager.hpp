@@ -1,6 +1,6 @@
 /*
     Runs the match handshake and draw for this PDN and keeps standalone
-    matches as 112-byte records in a 32-slot ring until an FDN collects them.
+    matches as 112-byte records in a 32-slot local ring.
 */
 #pragma once
 
