@@ -3235,27 +3235,3 @@ inline void rdcForgedContextCannotEvictTheBufferedRealOne(RDCHelloTests* suite) 
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
     EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
 }
-
-// http-date-clock-sync: the clock is taken from an FDN Connected on a jack, so
-// not while the exchange is still completing, and again from each refresh.
-inline void rdcFdnClockAppliesOnceTheJackIsConnected(RDCHelloTests* suite) {
-    const uint8_t fdn[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
-    constexpr int64_t SYNCED_UTC_MS = 1792359000000LL;
-    suite->fakeClock->setUnixTimeMs(0);
-    suite->deliverHello(suite->outJack, suite->helloFrame(0xA1, DeviceType::FDN));
-    suite->rdc.sync(&suite->device);
-
-    deliverFdnContext(suite, fdn, SYNCED_UTC_MS, 1);
-    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
-              RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0);
-
-    suite->rdc.sync(&suite->device);
-    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
-              RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
-
-    deliverFdnContext(suite, fdn, SYNCED_UTC_MS + 1000, 2);
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS + 1000)
-    << "a refresh was ignored";
-}

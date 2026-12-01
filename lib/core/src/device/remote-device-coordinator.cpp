@@ -280,7 +280,6 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
             // chain state on the connect it is told about — so adopt first.
             if (connected) {
                 if (j == SerialIdentifier::INPUT_JACK) adoptUpstreamHead();
-                applyFdnClock(j);
                 publishHelloState();
             }
             // Copied before the call: a handler that reacts by dismounting its own
@@ -481,8 +480,7 @@ void RemoteDeviceCoordinator::applyContextToJacks(const uint8_t* fromMac, Device
             completeJackContext(jack, peerType, chainRole, peerUserId, profile, len);
             appliedToConnectingJack = true;
         } else if (state == HELLO_LINK_CONNECTED) {
-            recordJackContext(jack, chainRole, peerUserId, profile, len);
-            applyFdnClock(jack);
+            recordJackContext(jack, peerType, chainRole, peerUserId, profile, len);
             if (firstConnectedLink == nullptr) firstConnectedLink = &link;
         }
     }
@@ -505,9 +503,9 @@ void RemoteDeviceCoordinator::applyContextToJacks(const uint8_t* fromMac, Device
     }
 }
 
-void RemoteDeviceCoordinator::recordJackContext(SerialIdentifier jack, uint8_t chainRole,
-                                                uint16_t peerUserId, const uint8_t* profile,
-                                                size_t len) {
+void RemoteDeviceCoordinator::recordJackContext(SerialIdentifier jack, DeviceType peerType,
+                                                uint8_t chainRole, uint16_t peerUserId,
+                                                const uint8_t* profile, size_t len) {
     JackHelloLink& link = helloByJack[jackIndex(jack)];
     link.peerChainRole = chainRole;
     // The bound is belt-and-braces: ReliableChannel rejects any frame whose length
@@ -515,26 +513,24 @@ void RemoteDeviceCoordinator::recordJackContext(SerialIdentifier jack, uint8_t c
     link.peerProfileLen = std::min(len, link.peerProfile.size());
     memcpy(link.peerProfile.data(), profile, link.peerProfileLen);
     link.peerUserId = peerUserId;
-}
 
-void RemoteDeviceCoordinator::applyFdnClock(SerialIdentifier jack) {
-    const JackHelloLink& link = helloByJack[jackIndex(jack)];
-    if (selfDeviceType != DeviceType::PDN || getPeerDeviceType(jack) != DeviceType::FDN ||
-        link.peerProfileLen < sizeof(FdnProfile)) {
-        return;
-    }
-    FdnProfile fdn{};
-    memcpy(&fdn, link.peerProfile.data(), sizeof(fdn));
-    PlatformClock* clock = SimpleTimer::getPlatformClock();
-    if (clock != nullptr && isValidUtcUnixMs(fdn.utcUnixMs)) {
-        clock->setUnixMilliseconds(fdn.utcUnixMs);
+    if (selfDeviceType == DeviceType::PDN && peerType == DeviceType::FDN &&
+        len >= sizeof(FdnProfile)) {
+        FdnProfile fdn{};
+        memcpy(&fdn, profile, sizeof(fdn));
+        if (isValidUtcUnixMs(fdn.utcUnixMs)) {
+            PlatformClock* clock = SimpleTimer::getPlatformClock();
+            if (clock != nullptr) {
+                clock->setUnixMilliseconds(fdn.utcUnixMs);
+            }
+        }
     }
 }
 
 void RemoteDeviceCoordinator::completeJackContext(SerialIdentifier jack, DeviceType peerType,
                                                   uint8_t chainRole, uint16_t peerUserId,
                                                   const uint8_t* profile, size_t len) {
-    recordJackContext(jack, chainRole, peerUserId, profile, len);
+    recordJackContext(jack, peerType, chainRole, peerUserId, profile, len);
     JackHelloLink& link = helloByJack[jackIndex(jack)];
     if (link.machine != nullptr && link.machine->didMarkContextComplete()) return;
     if (contextReceivedCallback) contextReceivedCallback(jack, peerType, profile, len);

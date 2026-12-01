@@ -299,10 +299,8 @@ private:
     size_t jackIndex(SerialIdentifier jack) const;
 
     void notifyChainChange();
-    void recordJackContext(SerialIdentifier jack, uint8_t chainRole, uint16_t peerUserId,
-                           const uint8_t* profile, size_t len);
-    // Sets this PDN's UTC wall clock from the FDN profile recorded on `jack`.
-    void applyFdnClock(SerialIdentifier jack);
+    void recordJackContext(SerialIdentifier jack, DeviceType peerType, uint8_t chainRole,
+                           uint16_t peerUserId, const uint8_t* profile, size_t len);
 
     SerialManager* serialManager = nullptr;
     WirelessManager* wirelessManager = nullptr;

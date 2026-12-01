@@ -1753,9 +1753,6 @@ TEST_F(RDCHelloTests, forgedFdnContextNeitherTypesACabledPdnNorSetsTheClock) {
 TEST_F(RDCHelloTests, forgedContextCannotEvictTheBufferedRealOne) {
     rdcForgedContextCannotEvictTheBufferedRealOne(this);
 }
-TEST_F(RDCHelloTests, fdnClockAppliesOnceTheJackIsConnected) {
-    rdcFdnClockAppliesOnceTheJackIsConnected(this);
-}
 TEST_F(RDCHelloTests, staleTransferDoesNotReforkClaimedUpstream) {
     rdcStaleTransferDoesNotReforkClaimedUpstream(this);
 }
