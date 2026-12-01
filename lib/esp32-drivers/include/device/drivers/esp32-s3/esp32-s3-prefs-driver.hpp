@@ -25,8 +25,6 @@
  */
 class Esp32S3PrefsDriver : public StorageDriverInterface {
 public:
-    using SharedNvsState = Esp32S3Custody::FlashState;
-
     /** Registers one NVS handle slot per namespace; any other name throws. */
     Esp32S3PrefsDriver(const std::string& name, std::initializer_list<const char*> namespaces,
                        const char* isolatedNamespace = nullptr)
@@ -41,13 +39,23 @@ public:
     /** Closes every namespace handle this driver opened. */
     ~Esp32S3PrefsDriver() override {
         endAllNamespaces();
+        if (custodyStorage != nullptr) {
+            const esp_err_t status = nvs_flash_deinit_partition(CUSTODY_PARTITION);
+            if (status == ESP_OK || status == ESP_ERR_NVS_NOT_INITIALIZED) {
+                esp_partition_deregister_external(custodyStorage);
+            }
+        }
     }
 
     /** Begins the shared namespaces read-write; leaves custody untouched. */
     int initialize() override {
+        if (!custodyNamespace.empty() && custodyStorage == nullptr) {
+            LOG_E(name.c_str(), "Shared NVS not initialized");
+            return 1;
+        }
         int result = 0;
         for (std::pair<const std::string, nvs_handle_t>& entry : namespaceHandles) {
-            if (entry.first == custodyNamespace) continue;
+            if (entry.first == custodyNamespace || entry.second != 0) continue;
             if (nvs_open(entry.first.c_str(), NVS_READWRITE, &entry.second) != ESP_OK) {
                 LOG_E(name.c_str(), "nvs_open failed for namespace %s", entry.first.c_str());
                 result = 1;
@@ -56,28 +64,63 @@ public:
         return result;
     }
 
-    /** Collects raw shared-flash evidence before nvs_flash_init() can change it. */
-    static SharedNvsState readSharedNvsState() {
-        const esp_partition_t* partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, SHARED_PARTITION);
-        if (partition == nullptr || partition->size == 0 || !hasValidPartitionRange(*partition)) {
-            return SharedNvsState::UNREADABLE;
+    /** Initializes shared NVS only on approved firmware and with verified pre-init ownership. */
+    esp_err_t initializeSharedNvs(bool firmwareAllowsCustody) {
+        using Esp32S3Custody::FlashState;
+        using Esp32S3Custody::OWNER_SECTOR_SIZE;
+        if (!firmwareAllowsCustody || custodyNamespace.empty()) {
+            LOG_E(name.c_str(), "Shared NVS ownership requires confirmed, compatible firmware");
+            return ESP_ERR_INVALID_STATE;
         }
-        return Esp32S3Custody::readFlashState(
-        0, partition->size, [partition](size_t offset, void* bytes, size_t count) {
-            return esp_partition_read_raw(partition, offset, bytes, count) == ESP_OK;
+        if (custodyStorage != nullptr) return ESP_OK;
+
+        const FlashState shared = readSharedNvsState();
+        if (shared == FlashState::UNREADABLE) {
+            LOG_E(name.c_str(), "Cannot read raw shared NVS");
+            return ESP_ERR_INVALID_STATE;
+        }
+
+        const esp_partition_t* owner = nullptr;
+        const esp_partition_t* storage = nullptr;
+        esp_err_t status = registerCustodyTail(owner, storage);
+        if (status != ESP_OK) return status;
+        const bool owned = Esp32S3Custody::verifySharedNvsOwner(
+        shared,
+        [owner, storage](size_t offset, void* bytes, size_t count) {
+            if (offset < OWNER_SECTOR_SIZE)
+                return esp_partition_read_raw(owner, offset, bytes, count) == ESP_OK;
+            return esp_partition_read_raw(storage, offset - OWNER_SECTOR_SIZE, bytes, count) ==
+                   ESP_OK;
+        },
+        [owner](const void* bytes, size_t count) {
+            return esp_partition_write_raw(owner, 0, bytes, count) == ESP_OK;
         });
+        esp_partition_deregister_external(owner);
+
+        if (!owned) {
+            LOG_E(name.c_str(), "Unknown shared NVS or custody tail requires reconciliation");
+            esp_partition_deregister_external(storage);
+            return ESP_ERR_INVALID_STATE;
+        }
+        status = nvs_flash_init();
+        if (status != ESP_OK) {
+            esp_partition_deregister_external(storage);
+            return status;
+        }
+        sharedFlashState = shared;
+        custodyStorage = storage;
+        return ESP_OK;
     }
 
     /** Enables custody only after a positive inventory of initialized shared NVS. */
-    bool openCustody(esp_err_t sharedInitStatus, SharedNvsState sharedState) {
+    bool openCustody() {
         if (custodyNamespace.empty()) {
             LOG_E(name.c_str(), "No custody namespace registered");
             return false;
         }
         nvs_handle_t& handle = namespaceHandles.at(custodyNamespace);
         if (handle != 0) return true;
-        if (!inventorySharedNvs(sharedInitStatus, sharedState)) {
+        if (!inventorySharedNvs()) {
             LOG_E(name.c_str(), "Shared NVS unavailable or former custody needs reconciliation");
             return false;
         }
@@ -175,6 +218,19 @@ private:
         return partition.size <= UINT32_MAX - partition.address;
     }
 
+    static Esp32S3Custody::FlashState readSharedNvsState() {
+        using Esp32S3Custody::FlashState;
+        const esp_partition_t* partition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, SHARED_PARTITION);
+        if (partition == nullptr || partition->size == 0 || !hasValidPartitionRange(*partition)) {
+            return FlashState::UNREADABLE;
+        }
+        return Esp32S3Custody::readFlashState(
+        0, partition->size, [partition](size_t offset, void* bytes, size_t count) {
+            return esp_partition_read_raw(partition, offset, bytes, count) == ESP_OK;
+        });
+    }
+
     static Esp32S3Custody::SharedContents readSharedContents() {
         using Esp32S3Custody::SharedContents;
         nvs_stats_t stats{};
@@ -198,10 +254,10 @@ private:
         return seeded;
     }
 
-    bool inventorySharedNvs(esp_err_t sharedInitStatus, SharedNvsState sharedState) const {
+    bool inventorySharedNvs() const {
         return Esp32S3Custody::inventorySharedNvs<nvs_iterator_t, nvs_entry_info_t>(
-        sharedInitStatus == ESP_OK, sharedState, ESP_OK, ESP_ERR_NVS_NOT_FOUND, custodyNamespace,
-        readSharedContents, seedInventory,
+        custodyStorage != nullptr, sharedFlashState, ESP_OK, ESP_ERR_NVS_NOT_FOUND,
+        custodyNamespace, readSharedContents, seedInventory,
         [](nvs_iterator_t* iterator) {
             return nvs_entry_find(SHARED_PARTITION, nullptr, NVS_TYPE_ANY, iterator);
         },
@@ -236,7 +292,8 @@ private:
         return true;
     }
 
-    esp_err_t mountCustodyTail(nvs_handle_t& handle) const {
+    static esp_err_t registerCustodyTail(const esp_partition_t*& owner,
+                                         const esp_partition_t*& storage) {
         using Esp32S3Custody::OWNER_SECTOR_SIZE;
         using Esp32S3Custody::TAIL_OFFSET;
         using Esp32S3Custody::TAIL_SIZE;
@@ -247,45 +304,29 @@ private:
 
         // Reserve both disjoint pieces before writing anything; the SDK checks
         // flash bounds and overlap with every installed partition on this chip.
-        const esp_partition_t* owner = nullptr;
-        esp_err_t status = esp_partition_register_external(
+        const esp_err_t status = esp_partition_register_external(
         nullptr, TAIL_OFFSET, OWNER_SECTOR_SIZE, OWNER_PARTITION, ESP_PARTITION_TYPE_DATA,
         ESP_PARTITION_SUBTYPE_DATA_UNDEFINED, &owner);
         if (status != ESP_OK) return status;
 
-        const esp_partition_t* storage = nullptr;
-        status = esp_partition_register_external(
+        const esp_err_t storageStatus = esp_partition_register_external(
         nullptr, TAIL_OFFSET + OWNER_SECTOR_SIZE, TAIL_SIZE - OWNER_SECTOR_SIZE, CUSTODY_PARTITION,
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, &storage);
-        if (status != ESP_OK) {
-            esp_partition_deregister_external(owner);
-            return status;
-        }
+        if (storageStatus != ESP_OK) esp_partition_deregister_external(owner);
+        return storageStatus;
+    }
 
-        const bool owned = Esp32S3Custody::verifyTailOwner(
-        [owner, storage](size_t offset, void* bytes, size_t count) {
-            if (offset < OWNER_SECTOR_SIZE)
-                return esp_partition_read_raw(owner, offset, bytes, count) == ESP_OK;
-            return esp_partition_read_raw(storage, offset - OWNER_SECTOR_SIZE, bytes, count) ==
-                   ESP_OK;
-        },
-        [owner](const void* bytes, size_t count) {
-            return esp_partition_write_raw(owner, 0, bytes, count) == ESP_OK;
-        });
+    esp_err_t mountCustodyTail(nvs_handle_t& handle) const {
         // Eight 66-entry guards and 32 nine-entry match slots use 816 entries.
         // With the signed objects and indexes, fewer than 900 entries are live.
         // At 29 used pages plus the spare, the least-live page has room to
         // copy its live entries and still accept a 66-entry guard.
-        status = owned ? nvs_flash_init_partition(CUSTODY_PARTITION) : ESP_ERR_INVALID_STATE;
-        if (status == ESP_OK) {
-            status = nvs_open_from_partition(CUSTODY_PARTITION, custodyNamespace.c_str(),
-                                             NVS_READWRITE, &handle);
-            if (status == ESP_OK || nvs_flash_deinit_partition(CUSTODY_PARTITION) != ESP_OK)
-                return status;
-        }
-        esp_partition_deregister_external(storage);
-        esp_partition_deregister_external(owner);
-        return status;
+        const esp_err_t status = nvs_flash_init_partition(CUSTODY_PARTITION);
+        if (status != ESP_OK) return status;
+        const esp_err_t openStatus = nvs_open_from_partition(
+        CUSTODY_PARTITION, custodyNamespace.c_str(), NVS_READWRITE, &handle);
+        if (openStatus != ESP_OK) nvs_flash_deinit_partition(CUSTODY_PARTITION);
+        return openStatus;
     }
 
     static StorageReadResult readString(nvs_handle_t handle, const char* partition,
@@ -334,4 +375,6 @@ private:
 
     std::map<std::string, nvs_handle_t> namespaceHandles;
     std::string custodyNamespace;
+    const esp_partition_t* custodyStorage = nullptr;
+    Esp32S3Custody::FlashState sharedFlashState = Esp32S3Custody::FlashState::UNREADABLE;
 };

@@ -19,7 +19,7 @@
 /** Sends records to a provisioned NDN and admits only its signed saved receipts. */
 class NdnRecordRelay {
 public:
-    /** The radio and local stores must outlive the relay. */
+    /** Radio and stores must outlive the relay. Shared provenance predates crash capture. */
     NdnRecordRelay(WirelessManager& wirelessManager, NdnMatchStore& matches,
                    CrashRecordStore& crashes, NdnOriginStore& originStore, const char* eventId,
                    std::string_view macHex, std::string_view keyHex, StorageInterface& storage,
@@ -42,8 +42,9 @@ public:
         uint32_t saved = 0;
         matchQueueReady = matches.readNewest(newest, &saved) &&
                           originStore.initializeLane(SavedRecordKind::MATCH, newest, saved);
+        // The pre-init shared seal proves a blank genesis; route provisioning cannot move it.
         crashQueueReady =
-        crashes.readNewest(newest) && originStore.initializeLane(SavedRecordKind::CRASH, newest);
+        crashes.readNewest(newest) && originStore.initializeLane(SavedRecordKind::CRASH, 0);
         if (!matchQueueReady || !crashQueueReady)
             LOG_E("NDN", "Uncertain custody baseline; disabling the affected lane");
         // Authenticated binding below, not the unauthenticated seqId, decides duplicates.
@@ -72,10 +73,8 @@ public:
 
     /** Rechecks route and pending match custody before accepting another match. */
     bool canAdmitMatch() {
-        uint32_t newest = 0;
-        uint32_t saved = 0;
-        return matchQueueReady && hasReadyRoute() && matches.readNewest(newest, &saved) &&
-               originStore.canResumeMatch(newest, saved);
+        return matchQueueReady && hasReadyRoute() &&
+               originStore.canResumeMatch(matches, event, wirelessManager.getMacAddress());
     }
 
     /** Retries only in an ESP-NOW gameplay-safe window. */

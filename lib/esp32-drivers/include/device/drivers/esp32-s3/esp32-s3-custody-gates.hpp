@@ -11,8 +11,8 @@ namespace Esp32S3Custody {
 inline constexpr uint32_t TAIL_OFFSET = 0x7e1000;
 inline constexpr uint32_t OWNER_SECTOR_SIZE = 0x1000;
 inline constexpr uint32_t TAIL_SIZE = 0x1f000;
-inline constexpr char PROJECT_NAME[] = "pdn-custody-v3";
-alignas(uint32_t) inline constexpr char OWNER_MARKER[] = "PDN-CUSTODY-TAIL-V3";
+inline constexpr char PROJECT_NAME[] = "pdn-custody-v3p";
+alignas(uint32_t) inline constexpr char OWNER_MARKER[] = "PDN-NVS-TAIL-V3-NEW";
 
 static_assert(TAIL_OFFSET <= UINT32_MAX - TAIL_SIZE);
 static_assert(TAIL_OFFSET % OWNER_SECTOR_SIZE == 0 && TAIL_SIZE % OWNER_SECTOR_SIZE == 0);
@@ -43,12 +43,15 @@ template <typename Read> FlashState readFlashState(size_t start, size_t end, Rea
     return state;
 }
 
-/** Accepts only an exact owner sector, or a fully blank tail that can be marked and verified. */
-template <typename Read, typename Program> bool verifyTailOwner(Read read, Program program) {
+/** Requires raw ownership before the SDK can change shared NVS or the custody tail. */
+template <typename Read, typename Program>
+bool verifySharedNvsOwner(FlashState shared, Read read, Program program) {
+    if (shared == FlashState::UNREADABLE) return false;
     alignas(uint32_t) uint8_t marker[sizeof(OWNER_MARKER)];
     if (!read(0, marker, sizeof(marker))) return false;
     if (std::memcmp(marker, OWNER_MARKER, sizeof(marker)) != 0) {
-        if (!isErased(marker, sizeof(marker)) ||
+        // Existing v3 tail markers did not attest to the original shared flash.
+        if (shared != FlashState::ERASED || !isErased(marker, sizeof(marker)) ||
             readFlashState(sizeof(marker), OWNER_SECTOR_SIZE, read) != FlashState::ERASED ||
             readFlashState(OWNER_SECTOR_SIZE, TAIL_SIZE, read) != FlashState::ERASED ||
             !program(OWNER_MARKER, sizeof(OWNER_MARKER)) || !read(0, marker, sizeof(marker)) ||

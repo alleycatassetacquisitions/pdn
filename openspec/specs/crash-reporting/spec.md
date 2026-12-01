@@ -63,6 +63,8 @@ Keep the existing `crashlog` namespace, including JSON `rec_0` through `rec_9`, 
 
 Crash timestamps are previous-boot uptime, not UTC occurrence time. PDNs can send retained crashes over ESP-NOW to the NDN. Only a verified saved receipt advances the independent `ndnSaved` mark; it does not alter the ten-record retention limit or historical `sentSeq`. The FDN's own crash history stays local.
 
+The PDN establishes its fresh crash generation with the shared-storage provenance seal, before its first capture and independently of NDN provisioning. The captured records are local until a valid route is provisioned; provisioning does not reclassify them as legacy. If the shared store cannot be opened safely, the PDN preserves it rather than capturing over it. A previously established legacy cutoff is not silently reset.
+
 During custody drain a missing or unreadable retained crash is not a legacy gap. Skip only a positively identified previous-cycle occupant within the recorded legacy cutoff, and never skip an outstanding offer. The receipt-mark path checks the same rule. A blocked relay does not increase the local retention bound.
 
 ### Requirement: USB diagnostic crash-log dump

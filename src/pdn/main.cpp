@@ -1,7 +1,5 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <esp_log.h>
-#include <nvs_flash.h>
 
 // How long the splash screen stays up before the first app mounts.
 constexpr unsigned long SPLASH_HOLD_MS = 3000;
@@ -56,9 +54,7 @@ CrashLogger* crashLogger = nullptr;
 Esp32S3FirmwareStore* firmwareStore = nullptr;
 NdnRecordRelay* ndnRecordRelay = nullptr;
 bool custodyInitializationAttempted = false;
-static esp_err_t sharedNvsStatus = ESP_ERR_INVALID_STATE;
-static Esp32S3PrefsDriver::SharedNvsState sharedNvsState =
-Esp32S3PrefsDriver::SharedNvsState::UNREADABLE;
+static uint32_t crashedBootUptimeMs = 0;
 MatchManager* matchManager = nullptr;
 ShootoutManager* shootoutManager = nullptr;
 
@@ -104,9 +100,24 @@ static bool canDispatchPacket(PktType type) {
     return (type != PktType::kCrashRecord && type != PktType::kMatchRecord) || !isGameplayActive();
 }
 
-static void initializeNdnCustody() {
+static bool initializeSharedStorage() {
+    const esp_err_t status = storageDriver->initializeSharedNvs(firmwareStore->canEnableCustody());
+    if (status != ESP_OK) {
+        LOG_E("NDN", "Shared storage not opened: %s", esp_err_to_name(status));
+        return false;
+    }
+    if (storageDriver->initialize() != 0) {
+        LOG_E("NDN", "Shared storage namespaces not available");
+        return false;
+    }
+    return true;
+}
+
+static void initializeNdnCustody(bool sharedStorageReady) {
     custodyInitializationAttempted = true;
-    if (!storageDriver->openCustody(sharedNvsStatus, sharedNvsState)) {
+    if (!sharedStorageReady) return;
+    crashLogger->capture(crashedBootUptimeMs);
+    if (!storageDriver->openCustody()) {
         LOG_E("NDN", "Custody unavailable; keeping local-only match storage");
         return;
     }
@@ -118,11 +129,7 @@ static void initializeNdnCustody() {
                                         *ndnOrigin, NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX,
                                         *storageDriver, NDN_ALLOW_BOOTSTRAP == 1);
     if (NdnMatchStore* queue = ndnRecordRelay->getMatchAdmissionQueue()) {
-        matchManager->setNdnMatchStore(queue, []() {
-            OriginCheckin::Identity identity;
-            return ndnRecordRelay->canAdmitMatch() &&
-                   OriginCheckin::deviceKey().getIdentity(identity);
-        });
+        matchManager->setNdnMatchStore(queue, []() { return ndnRecordRelay->canAdmitMatch(); });
     }
 }
 
@@ -138,13 +145,7 @@ void setupEspNow(RemoteDebugManager* remoteDebugManager,
 }
 
 static void setup() {
-    const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
-    // Preserve records on initialization failure; the radio uses RAM station settings.
-    sharedNvsState = Esp32S3PrefsDriver::readSharedNvsState();
-    sharedNvsStatus = nvs_flash_init();
-    if (sharedNvsStatus != ESP_OK) {
-        ESP_LOGE("PDN", "nvs_flash_init failed: %s", esp_err_to_name(sharedNvsStatus));
-    }
+    crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
 
     // Construct drivers FIRST (before anything that might use logging or timers)
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);
@@ -155,6 +156,11 @@ static void setup() {
     SimpleTimer::setPlatformClock(clockDriver);
     // Next, so its watchdog covers the rest of setup() on an unconfirmed image.
     firmwareStore = new Esp32S3FirmwareStore(FIRMWARE_STORE_DRIVER_NAME);
+    storageDriver = new Esp32S3PrefsDriver(
+    STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE, NDN_MATCH_NAMESPACE},
+    NDN_MATCH_NAMESPACE);
+    const bool storageBootAllowed = firmwareStore->canEnableCustody();
+    const bool sharedStorageReady = storageBootAllowed && initializeSharedStorage();
 
     // Now construct remaining drivers (safe to use logging and timers now)
     displayDriver = new SSD1306U8G2Driver(DISPLAY_DRIVER_NAME, displayCS, displayDC, displayRST);
@@ -170,9 +176,6 @@ static void setup() {
     wifiConfig = new WifiConfig(WIFI_SSID, WIFI_PASSWORD, BASE_URL);
     peerCommsDriver = EspNowDriver::CreateEspNowManager(PEER_COMMS_DRIVER_NAME);
     httpClientDriver = new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, wifiConfig);
-    storageDriver = new Esp32S3PrefsDriver(
-    STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE, NDN_MATCH_NAMESPACE},
-    NDN_MATCH_NAMESPACE);
 
     // Create driver configuration
     DriverConfig pdnConfig = {
@@ -218,8 +221,7 @@ static void setup() {
     GameContext gameContext = gameSession->getContext();
     matchManager = gameContext.matchManager;
     shootoutManager = gameContext.shootoutManager;
-    if (firmwareStore->canEnableCustody()) initializeNdnCustody();
-    if (sharedNvsStatus == ESP_OK) crashLogger->capture(crashedBootUptimeMs);
+    if (storageBootAllowed) initializeNdnCustody(sharedStorageReady);
     peerCommsDriver->setSendGate(canDispatchPacket);
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
                                         pdn->getFirmwareUpdateManager(), playerProvider);
@@ -259,7 +261,7 @@ void loop() {
     const bool gameplayActive = isGameplayActive();
     if (gameplayActive) peerCommsDriver->discardBlockedSends();
     if (!custodyInitializationAttempted && firmwareStore->canEnableCustody())
-        initializeNdnCustody();
+        initializeNdnCustody(initializeSharedStorage());
     if (ndnRecordRelay != nullptr) ndnRecordRelay->sync(gameplayActive);
 }
 

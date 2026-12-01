@@ -18,7 +18,7 @@ idf_build_set_property(COMPILE_OPTIONS "-DU8X8_WITH_USER_PTR" APPEND)
 
 if(PDN_DEVICE STREQUAL "pdn")
     set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;sdkconfig.defaults.pdn")
-    project(pdn-custody-v3)
+    project(pdn-custody-v3p)
 else()
     project(${PDN_DEVICE})
 endif()

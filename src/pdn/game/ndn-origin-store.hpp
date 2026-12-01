@@ -9,6 +9,7 @@
 #include "device/drivers/logger.hpp"
 #include "device/drivers/storage-interface.hpp"
 #include "game/ndn-custody-guard.hpp"
+#include "game/ndn-match-store.hpp"
 #include "game/ndn-origin-object.hpp"
 
 /** Persists each lane's offered object before the radio may see it. */
@@ -67,16 +68,34 @@ public:
         return NdnCustodyGuard::writeOffer(storage, kind, replicas, initial);
     }
 
-    /** Read-only admission check for a sealed match lane. */
-    bool canResumeMatch(uint32_t newest, uint32_t saved) {
+    /** Checks whether the current head can be offered, or the next one can start an empty queue. */
+    bool canResumeMatch(NdnMatchStore& matches, const UUIDBytes& event, const uint8_t* origin) {
+        uint32_t newest = 0;
+        uint32_t saved = 0;
+        if (!matches.readNewest(newest, &saved) || saved == UINT32_MAX) return false;
+
+        NdnOrigin::MatchFrame frame{};
         NdnCustodyGuard::OfferReplicas replicas;
-        if (NdnCustodyGuard::readOffer(storage, SavedRecordKind::MATCH, replicas) !=
-            StorageReadResult::FOUND ||
-            (!replicas.committed() && replicas.latest.number == 0)) {
-            LOG_E("NDN_ORIGIN", "Match offer guard is not ready");
+        constexpr SavedRecordKind KIND = SavedRecordKind::MATCH;
+        uint32_t witness = 0;
+        const OfferAction action = inspectOffer(frame, KIND, saved + 1, replicas, witness);
+        if (action == OfferAction::BLOCKED) return false;
+        OriginCheckin::Identity identity;
+        if (!key.getIdentity(identity)) return false;
+        if (action == OfferAction::FIRST) return true;
+
+        // Only the actual pending head can repair a split guard, never a retired offer.
+        if (newest == saved) {
+            LOG_E("NDN_ORIGIN", "Retained offer has no pending match");
             return false;
         }
-        return validateMatchOffer(replicas.latest, newest, saved);
+        uint32_t number = 0;
+        NdnMatchRecord record{};
+        NdnCustodyGuard::Intent intent;
+        return matches.readPending(number, record) && number == frame.getNumber() &&
+               matchesOfferContext(frame, event, origin, identity,
+                                   reinterpret_cast<const uint8_t*>(&record)) &&
+               getIntent(frame, replicas, intent);
     }
 
     /** Reads the latest crash offer and the sealed extent of the pre-guard crash ring. */
@@ -117,51 +136,13 @@ public:
                  const UUIDBytes& event, const uint8_t* origin, const uint8_t (&content)[Size]) {
         NdnCustodyGuard::OfferReplicas replicas;
         uint32_t legacy = 0;
-        if (number == 0 ||
-            NdnCustodyGuard::readOffer(storage, kind, replicas) != StorageReadResult::FOUND ||
-            number < replicas.latest.number || !readLegacyNumber(kind, legacy) || legacy > number) {
-            LOG_E("NDN_ORIGIN", "Uncertain offer intent; retaining record");
-            return false;
-        }
-        std::string persisted;
-        const StorageReadResult result =
-        storage.readString(NDN_MATCH_NAMESPACE, offerSlot(kind), persisted);
-        if (result == StorageReadResult::ERROR) {
-            LOG_E("NDN_ORIGIN", "Cannot read saved offer; retaining record");
-            return false;
-        }
+        const OfferAction action = inspectOffer(frame, kind, number, replicas, legacy);
+        if (action == OfferAction::BLOCKED) return false;
         OriginCheckin::Identity identity;
         if (!key.getIdentity(identity)) return false;
-        if (result == StorageReadResult::FOUND) {
-            if (!decodeOffer(persisted, kind, frame) || frame.getNumber() < legacy ||
-                frame.getNumber() < replicas.latest.number || frame.getNumber() > number) {
-                LOG_E("NDN_ORIGIN", "Invalid saved offer; retaining record");
-                return false;
-            }
-            if (frame.getNumber() == number) {
-                // Never re-sign an outstanding number, even across staff configuration changes.
-                const bool sameContext =
-                std::memcmp(frame.context.event, event.bytes, sizeof(event.bytes)) == 0 &&
-                std::memcmp(frame.context.inventory, identity.inventoryId.data(), 16) == 0 &&
-                frame.context.labelBigEndian[0] == static_cast<uint8_t>(identity.label >> 8) &&
-                frame.context.labelBigEndian[1] == static_cast<uint8_t>(identity.label) &&
-                std::memcmp(frame.context.originMac, origin, 6) == 0 &&
-                std::memcmp(frame.content, content, Size) == 0;
-                if (!sameContext) {
-                    LOG_E("NDN_ORIGIN", "Saved offer does not match pending context");
-                    return false;
-                }
-                if (number <= replicas.latest.legacyNewest && replicas.latest.number < number) {
-                    LOG_E("NDN_ORIGIN", "Legacy offer lacks an exact intent; recovery required");
-                    return false;
-                }
-                return commitIntent(frame, kind, legacy, replicas);
-            }
-        }
-        if (!replicas.committed() || number <= replicas.latest.legacyNewest ||
-            replicas.latest.number == number || legacy == number) {
-            LOG_E("NDN_ORIGIN", "Missing or ambiguous signed offer; retaining record");
-            return false;
+        if (action == OfferAction::REOPEN) {
+            if (!matchesOfferContext(frame, event, origin, identity, content)) return false;
+            return commitIntent(frame, kind, legacy, replicas);
         }
         frame = {};
         frame.kind = static_cast<uint8_t>(kind);
@@ -198,6 +179,64 @@ public:
     }
 
 private:
+    enum class OfferAction { BLOCKED, REOPEN, FIRST };
+
+    template <class Frame>
+    OfferAction inspectOffer(Frame& frame, SavedRecordKind kind, uint32_t number,
+                             NdnCustodyGuard::OfferReplicas& replicas, uint32_t& witness) {
+        if (number == 0 ||
+            NdnCustodyGuard::readOffer(storage, kind, replicas) != StorageReadResult::FOUND ||
+            number < replicas.latest.number || !readLegacyNumber(kind, witness) ||
+            witness > number) {
+            LOG_E("NDN_ORIGIN", "Uncertain offer intent; retaining record");
+            return OfferAction::BLOCKED;
+        }
+        std::string persisted;
+        const StorageReadResult result =
+        storage.readString(NDN_MATCH_NAMESPACE, offerSlot(kind), persisted);
+        if (result == StorageReadResult::ERROR ||
+            (result == StorageReadResult::FOUND &&
+             (!decodeOffer(persisted, kind, frame) || frame.getNumber() < witness ||
+              frame.getNumber() < replicas.latest.number || frame.getNumber() > number))) {
+            LOG_E("NDN_ORIGIN", "Invalid saved offer; retaining record");
+            return OfferAction::BLOCKED;
+        }
+        const uint32_t artifact = result == StorageReadResult::FOUND ? frame.getNumber() : 0;
+        if (kind == SavedRecordKind::MATCH &&
+            !validateLegacyOffer(replicas.latest, witness, artifact)) {
+            return OfferAction::BLOCKED;
+        }
+        if (artifact == number) {
+            if (number <= replicas.latest.legacyNewest && replicas.latest.number < number) {
+                LOG_E("NDN_ORIGIN", "Legacy offer lacks an exact intent; recovery required");
+                return OfferAction::BLOCKED;
+            }
+            return OfferAction::REOPEN;
+        }
+        if (!replicas.committed() || number <= replicas.latest.legacyNewest ||
+            replicas.latest.number == number || witness == number) {
+            LOG_E("NDN_ORIGIN", "Missing or ambiguous signed offer; retaining record");
+            return OfferAction::BLOCKED;
+        }
+        return OfferAction::FIRST;
+    }
+
+    template <size_t Size>
+    static bool matchesOfferContext(const NdnOrigin::Frame<Size>& frame, const UUIDBytes& event,
+                                    const uint8_t* origin, const OriginCheckin::Identity& identity,
+                                    const uint8_t* content) {
+        if (std::memcmp(frame.context.event, event.bytes, sizeof(event.bytes)) != 0 ||
+            std::memcmp(frame.context.inventory, identity.inventoryId.data(), 16) != 0 ||
+            frame.context.labelBigEndian[0] != static_cast<uint8_t>(identity.label >> 8) ||
+            frame.context.labelBigEndian[1] != static_cast<uint8_t>(identity.label) ||
+            std::memcmp(frame.context.originMac, origin, 6) != 0 ||
+            std::memcmp(frame.content, content, Size) != 0) {
+            LOG_E("NDN_ORIGIN", "Saved offer does not match pending context");
+            return false;
+        }
+        return true;
+    }
+
     static const char* offerSlot(SavedRecordKind kind) {
         return kind == SavedRecordKind::MATCH ? "offer_match" : "offer_crash";
     }
@@ -298,9 +337,8 @@ private:
     }
 
     template <class Frame>
-    bool commitIntent(const Frame& frame, SavedRecordKind kind, uint32_t legacy,
-                      const NdnCustodyGuard::OfferReplicas& replicas) {
-        NdnCustodyGuard::Intent intent;
+    static bool getIntent(const Frame& frame, const NdnCustodyGuard::OfferReplicas& replicas,
+                          NdnCustodyGuard::Intent& intent) {
         intent.legacyNewest = replicas.latest.legacyNewest;
         intent.number = frame.getNumber();
         if (mbedtls_sha256(frame.canonicalBytes(), frame.SIGNED_SIZE, intent.digest.data(), 0) !=
@@ -309,6 +347,14 @@ private:
             LOG_E("NDN_ORIGIN", "Signed offer does not match committed intent");
             return false;
         }
+        return true;
+    }
+
+    template <class Frame>
+    bool commitIntent(const Frame& frame, SavedRecordKind kind, uint32_t legacy,
+                      const NdnCustodyGuard::OfferReplicas& replicas) {
+        NdnCustodyGuard::Intent intent;
+        if (!getIntent(frame, replicas, intent)) return false;
         if (replicas.committed() && replicas.latest == intent) return true;
 
         // Keep the old index readable by older firmware. The radio is gated

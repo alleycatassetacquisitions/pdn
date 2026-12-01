@@ -7,7 +7,6 @@
 namespace {
 
 using Esp32S3Custody::FlashState;
-using Esp32S3Custody::OWNER_MARKER;
 using Esp32S3Custody::OWNER_SECTOR_SIZE;
 using Esp32S3Custody::SharedContents;
 using Esp32S3Custody::TAIL_SIZE;
@@ -27,6 +26,7 @@ protected:
         [this]() {
             if (!seedSucceeds) return false;
             entries.push_back(Entry{"pdn_inventory"});
+            contents = SharedContents::HAS_KEYS;
             return true;
         },
         [this](const Entry** iterator) {
@@ -35,7 +35,8 @@ protected:
             return Status::SUCCESS;
         },
         [this](const Entry* iterator, Entry* entry) {
-            if (iterator == entries.data() + unreadableEntry) return Status::FAILURE;
+            if (static_cast<size_t>(iterator - entries.data()) == unreadableEntry)
+                return Status::FAILURE;
             *entry = *iterator;
             return Status::SUCCESS;
         },
@@ -107,70 +108,137 @@ TEST_F(SharedInventory, refusesEvenAnEmptyHistoricalNamespace) {
     EXPECT_FALSE(canMount());
 }
 
-class TailOwnership : public testing::Test {
+class SharedOwnershipBoot : public SharedInventory {
 protected:
-    TailOwnership()
-        : flash(TAIL_SIZE, 0xff) {}
+    static constexpr size_t SHARED_SIZE = 2 * OWNER_SECTOR_SIZE;
 
-    bool canMount() {
-        return Esp32S3Custody::verifyTailOwner(
-        [this](size_t offset, void* bytes, size_t count) {
-            if (offset < OWNER_SECTOR_SIZE && offset + count > OWNER_SECTOR_SIZE) return false;
-            if (failedRead >= offset && failedRead < offset + count) return false;
-            if (programCount != 0 && offset == 0 && readbackFails) return false;
-            std::memcpy(bytes, flash.data() + offset, count);
-            return true;
-        },
-        [this](const void* bytes, size_t count) {
-            ++programCount;
-            if (!programSucceeds) return false;
-            std::memcpy(flash.data(), bytes, tornProgram ? count - 1 : count);
-            return true;
-        });
+    SharedOwnershipBoot()
+        : sharedFlash(SHARED_SIZE, 0xff)
+        , tailFlash(TAIL_SIZE, 0xff) {
+        entries.clear();
+        contents = SharedContents::NO_KEYS;
     }
 
-    std::vector<uint8_t> flash;
+    bool boot() {
+        flash = Esp32S3Custody::readFlashState(
+        0, sharedFlash.size(), [this](size_t offset, void* bytes, size_t count) {
+            if (failedSharedRead >= offset && failedSharedRead < offset + count) return false;
+            std::memcpy(bytes, sharedFlash.data() + offset, count);
+            return true;
+        });
+        bool programmedThisBoot = false;
+        const bool owned = Esp32S3Custody::verifySharedNvsOwner(
+        flash,
+        [this, &programmedThisBoot](size_t offset, void* bytes, size_t count) {
+            if (offset < OWNER_SECTOR_SIZE && offset + count > OWNER_SECTOR_SIZE) return false;
+            if (failedTailRead >= offset && failedTailRead < offset + count) return false;
+            if (programmedThisBoot && offset == 0 && readbackFails) return false;
+            std::memcpy(bytes, tailFlash.data() + offset, count);
+            return true;
+        },
+        [this, &programmedThisBoot](const void* bytes, size_t count) {
+            ++programCount;
+            if (!programSucceeds) return false;
+            programmedThisBoot = true;
+            std::memcpy(tailFlash.data(), bytes, tornProgram ? count - 1 : count);
+            return true;
+        });
+        if (!owned) return false;
+        // Model the writing SDK init before the logical view can be inventoried.
+        ++sharedInitCount;
+        sharedFlash[0] = 0;
+        return canMount();
+    }
+
+    std::vector<uint8_t> sharedFlash;
+    std::vector<uint8_t> tailFlash;
+    unsigned sharedInitCount = 0;
     unsigned programCount = 0;
-    size_t failedRead = TAIL_SIZE;
+    size_t failedSharedRead = SHARED_SIZE;
+    size_t failedTailRead = TAIL_SIZE;
     bool readbackFails = false;
     bool programSucceeds = true;
     bool tornProgram = false;
 };
 
-TEST_F(TailOwnership, claimsBlankTailOnceAndDoesNotRewriteOwnedTail) {
-    ASSERT_TRUE(canMount());
+TEST_F(SharedOwnershipBoot, claimsBothBlankRegionsOnceAndAcceptsProgrammedSharedOnReboot) {
+    ASSERT_TRUE(boot());
+    EXPECT_EQ(sharedInitCount, 1u);
     EXPECT_EQ(programCount, 1u);
-    flash.back() = 0;
-    EXPECT_TRUE(canMount());
+    tailFlash.back() = 0;
+    EXPECT_TRUE(boot());
+    EXPECT_EQ(sharedInitCount, 2u);
     EXPECT_EQ(programCount, 1u);
-    flash[OWNER_SECTOR_SIZE - 1] = 0;
-    EXPECT_FALSE(canMount());
+    tailFlash[OWNER_SECTOR_SIZE - 1] = 0;
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 2u);
     EXPECT_EQ(programCount, 1u);
 }
 
-TEST_F(TailOwnership, leavesAnUnmarkedFormerPartitionOrUnreadableTailUntouched) {
-    flash.back() = 0;
-    EXPECT_FALSE(canMount());
-    flash.back() = 0xff;
-    failedRead = TAIL_SIZE - 1;
-    EXPECT_FALSE(canMount());
+TEST_F(SharedOwnershipBoot, preservesCorruptLegacyPageEvenWhenLogicalInventoryWouldPass) {
+    sharedFlash[0] = 0x7e;  // Corrupt page header hides the historical namespace and records.
+    sharedFlash[OWNER_SECTOR_SIZE] = 0;  // Another page still has a visible, unrelated key.
+    entries = {{"local_matches"}};
+    contents = SharedContents::HAS_KEYS;
+    ASSERT_TRUE(canMount());
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 0u);
+    EXPECT_EQ(programCount, 0u);
+    EXPECT_EQ(sharedFlash[0], 0x7e);
+}
+
+TEST_F(SharedOwnershipBoot, formerV3OwnerDoesNotEstablishSharedProvenance) {
+    constexpr char formerMarker[] = "PDN-CUSTODY-TAIL-V3";
+    std::memcpy(tailFlash.data(), formerMarker, sizeof(formerMarker));
+    EXPECT_FALSE(boot());
+    sharedFlash.back() = 0;
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 0u);
     EXPECT_EQ(programCount, 0u);
 }
 
-TEST_F(TailOwnership, rejectsAnInterruptedMarkerWithoutAttemptingRepair) {
-    tornProgram = true;
-    EXPECT_FALSE(canMount());
-    tornProgram = false;
-    EXPECT_FALSE(canMount());
+TEST_F(SharedOwnershipBoot, leavesUnmarkedOccupiedTailOrUnreadableFlashUntouched) {
+    tailFlash.back() = 0;
+    EXPECT_FALSE(boot());
+    tailFlash.back() = 0xff;
+    failedTailRead = TAIL_SIZE - 1;
+    EXPECT_FALSE(boot());
+    failedTailRead = TAIL_SIZE;
+    failedSharedRead = SHARED_SIZE - 1;
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 0u);
+    EXPECT_EQ(programCount, 0u);
+}
+
+TEST_F(SharedOwnershipBoot, refusesSharedReadErrorEvenWithAnExactMarker) {
+    ASSERT_TRUE(boot());
+    failedSharedRead = SHARED_SIZE - 1;
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 1u);
     EXPECT_EQ(programCount, 1u);
 }
 
-TEST_F(TailOwnership, requiresSuccessfulProgrammingAndReadableVerification) {
+TEST_F(SharedOwnershipBoot, rejectsATornMarkerWithoutAttemptingRepair) {
+    tornProgram = true;
+    EXPECT_FALSE(boot());
+    tornProgram = false;
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 0u);
+    EXPECT_EQ(programCount, 1u);
+}
+
+TEST_F(SharedOwnershipBoot, retriesBlankFailedWriteAndRecognizesACompleteMarkerAfterReadFailure) {
     programSucceeds = false;
-    EXPECT_FALSE(canMount());
+    EXPECT_FALSE(boot());
     programSucceeds = true;
     readbackFails = true;
-    EXPECT_FALSE(canMount());
+    EXPECT_FALSE(boot());
+    EXPECT_EQ(sharedInitCount, 0u);
+    EXPECT_EQ(programCount, 2u);
+    readbackFails = false;
+    EXPECT_TRUE(boot());
+    EXPECT_EQ(sharedInitCount, 1u);
+    EXPECT_EQ(programCount, 2u);
 }
 
 TEST(Esp32S3Custody, sharedRawScanChecksForReadFailureBeyondProgrammedBytes) {
@@ -199,15 +267,18 @@ bool scanFallbacks(const AppPartition* running, const AppPartition* const* begin
 }
 
 TEST(Esp32S3Custody, fallbackScanRequiresRunningAppAndRejectsTheOldStorageFormat) {
-    const AppPartition running{"pdn-custody-v3"};
+    const AppPartition running{"pdn-custody-v3p"};
     const AppPartition oldAlternate{"pdn-custody-v2"};
-    const AppPartition compatibleAlternate{"pdn-custody-v3"};
+    const AppPartition unsafeV3Alternate{"pdn-custody-v3"};
+    const AppPartition compatibleAlternate{"pdn-custody-v3p"};
 
     EXPECT_FALSE(scanFallbacks(&running, nullptr, nullptr));
     const AppPartition* missingRunning[] = {&compatibleAlternate};
     EXPECT_FALSE(scanFallbacks(&running, missingRunning, missingRunning + 1));
     const AppPartition* incompatible[] = {&running, &oldAlternate};
     EXPECT_FALSE(scanFallbacks(&running, incompatible, incompatible + 2));
+    const AppPartition* unsafeV3[] = {&running, &unsafeV3Alternate};
+    EXPECT_FALSE(scanFallbacks(&running, unsafeV3, unsafeV3 + 2));
     const AppPartition* unreadable[] = {&running, nullptr};
     EXPECT_FALSE(scanFallbacks(&running, unreadable, unreadable + 2));
     const AppPartition* compatible[] = {&compatibleAlternate, &running};

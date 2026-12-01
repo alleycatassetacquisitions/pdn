@@ -861,7 +861,7 @@ TEST_F(NdnReceiptTests, losingOfferSectorCannotRecreateOrReleaseEitherLane) {
     uint32_t saved = 0;
     ASSERT_TRUE(matches.readNewest(newest, &saved));
     const unsigned writes = storage.writeAttempts;
-    EXPECT_FALSE(reopened.canResumeMatch(newest, saved));
+    EXPECT_FALSE(reopened.canResumeMatch(matches, event, pdn.getMacAddress()));
     EXPECT_FALSE(reopened.initializeLane(SavedRecordKind::MATCH, newest, saved));
     EXPECT_EQ(storage.writeAttempts, writes);
     NdnRecordRelay afterBoot(radio, matches, crashes, reopened, "", "", "", storage);
@@ -954,7 +954,7 @@ TEST_F(NdnReceiptTests, aReceiptedOfferDoesNotBlockExactRecoveryOfTheNextCurrent
     uint32_t saved = 0;
     ASSERT_TRUE(afterBoot.readNewest(newest, &saved));
     const unsigned writes = storage.writeAttempts;
-    ASSERT_TRUE(reopened.canResumeMatch(newest, saved));
+    ASSERT_TRUE(reopened.canResumeMatch(afterBoot, event, pdn.getMacAddress()));
     ASSERT_TRUE(reopened.initializeLane(SavedRecordKind::MATCH, newest, saved));
     EXPECT_EQ(storage.writeAttempts, writes);
     NdnOrigin::MatchFrame exact{};
