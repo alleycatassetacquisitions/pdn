@@ -122,9 +122,7 @@ public:
     void retryConnection() override {}
     uint8_t* getMacAddress() override { return mac_; }
     void setHttpClientState(HttpClientState) override {}
-    HttpClientState getHttpClientState() override {
-        return HttpClientState::DISCONNECTED;
-    }
+    HttpClientState getHttpClientState() override { return HttpClientState::DISCONNECTED; }
 
 private:
     uint8_t mac_[6] = {0};

@@ -185,12 +185,12 @@ void httpClientDisconnectFailsQueuedRequests(NativeHttpClientDriverTestSuite* su
     int successes = 0;
     for (int i = 0; i < 2; i++) {
         HttpRequest request(
-            "/device/players/by-pin/0010", "GET", "", "",
-            [&successes](const std::string&) { successes++; },
-            [&errors](const WirelessErrorInfo& error) {
-                EXPECT_EQ(error.httpStatus, 0);
-                errors++;
-            });
+        "/device/players/by-pin/0010", "GET", "", "",
+        [&successes](const std::string&) { successes++; },
+        [&errors](const WirelessErrorInfo& error) {
+            EXPECT_EQ(error.httpStatus, 0);
+            errors++;
+        });
         suite->driver->queueRequest(std::move(request));
     }
 
@@ -206,9 +206,9 @@ void httpClientDisconnectFailsQueuedRequests(NativeHttpClientDriverTestSuite* su
 void httpClientReportsHttpStatus(NativeHttpClientDriverTestSuite* suite) {
     int status = 0;
     HttpRequest request(
-        "/invalid-endpoint", "GET", "", "",
-        [](const std::string&) { ADD_FAILURE() << "Expected a 404"; },
-        [&status](const WirelessErrorInfo& error) { status = error.httpStatus; });
+    "/invalid-endpoint", "GET", "", "",
+    [](const std::string&) { ADD_FAILURE() << "Expected a 404"; },
+    [&status](const WirelessErrorInfo& error) { status = error.httpStatus; });
     suite->driver->setMockServerEnabled(true);
     ASSERT_TRUE(suite->driver->queueRequest(std::move(request)));
     suite->driver->exec();

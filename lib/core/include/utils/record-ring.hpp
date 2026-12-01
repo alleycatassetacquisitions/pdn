@@ -12,8 +12,8 @@ constexpr uint32_t oldestRecordNumber(uint32_t newest, uint32_t capacity) {
  * not advance the mark. On failure, @p number is unchanged.
  */
 template <class ReadRecord>
-bool findLowestReadableRecord(uint32_t mark, uint32_t newest, uint32_t capacity,
-                              uint32_t& number, ReadRecord&& readRecord) {
+bool findLowestReadableRecord(uint32_t mark, uint32_t newest, uint32_t capacity, uint32_t& number,
+                              ReadRecord&& readRecord) {
     if (mark >= newest) {
         return false;
     }

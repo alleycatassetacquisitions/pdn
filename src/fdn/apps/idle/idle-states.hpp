@@ -12,10 +12,10 @@
 #include "utils/simple-timer.hpp"
 
 enum IdleStateId {
-    IDLE                = 0,
-    PLAYER_DETECTED     = 1,
-    AUTHORIZED_PDN      = 2,
-    UNAUTHORIZED_PDN    = 3,
+    IDLE = 0,
+    PLAYER_DETECTED = 1,
+    AUTHORIZED_PDN = 2,
+    UNAUTHORIZED_PDN = 3,
     CONNECTION_DETECTED = 4,
 };
 
@@ -45,7 +45,7 @@ private:
     std::function<void(const std::string&, const uint8_t*)> connectionHandler;
 
     bool connectionResolved = false;
-    bool wasConnected       = false;
+    bool wasConnected = false;
 };
 
 // ---------------------------------------------------------------------------

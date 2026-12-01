@@ -145,8 +145,8 @@ inline void crashCodecPreservesMissingPacketDetails(CrashCodecTestSuite* suite) 
     EXPECT_STREQ(withoutCause.coreDumpDetails->taskName, "loopTask");
 
     record.coreDumpDetails.reset();
-    const size_t length = CrashCodec::encode(
-        fromCrashPacket(toCrashPacket(record)), suite->mac, suite->buf, sizeof(suite->buf));
+    const size_t length = CrashCodec::encode(fromCrashPacket(toCrashPacket(record)), suite->mac,
+                                             suite->buf, sizeof(suite->buf));
     ASSERT_GT(length, 0u);
     const alleycat_device_WriteDeviceLogRequest message = decodeBytes(suite->buf, length);
     EXPECT_FALSE(message.has_program_counter);

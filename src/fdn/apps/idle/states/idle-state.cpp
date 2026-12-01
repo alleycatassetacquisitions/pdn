@@ -63,6 +63,4 @@ bool IdleState::transitionToPlayerDetected() {
     return remotePlayerManager->consumePacketReceived();
 }
 
-bool IdleState::transitionToConnectionDetected() {
-    return connectionResolved;
-}
+bool IdleState::transitionToConnectionDetected() { return connectionResolved; }
