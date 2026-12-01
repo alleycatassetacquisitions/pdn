@@ -31,7 +31,7 @@ pio run -e native_cli
 | `←` / `→` | Select previous/next device |
 | `↑` | Primary button press (selected device) |
 | `↓` | Secondary button press (selected device) |
-| `q` | Quit simulator |
+| `q` then Enter | Quit simulator |
 
 ## Commands
 
@@ -43,15 +43,14 @@ Type commands at the prompt and press Enter:
 | `select <n>` | Select device by index (e.g., `select 1`) |
 | `add [hunter\|bounty]` | Add a new device at runtime |
 | `cable <a> <b>` | Connect devices via serial cable |
-| `disconnect <n>` | Disconnect device's serial cable |
+| `cable -d <a> <b>` | Disconnect the cable between two devices |
 | `b [n]` / `b2 [n]` | Click the primary / secondary button on device `n` (default: selected device) |
-| `longpress [n] [ms]` | Hold the primary button |
+| `longpress [n]` | Simulate a primary long press |
 | `peer <src> <dst> <type> [hex]` | Send ESP-NOW packet between devices |
 | `inject <dst> <type> [hex]` | Inject ESP-NOW packet from external source |
 | `role [n\|all]` | Show a device's role, or every device's |
-| `state` | Show all device states |
+| `state [n]` | Show the state of device `n` (default: selected device) |
 | `reboot [n]` | Return the selected or specified device to PIN entry |
-| `http [online\|offline]` | Toggle mock HTTP server state |
 
 ## UI Panel
 
@@ -76,7 +75,7 @@ The `cable` command simulates plugging in an audio cable between two devices:
 Example workflow:
 ```
 cable 0 1          # Connect device 0 to device 1
-disconnect 0       # Disconnect device 0's cable
+cable -d 0 1       # Disconnect device 0 from device 1
 ```
 
 ## Mock HTTP Server
@@ -84,8 +83,6 @@ disconnect 0       # Disconnect device 0's cable
 The simulator includes a mock HTTP server that handles:
 
 - `GET /device/players/by-pin/{pin}` - Returns a registered player's profile
-
-Use `http offline` to simulate network failures.
 
 ## Example Session
 
