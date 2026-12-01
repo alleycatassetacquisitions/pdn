@@ -10,6 +10,7 @@
 #include "cli-broker-tests.hpp"
 #include "cli-http-server-tests.hpp"
 #include "native-driver-tests.hpp"
+#include "idle-handshake-tests.hpp"
 
 // ============================================
 // SERIAL CABLE BROKER TESTS
