@@ -15,8 +15,8 @@ TEST(RemotePlayerManagerTest, onlyExactPlayerInfoLengthAddsAPlayer) {
     RemotePlayerManager receiver(&receiverRadio);
     Player player;
     std::vector<uint8_t> frame;
-    EXPECT_CALL(senderRadio, sendData(testing::_, PktType::kPlayerInfoBroadcast, testing::_,
-                                     testing::_))
+    EXPECT_CALL(senderRadio,
+                sendData(testing::_, PktType::kPlayerInfoBroadcast, testing::_, testing::_))
     .WillOnce([&frame](const uint8_t*, PktType, const uint8_t* data, size_t length) {
         frame.assign(data, data + length);
         return 1;
