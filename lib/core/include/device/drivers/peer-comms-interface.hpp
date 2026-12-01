@@ -12,8 +12,8 @@ enum class PeerCommsState {
 class PeerCommsInterface {
 public:
     using PacketCallback = std::function<void(const uint8_t* src, const uint8_t* data, const size_t length, void* ctx)>;
-    // Fired once per accepted outbound packet with the radio's verdict (or its refusal);
-    // the reliable channels' only delivery signal. Frames dropped by disable() go unreported.
+    // Accepted packets report the radio verdict or immediate radio refusal; this is
+    // reliable transport's only delivery signal. disable() can drop frames silently.
     using SendStatusCallback = std::function<void(const uint8_t* dst, const uint8_t* data, const size_t length, bool success, void* ctx)>;
 
     virtual ~PeerCommsInterface() = default;

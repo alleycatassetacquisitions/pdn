@@ -48,8 +48,8 @@ public:
         , context(context) {}
 
     /**
-     * Every link-death path mounts Idle (and the initial mount, with an all-zero
-     * peerMac), so link-death cleanup hangs off onLinkDown here.
+     * Every teardown mounts Idle and fires onLinkDown. The initial mount fires
+     * it too, with an all-zero peer MAC.
      */
     void onStateMounted(Device*) override {
         transitionToConnectingState = false;

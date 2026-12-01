@@ -349,8 +349,8 @@ void PosseManager::onRoleAnnounceReceived(
     if (opponentPeer == nullptr || memcmp(opponentPeer, fromMac, 6) != 0) return;
     if (rdc->isInRing() || peerIsHunter(opponentJack()) == !player->isHunter()) return;
 
-    // Wire input: this firmware never sends a zero challengerMac; one clears the
-    // challenger here rather than cascading as this device's challenger.
+    // A zero challengerMac means no challenger; clear it rather than caching
+    // zero as a challenger address.
     if (MacToUInt64(announcedChallengerMac) == 0) {
         challengerMac.reset();
         resender.cancelAll(PktType::kChainConfirm);

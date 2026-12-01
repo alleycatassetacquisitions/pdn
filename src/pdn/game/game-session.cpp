@@ -16,9 +16,10 @@ const std::array<GameSession::PacketRoute, 4>& GameSession::packetRoutes() {
     return ROUTES;
 }
 
-// Initializer order is dependency order: the managers read the device-owned
-// pointers set above them, and recordRelay reads matchManager and shootoutManager.
-GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* symbolWirelessManager)
+// Initialize device-owned dependencies before constructing the gameplay managers.
+GameSession::GameSession(Player* player,
+                         Device* pdn,
+                         SymbolWirelessManager* symbolWirelessManager)
     : player(player)
     , pdn(pdn)
     , wirelessManager(pdn->getWirelessManager())
@@ -26,8 +27,7 @@ GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* sym
     , symbolWirelessManager(symbolWirelessManager)
     , matchManager(new MatchManager(wirelessManager))
     , posseManager(new PosseManager(player, wirelessManager, remoteDeviceCoordinator))
-    , shootoutManager(new ShootoutManager(player, wirelessManager, remoteDeviceCoordinator))
-    , recordRelay(new RecordRelay(wirelessManager, matchManager, shootoutManager)) {
+    , shootoutManager(new ShootoutManager(player, wirelessManager, remoteDeviceCoordinator)) {
     this->shootoutManager->setMatchManager(matchManager);
     matchManager->setShootoutManager(shootoutManager);
 
@@ -74,9 +74,6 @@ GameSession::~GameSession() {
         wirelessManager->clearEspNowPacketHandler(route.type);
     }
     symbolWirelessManager = nullptr;
-    // First of the owned objects: it reads the match and shootout managers.
-    delete recordRelay;
-    recordRelay = nullptr;
     // Managers before matchManager: shootoutManager holds a raw MatchManager*
     // and dereferences it when priming a bracket match.
     delete posseManager;
@@ -125,13 +122,8 @@ void GameSession::sync() {
     // match.
     if (shootoutManager) shootoutManager->sync();
     if (symbolWirelessManager) symbolWirelessManager->sync();
-    if (recordRelay) recordRelay->sync();
 
     logRetryStats();
-}
-
-void GameSession::setCrashRecordSource(RecordSource<CrashRecordTraits>* crashRecordSource) {
-    recordRelay->setCrashRecordSource(crashRecordSource);
 }
 
 void GameSession::logRetryStats() {

@@ -89,8 +89,7 @@ def flash_one(env, port):
 
 
 def flash_all(env, ports):
-    # multi_flash flashes all devices concurrently (~30s vs ~2min sequential);
-    # it fails when pyserial is missing from pio's python.
+    # multi_flash requires pyserial in PlatformIO's own Python environment.
     emit("FLASH", f"multi_flash all ({len(ports)} devices)")
     r = subprocess.run(
         [PIO_BIN, "run", "-e", env, "-t", "multi_flash"],

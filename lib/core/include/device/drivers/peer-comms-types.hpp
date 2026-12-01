@@ -26,13 +26,7 @@ enum class PktType : uint8_t {
     kHeadTransfer = 19,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kChainJoin = 20,
-    // Record relay, PDN to FDN and the FDN's ack back (wireless/record-relay-types.hpp).
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    kCrashRecord = 23,
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    kMatchRecord = 24,
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    kRecordAck = 25,
+    // Packet number 21 was used by the retired crash broadcast.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFdnConnectionContext = 26,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
@@ -135,8 +129,8 @@ struct ShootoutAckPayload
 // Point-to-point ReliableChannel payloads; the chain head is the sole consumer.
 // seqId is stamped by the channel on send.
 
-// Head-roster cap, set past any real chain (not frame-bound). Past it the head
-// drops the announce and the member still reads confirmed.
+// The radio can acknowledge an announce that the head drops at this cap;
+// the sender can then read confirmed without having a roster slot.
 constexpr uint8_t MAX_CHAIN_MEMBERS = 64;
 
 // Sent by a newly joined member directly to the head it read from its upstream

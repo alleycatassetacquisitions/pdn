@@ -653,7 +653,7 @@ inline void posseRingClosureClearsTheChallenger(PosseManagerTests* suite) {
     EXPECT_GT(supporterAnnounces, announcesBeforeRingRx);
 }
 
-// A zero challengerMac off the wire must be refused, not cached and cascaded.
+// A zero challengerMac clears the challenger instead of becoming its address.
 inline void posseRoleAnnounceWithNoChallengerIsRefused(PosseManagerTests* suite) {
     suite->setupHunterChallenger();
     suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/true);

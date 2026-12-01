@@ -178,7 +178,7 @@ No release flash target or flash script step SHALL erase non-volatile storage or
 
 #### Scenario: Release multi-flash over stored matches
 - **WHEN** a release image is multi-flashed over a PDN holding 3 pending match records
-- **THEN** the PDN still holds the 3 pending match records after boot
+- **THEN** the PDN still holds the 3 pending matches after boot
 
 ## Residual gaps
 
