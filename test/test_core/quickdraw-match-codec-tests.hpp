@@ -12,7 +12,7 @@
 #include "uuid-bytes-tests.hpp"
 
 inline MatchRecord makeMatchRecord(size_t index) {
-    MatchRecord record = {};
+    MatchRecord record{};
     char matchId[UUIDBytes::TEXT_BUFFER_SIZE];
     snprintf(matchId, sizeof(matchId), "00000000-0000-4000-8000-%012zu", index);
     record.matchUuid = makeTestUuid(matchId);

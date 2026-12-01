@@ -545,7 +545,7 @@ private:
         dev.stateHistory.clear();
         dev.lastStateId = -1;
 
-        dev.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID), StateId(PlayerFetchStateId::PIN_ENTRY));
+        dev.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID));
 
         result.message = "Rebooted " + dev.deviceId + " -> PinEntry";
         return result;
