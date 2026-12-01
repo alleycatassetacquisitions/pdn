@@ -982,7 +982,7 @@ TEST_F(MatchManagerTestSuite, fullRingRefusesTheNextMatch) {
     ASSERT_TRUE(matchManager->readRecord(1, stillFirst));
     EXPECT_EQ(memcmp(&stillFirst, firstRecord, sizeof(MatchRecord)), 0);
 
-    // Once an FDN takes record 1, its slot holds record 33.
+    // Advancing the mark lets record 33 reuse record 1's slot.
     ASSERT_TRUE(matchManager->markCollected(1));
     ASSERT_TRUE(playHunterWin());
     EXPECT_EQ(matchManager->getMatchSequenceNumber(), 33u);
@@ -993,7 +993,7 @@ TEST_F(MatchManagerTestSuite, fullRingRefusesTheNextMatch) {
 
 TEST_F(MatchManagerTestSuite, markCollectedMovesTheFirstPendingRecord) {
     uint32_t pending = 0;
-    uint8_t record[sizeof(MatchRecord)];
+    uint8_t record[MATCH_BINARY_SIZE];
     EXPECT_FALSE(matchManager->readLowestPending(pending, record));
     for (int i = 0; i < 3; i++) {
         ASSERT_TRUE(playHunterWin());
@@ -1010,6 +1010,27 @@ TEST_F(MatchManagerTestSuite, markCollectedMovesTheFirstPendingRecord) {
 
     EXPECT_TRUE(matchManager->markCollected(3));
     EXPECT_FALSE(matchManager->readLowestPending(pending, record));
+}
+
+TEST_F(MatchManagerTestSuite, pendingReadSkipsUnreadableRecordsWithoutMovingTheMark) {
+    ASSERT_TRUE(playHunterWin());
+    ASSERT_TRUE(playHunterWin());
+    const uint8_t shortRecord = 0;
+    ASSERT_EQ(storage.writeBytes(MATCH_RING_PREFS_NAMESPACE, "match_0", &shortRecord, 1), 1u);
+
+    uint32_t pending = 0;
+    uint8_t bytes[MATCH_BINARY_SIZE];
+    MatchRecord secondRecord{};
+    ASSERT_TRUE(matchManager->readRecord(2, secondRecord));
+    ASSERT_TRUE(matchManager->readLowestPending(pending, bytes));
+    EXPECT_EQ(pending, 2u);
+    EXPECT_EQ(memcmp(bytes, &secondRecord, sizeof(secondRecord)), 0);
+    EXPECT_EQ(matchManager->getCollectedHighWaterMark(), 0u);
+
+    ASSERT_EQ(storage.writeBytes(MATCH_RING_PREFS_NAMESPACE, "match_1", &shortRecord, 1), 1u);
+    EXPECT_FALSE(matchManager->readLowestPending(pending, bytes));
+    EXPECT_EQ(pending, 2u);
+    EXPECT_EQ(memcmp(bytes, &secondRecord, sizeof(secondRecord)), 0);
 }
 
 // Matches stored by older firmware stay byte for byte.

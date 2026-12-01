@@ -29,9 +29,6 @@
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
 #include "device-player-codec-tests.hpp"
-#include "fdn-record-store-tests.hpp"
-#include "fdn-record-uploader-tests.hpp"
-#include "record-relay-tests.hpp"
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
 #include "quickdraw-match-codec-tests.hpp"
@@ -1018,12 +1015,12 @@ TEST_F(CrashCodecTestSuite, omitsMissingExceptionCause) {
     crashCodecOmitsMissingExceptionCause(this);
 }
 
-TEST_F(CrashCodecTestSuite, encodesStoredPacketUnderSenderMac) {
-    crashCodecEncodesStoredPacketUnderSenderMac(this);
+TEST_F(CrashCodecTestSuite, encodesCompactPacketForDevice) {
+    crashCodecEncodesCompactPacketForDevice(this);
 }
 
-TEST_F(CrashCodecTestSuite, storedPacketWithoutDetailsOmitsThem) {
-    crashCodecStoredPacketWithoutDetailsOmitsThem(this);
+TEST_F(CrashCodecTestSuite, preservesMissingPacketDetails) {
+    crashCodecPreservesMissingPacketDetails(this);
 }
 
 TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
@@ -1084,42 +1081,32 @@ TEST(PlayerRegistrationShim, formatsServerIdAsUserId) { playerLegacyShimFormatsS
 // PLAYER FETCH APP TESTS
 // ============================================
 
+TEST_F(PlayerFetchTestSuite, pinEntryRoutesNonDemoPinToFetch) {
+    pinEntryRoutesNonDemoPinToFetch(this);
+}
+
 TEST_F(PlayerFetchTestSuite, pinEntryRoutesDemoPinToChooseTeam) {
-    const int digits[4] = {0, 0, 0, 0};
-    pinEntryRoutesPinToChooseTeam(this, digits, "0000");
+    pinEntryRoutesDemoPinToChooseTeam(this);
 }
 
-TEST_F(PlayerFetchTestSuite, pinEntryRoutesAnyOtherPinToChooseTeam) {
-    const int digits[4] = {0, 0, 0, 7};
-    pinEntryRoutesPinToChooseTeam(this, digits, "0007");
+TEST_F(PlayerFetchTestSuite, fetchUserQueuesDevicePlayerLookup) {
+    fetchUserQueuesDevicePlayerLookup(this);
 }
 
-TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome) {
-    chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome(this);
+TEST_F(PlayerFetchTestSuite, fetchUserStoresDevicePlayerOnSuccess) {
+    fetchUserStoresDevicePlayerOnSuccess(this);
+}
+
+TEST_F(PlayerFetchTestSuite, fetchUserFailureReturnsToPinAfterPageTimeout) {
+    fetchUserFailureReturnsToPinAfterPageTimeout(this);
+}
+
+TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersHub) {
+    chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(this);
 }
 
 TEST_F(PlayerFetchTestSuite, chooseTeamDemoKeepsNilPlayerId) {
     chooseTeamDemoKeepsNilPlayerId(this);
-}
-
-TEST_F(PlayerFetchTestSuite, pinEntryAndFirmwareUpdateLeadToEachOther) {
-    pinEntryAndFirmwareUpdateLeadToEachOther(this);
-}
-
-TEST_F(PlayerFetchTestSuite, welcomeShowsPlayerNameThenHandsOff) {
-    welcomeShowsPlayerNameThenHandsOff(this);
-}
-
-TEST_F(PlayerFetchTestSuite, fetchUserFoundPlayerLeadsToWelcome) {
-    fetchUserFoundPlayerLeadsToWelcome(this);
-}
-
-TEST_F(PlayerFetchTestSuite, fetchUserFailedLookupShowsFailurePage) {
-    fetchUserFailedLookupShowsFailurePage(this);
-}
-
-TEST_F(PlayerFetchTestSuite, fetchUserTimeoutShowsFailurePage) {
-    fetchUserTimeoutShowsFailurePage(this);
 }
 
 // ============================================
@@ -1230,11 +1217,25 @@ TEST_F(IdleStateTests, pairingCodeFirmwareHoldStartsAnUpdate) {
     pairingCodeFirmwareHoldStartsAnUpdate(this);
 }
 
+TEST_F(IdleStateTests, pairingCodeLeavesTheRadioAlone) {
+    pairingCodeLeavesTheRadioAlone(this);
+}
+
+TEST_F(IdleStateTests, fetchExitPutsTheRadioBackOnEspNow) {
+    fetchExitPutsTheRadioBackOnEspNow(this);
+}
+
+TEST_F(IdleStateTests, aSeedRunTakesTheRadioForEspNow) {
+    aSeedRunTakesTheRadioForEspNow(this);
+}
+
 TEST_F(IdleStateTests, pairingCodeFirmwareHoldCarriedInDoesNotFire) {
     pairingCodeFirmwareHoldCarriedInDoesNotFire(this);
 }
 
-TEST_F(IdleStateTests, pairingCodeTakesUpdatesWhileUp) { pairingCodeTakesUpdatesWhileUp(this); }
+TEST_F(IdleStateTests, pairingCodeTakesUpdatesWhileUp) {
+    pairingCodeTakesUpdatesWhileUp(this);
+}
 
 TEST_F(IdleStateTests, doesNotTransitionWithMatchButNotReady) {
     idleDoesNotTransitionWithMatchButNotReady(this);

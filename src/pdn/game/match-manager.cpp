@@ -4,6 +4,7 @@
 #include "game/posse-manager.hpp"
 #include "game/shootout-manager.hpp"
 #include "id-generator.hpp"
+#include "utils/record-ring.hpp"
 #include <optional>
 #include <algorithm>
 #include <cstring>
@@ -302,6 +303,18 @@ uint32_t MatchManager::getCollectedHighWaterMark() {
                     getMatchSequenceNumber());
 }
 
+bool MatchManager::readLowestPending(uint32_t& recordNumber,
+                                     uint8_t (&recordBytes)[MATCH_BINARY_SIZE]) {
+    MatchRecord record{};
+    if (!findLowestReadableRecord(
+        getCollectedHighWaterMark(), getMatchSequenceNumber(), MATCH_RING_CAPACITY, recordNumber,
+        [this, &record](uint32_t number) { return readRecord(number, record); })) {
+        return false;
+    }
+    memcpy(recordBytes, &record, sizeof(record));
+    return true;
+}
+
 bool MatchManager::readRecord(uint32_t sequenceNumber, MatchRecord& record) {
     const uint32_t newest = getMatchSequenceNumber();
     if (sequenceNumber == 0 || sequenceNumber > newest ||
@@ -327,29 +340,11 @@ bool MatchManager::markCollected(uint32_t sequenceNumber) {
     return true;
 }
 
-bool MatchManager::readLowestPending(uint32_t& recordNumber,
-                                     uint8_t (&recordBytes)[MatchRecordTraits::RECORD_SIZE]) {
-    // A scratch copy, so a short read leaves the caller's buffer untouched.
-    MatchRecord record{};
-    if (!findLowestReadableRecord(
-        getCollectedHighWaterMark(), getMatchSequenceNumber(), MATCH_RING_CAPACITY,
-        highestUnreadableReported, recordNumber,
-        [this, &record](uint32_t number) { return readRecord(number, record); },
-        [](uint32_t number) {
-            LOG_W(MATCH_MANAGER_TAG, "Stored match %u cannot be read",
-                  static_cast<unsigned>(number));
-        })) {
-        return false;
-    }
-    memcpy(recordBytes, &record, sizeof(record));
-    return true;
-}
-
 bool MatchManager::appendRecordToStorage(const Match& match) {
     const uint32_t newest = getMatchSequenceNumber();
-    // Every slot holds a record no FDN has taken yet; overwriting one would lose it.
+    // Do not overwrite an uncollected record.
     if (newest - getCollectedHighWaterMark() >= MATCH_RING_CAPACITY) {
-        LOG_E(MATCH_MANAGER_TAG, "Match %s not stored: %u matches wait for an FDN",
+        LOG_E(MATCH_MANAGER_TAG, "Match %s not stored: %u records are still pending",
               match.getMatchId(), MATCH_RING_CAPACITY);
         return false;
     }

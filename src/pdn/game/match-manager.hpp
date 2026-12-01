@@ -1,7 +1,6 @@
 /*
     Runs the match handshake and draw for this PDN and keeps qualifying
-    standalone matches as 112-byte records in a 32-slot ring until an FDN
-    collects them.
+    standalone matches as 112-byte records in a 32-slot ring.
 */
 #pragma once
 
@@ -16,7 +15,6 @@
 #include "game/player.hpp"
 #include "wireless/mac-functions.hpp"
 #include "wireless/match-packet.hpp"
-#include "wireless/record-source.hpp"
 #include "wireless/reliable-channel.hpp"
 #include "wireless/resender.hpp"
 #include "device/drivers/storage-interface.hpp"
@@ -63,12 +61,11 @@ struct ActiveMatchState {
     };
 };
 
-class MatchManager : public RecordSource<MatchRecordTraits> {
+class MatchManager {
 public:
     /** Claims the kMatchCommand channel on wirelessManager (may be nullptr in tests). */
     explicit MatchManager(WirelessManager* wirelessManager);
-    /** Ends the storage session the manager was initialized with. */
-    ~MatchManager() override;
+    ~MatchManager();
 
     /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
     void initializeMatch(uint8_t* opponentMac);
@@ -129,8 +126,14 @@ public:
     /** @return number of the newest stored record (0 when none was ever stored). */
     uint32_t getMatchSequenceNumber();
 
-    /** @return number of the newest record an FDN has collected. */
+    /** @return The stored collection watermark, bounded by the newest record. */
     uint32_t getCollectedHighWaterMark();
+
+    /**
+     * Reads the oldest readable record above the watermark. An unreadable slot
+     * is skipped without moving the mark. On failure both outputs are unchanged.
+     */
+    bool readLowestPending(uint32_t& recordNumber, uint8_t (&recordBytes)[MATCH_BINARY_SIZE]);
 
     /**
      * Reads record @p sequenceNumber into @p record.
@@ -143,16 +146,6 @@ public:
      * @return false, changing nothing, when @p sequenceNumber is not a waiting record.
      */
     bool markCollected(uint32_t sequenceNumber);
-
-    /**
-     * The oldest waiting record that can be read. An unreadable one is passed
-     * over and stays uncollected.
-     */
-    bool readLowestPending(uint32_t& recordNumber,
-                           uint8_t (&recordBytes)[MatchRecordTraits::RECORD_SIZE]) override;
-
-    /** markCollected for a record an FDN acknowledged storing. */
-    bool advanceMark(uint32_t recordNumber) override { return markCollected(recordNumber); }
 
     /** Clears the active match and resets all per-match state flags. */
     void clearCurrentMatch();
@@ -231,8 +224,6 @@ private:
     parameterizedCallbackFunction buttonMasher;
 
     StorageInterface* storage;
-    // Each unreadable record is logged once, not on every FDN beacon.
-    uint32_t highestUnreadableReported = 0;
     Resender resender;
     ReliableChannel<MatchPacket> matchChannel;
     /** @return the seqId the frame went out under. */
@@ -258,3 +249,7 @@ private:
     // cable-handshake init and the Shootout MATCH_START init.
     void primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter);
 };
+
+
+
+

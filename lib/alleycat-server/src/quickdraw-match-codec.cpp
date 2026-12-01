@@ -48,7 +48,7 @@ alleycat_device_QuickdrawMatch toMessage(const MatchRecord& record) {
 bool encodeMatches(pb_ostream_t* stream, const pb_field_t* field, void* const* arg) {
     const MatchBatch* batch = static_cast<const MatchBatch*>(*arg);
     for (size_t index = 0; index < batch->matchCount; index++) {
-        MatchRecord record;
+        MatchRecord record{};
         if (!(*batch->source)(index, record)) {
             return false;
         }
