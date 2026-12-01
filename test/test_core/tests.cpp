@@ -26,6 +26,7 @@
 #include "reliable-channel-tests.hpp"
 #include "reliable-transport-tests.hpp"
 #include "storage-tests.hpp"
+#include "remote-player-tests.hpp"
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
 #include "device-player-codec-tests.hpp"
