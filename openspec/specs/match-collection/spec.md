@@ -16,17 +16,17 @@ Terms used throughout:
 
 ### Requirement: Bounded persistent match ring buffer and collection watermark on PDN
 
-Every completed standalone 1v1 match on a PDN SHALL be persisted in a bounded non-volatile ring buffer in binary form alongside a monotonic sequence counter and collection watermark:
+The PDN SHALL persist completed standalone 1v1 matches in a bounded non-volatile binary ring buffer alongside a monotonic sequence counter and collection watermark, subject to the pending-record limit below:
 
 - Each persisted standalone match SHALL increment the PDN's persisted `match_sequence_number` by `1` (starting at `1`) and write the binary match record into a `32`-slot circular buffer indexed by `(match_sequence_number - 1) mod 32`.
 - Binary match records containing raw 16-byte UUIDs (which may include `0x00` bytes) SHALL round-trip through non-volatile storage without null-byte truncation.
-- If more than `32` matches occur before an FDN collects them, newer matches SHALL overwrite the oldest slots in the `32`-slot ring buffer without failing or blocking gameplay.
-- The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially). If `collected_high_water_mark > match_sequence_number` (such as after storage corruption), the PDN SHALL clamp `collected_high_water_mark` to `match_sequence_number`. A retained match with sequence number `N` is pending FDN collection whenever `N > collected_high_water_mark` and `N > match_sequence_number - 32`.
+- When all `32` slots hold pending records, the PDN SHALL refuse to store the next record without overwriting any pending record or advancing the sequence counter.
+- The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially). On read, the effective watermark is the smaller of that stored value and `match_sequence_number`; the read does not repair the stored value. A retained match with sequence number `N` is pending whenever `N` exceeds the effective watermark and `match_sequence_number - 32`.
 - Advancing `collected_high_water_mark` to `M` marks all matches `<= M` as collected while leaving any newer matches `> M` pending.
 
-#### Scenario: 33rd match overwrites oldest slot without losing newer uncollected matches
-- **WHEN** a PDN has 32 uncollected matches (`1..32`) and records a 33rd standalone match before encountering an FDN
-- **THEN** match `33` overwrites slot `0`, `match_sequence_number` becomes `33`, and matches `2..33` remain available in ascending order for FDN collection
+#### Scenario: 33rd match is refused while 32 are pending
+- **WHEN** a PDN has 32 pending matches (`1..32`) and finishes a 33rd standalone match
+- **THEN** the 33rd match is not stored, `match_sequence_number` stays `32`, and matches `1..32` remain pending in ascending order
 
 #### Scenario: Binary UUIDs containing zero bytes round-trip intact through storage
 - **WHEN** a match record whose 16-byte match UUID, player UUIDs, or team UUIDs contain `0x00` bytes is written to and read back from non-volatile storage

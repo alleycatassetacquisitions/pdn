@@ -8,7 +8,7 @@
 
 class FirmwareUpdateManager;
 
-/** Standalone registration app using the protobuf device player API. */
+/** PIN registration uses the protobuf player API; PIN entry also offers a firmware update. */
 class PlayerFetchApp : public StateMachine {
 public:
     /** @p firmwareUpdateManager may be null to skip the hold-to-update state. */

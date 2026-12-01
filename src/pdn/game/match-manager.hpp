@@ -1,6 +1,6 @@
 /*
-    Runs the match handshake and draw for this PDN and keeps qualifying
-    standalone matches as 112-byte records in a 32-slot ring.
+    Runs the match handshake and draw and stores qualifying standalone matches
+    as 112-byte records in a 32-slot local ring.
 */
 #pragma once
 
@@ -99,11 +99,7 @@ public:
 
     bool didWin();
 
-    /**
-     * The draw slot this device fills for the active match. primeMatch is the
-     * only writer and sets it alongside the match; the whole-struct reset clears
-     * both, so there is no slot without a match behind it.
-     */
+    /** The draw slot this device fills for the active match. */
     bool isLocalHunter() const { return activeMatchState.localIsHunter; }
 
     /** Timestamp when the match draw window started. */
@@ -193,7 +189,6 @@ public:
 
     void sendNeverPressed(unsigned long pityTime);
 
-    // For testing purposes only DO NOT USE IN PRODUCTION
     void setReceivedDrawResult();
     void setReceivedButtonPush();
     void setNeverPressed();
@@ -224,22 +219,16 @@ private:
                         unsigned long boostMs, bool isHunter);
     // The slot's raw draw time minus its player's boost. Needs an active match.
     long getEffectiveDrawTime(bool hunterSlot) const;
-    // The recorded winner: a side that never pressed or (for the opponent)
-    // never reported loses, else the lower effective time; a tie to the Bounty.
+    // The record gives an exact tie to the Bounty; a missing result is not a
+    // draw time and never enters the comparison.
     bool isHunterWinner() const;
     bool appendRecordToStorage(const Match& match);
 
-    // Returns true when `command` belongs to the currently-active match and
-    // was sent by that match's opponent. All post-handshake match commands
-    // (MATCH_ID_ACK, MATCH_ROLE_MISMATCH, DRAW_RESULT, NEVER_PRESSED) must
-    // pass this gate before mutating match state — otherwise any neighbor
-    // in ESP-NOW range could forge a result for a match they're not in.
-    // SEND_MATCH_ID is intentionally exempt: it's the packet that
-    // establishes the peering in the first place.
+    // Post-handshake commands must match the active opponent's MAC and match ID.
+    // SEND_MATCH_ID instead requires an already established direct opponent peer.
+    // Neither check authenticates the sender cryptographically.
     bool isFromActiveMatchOpponent(const MatchCommand& command) const;
 
-    // Emplace match with given id/opponent/draw slot. Common path for both the
-    // cable-handshake init and the Shootout MATCH_START init.
     void primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter);
 };
 

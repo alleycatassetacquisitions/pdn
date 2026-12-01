@@ -87,7 +87,6 @@ MatchApp* matchApp = nullptr;
 ShootoutApp* shootoutApp = nullptr;
 SymbolApp* symbolApp = nullptr;
 
-// Remote player management
 SymbolWirelessManager* symbolWirelessManager = nullptr;
 
 static void setup() {
@@ -155,7 +154,6 @@ static void setup() {
     playerProvider = new PlayerProvider();
     playerProvider->getPlayer()->setUserID(IdGenerator::getInstance().generateId());
     pdn->begin();
-    // Create wireless managers
     LOG_I("SETUP", "Creating SymbolWirelessManager...");
     symbolWirelessManager =
     new SymbolWirelessManager(pdn->getWirelessManager(), pdn->getRemoteDeviceCoordinator());
