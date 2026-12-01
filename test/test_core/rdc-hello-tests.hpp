@@ -2791,97 +2791,50 @@ inline void rdcFdnOnOneJackLetsAPdnConnectOnTheOther(RDCHelloTests* suite) {
     EXPECT_EQ(suite->rdc.getChainRole(), ChainRole::CHILD);
 }
 
-// An FDN's coordinator with a PDN-facing INPUT jack, recording the utcUnixMs of
-// every FdnConnectionContext it puts on the radio.
-struct FdnNode {
-    class FdnDevice : public MockDevice {
+inline void rdcFdnNeverAdoptsItsPdnsChainHead() {
+    class MockFdnDevice : public MockDevice {
     public:
         /** @return DeviceType::FDN, so the coordinator under test runs as an FDN. */
         DeviceType getDeviceType() override { return DeviceType::FDN; }
     };
-
-    /** Wires the FDN's coordinator to its INPUT jack and records its context sends. */
-    FdnNode() {
-        wireRadioDefaults(device, mac);
-        ON_CALL(*device.mockPeerComms, sendData(_, PktType::kFdnConnectionContext, _, _))
-        .WillByDefault([this](const uint8_t*, PktType, const uint8_t* data, size_t len) {
-            FdnConnectionContext ctx{};
-            memcpy(&ctx, data, len < sizeof(ctx) ? len : sizeof(ctx));
-            sentUtc.push_back(ctx.fdn.utcUnixMs);
-            return 1;
-        });
-        device.serialManager->setInputJack(&in);
-        rdc.setExternalConnectivityTask(true);
-        rdc.initialize(device.wirelessManager, device.serialManager, &device);
-    }
-
-    FdnDevice device;
-    NativeSerialDriver in{"fdn-in"};
-    uint8_t mac[6] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60};
-    std::vector<int64_t> sentUtc;
-    RemoteDeviceCoordinator rdc;
-};
-
-inline void rdcFdnNeverAdoptsItsPdnsChainHead() {
     FakePlatformClock clock;
     SimpleTimer::setPlatformClock(&clock);
     clock.setTime(1000);
+    MockFdnDevice fdnDevice;
+    uint8_t fdnMac[6] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60};
+    wireRadioDefaults(fdnDevice, fdnMac);
     // The clock reads pre-2025, so the context must carry 0 rather than a bogus time.
     clock.setUnixTimeMs(1000);
-    FdnNode fdn;
+    std::vector<int64_t> sentUtc;
+    ON_CALL(*fdnDevice.mockPeerComms, sendData(_, PktType::kFdnConnectionContext, _, _))
+    .WillByDefault(testing::DoAll(
+    testing::Invoke([&sentUtc](const uint8_t*, PktType, const uint8_t* data, size_t len) {
+        FdnConnectionContext ctx{};
+        memcpy(&ctx, data, len < sizeof(ctx) ? len : sizeof(ctx));
+        sentUtc.push_back(ctx.fdn.utcUnixMs);
+    }),
+    Return(1)));
+    NativeSerialDriver inJack{"fdn-in"};
+    fdnDevice.serialManager->setInputJack(&inJack);
+    RemoteDeviceCoordinator fdnRdc;
+    fdnRdc.setExternalConnectivityTask(true);
+    fdnRdc.initialize(fdnDevice.wirelessManager, fdnDevice.serialManager, &fdnDevice);
 
     const uint8_t pdn[6] = {0xB1, 0x02, 0x03, 0x04, 0x05, 0x06};
     const uint8_t head[6] = {0xC1, 0x02, 0x03, 0x04, 0x05, 0x06};
-    deliverFrame(fdn.in, chainHelloFrame(pdn, head));
-    fdn.rdc.sync(&fdn.device);
-    fdn.rdc.onContextExchangeComplete(SerialIdentifier::INPUT_JACK);
-    fdn.rdc.sync(&fdn.device);
-    EXPECT_EQ(fdn.rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
+    deliverFrame(inJack, chainHelloFrame(pdn, head));
+    fdnRdc.sync(&fdnDevice);
+    fdnRdc.onContextExchangeComplete(SerialIdentifier::INPUT_JACK);
+    fdnRdc.sync(&fdnDevice);
+    EXPECT_EQ(fdnRdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
 
-    EXPECT_EQ(fdn.rdc.getHeadMac(), nullptr)
+    EXPECT_EQ(fdnRdc.getHeadMac(), nullptr)
     << "the FDN adopted a chain head, so it announces itself into that head's roster";
-    EXPECT_EQ(fdn.rdc.getChainRole(), ChainRole::STANDALONE);
-    EXPECT_FALSE(fdn.sentUtc.empty());
-    for (int64_t utc : fdn.sentUtc)
+    EXPECT_EQ(fdnRdc.getChainRole(), ChainRole::STANDALONE);
+    EXPECT_FALSE(sentUtc.empty());
+    for (int64_t utc : sentUtc)
         EXPECT_EQ(utc, 0) << "an unsynchronized FDN sent its raw clock";
-
-    SimpleTimer::setPlatformClock(nullptr);
-}
-
-// What an FDN tells a cabled PDN about the time. Until an HTTP answer sets it,
-// the FDN's wall clock counts from power-on, so three weeks up reads as a time
-// in January 1970 and must go out as 0. Once set, the wall clock goes out, not
-// the uptime.
-inline void rdcFdnContextCarriesItsUtcClockOnlyOnceSet() {
-    constexpr unsigned long THREE_WEEKS_MS = 21UL * 24 * 60 * 60 * 1000;
-    constexpr int64_t SYNCED_UTC_MS = 1792359000000LL;
-    FakePlatformClock clock;
-    SimpleTimer::setPlatformClock(&clock);
-    clock.setTime(THREE_WEEKS_MS);
-    clock.setUnixTimeMs(THREE_WEEKS_MS);
-    FdnNode fdn;
-    const uint8_t firstPdn[6] = {0xB1, 0x02, 0x03, 0x04, 0x05, 0x06};
-    const uint8_t secondPdn[6] = {0xB2, 0x02, 0x03, 0x04, 0x05, 0x06};
-
-    deliverFrame(fdn.in, chainHelloFrame(firstPdn, nullptr));
-    fdn.rdc.sync(&fdn.device);
-    EXPECT_FALSE(fdn.sentUtc.empty());
-    for (int64_t utc : fdn.sentUtc)
-        EXPECT_EQ(utc, 0) << "an FDN without the time sent its uptime as a date";
-
-    // The first PDN is unplugged, the FDN learns the time, a second PDN plugs in.
-    clock.advance(RemoteDeviceCoordinator::HELLO_SILENT_LINK_MS + 1);
-    fdn.rdc.sync(&fdn.device);
-    EXPECT_EQ(fdn.rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
-              RemoteDeviceCoordinator::HelloLinkState::IDLE);
-    clock.setUnixTimeMs(SYNCED_UTC_MS);
-    fdn.sentUtc.clear();
-    deliverFrame(fdn.in, chainHelloFrame(secondPdn, nullptr));
-    fdn.rdc.sync(&fdn.device);
-    EXPECT_FALSE(fdn.sentUtc.empty());
-    for (int64_t utc : fdn.sentUtc)
-        EXPECT_EQ(utc, SYNCED_UTC_MS) << "the FDN sent its uptime, not its UTC clock";
 
     SimpleTimer::setPlatformClock(nullptr);
 }

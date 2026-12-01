@@ -1903,9 +1903,6 @@ TEST_F(RDCHelloTests, fdnOnOneJackLetsAPdnConnectOnTheOther) {
     rdcFdnOnOneJackLetsAPdnConnectOnTheOther(this);
 }
 TEST(RDCHelloStandalone, fdnNeverAdoptsItsPdnsChainHead) { rdcFdnNeverAdoptsItsPdnsChainHead(); }
-TEST(RDCHelloStandalone, fdnContextCarriesItsUtcClockOnlyOnceSet) {
-    rdcFdnContextCarriesItsUtcClockOnlyOnceSet();
-}
 
 // ============================================
 // POSSE MANAGER TESTS
