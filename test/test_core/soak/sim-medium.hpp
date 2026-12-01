@@ -118,8 +118,6 @@ public:
     // Loss probability while a burst runs, and the virtual time it ends.
     double burstLoss = 0;
     uint64_t burstUntil = 0;
-    // Until then every record ack is lost: the FDN stored, the PDN never hears so.
-    uint64_t dropAcksUntil = 0;
     uint64_t framesSent = 0;
     uint64_t framesLost = 0;
 
@@ -299,8 +297,7 @@ inline void VirtualMedium::schedule(const SimRadio& from, const uint8_t* dst, Pk
     frame.type = type;
     frame.data.assign(data, data + length);
     const double loss = worldNow < burstUntil ? burstLoss : config.loss;
-    frame.lost = chance(rng, loss) || isMuted(frame.src) ||
-                 (type == PktType::kRecordAck && worldNow < dropAcksUntil);
+    frame.lost = chance(rng, loss) || isMuted(frame.src);
     frame.ackLost = chance(rng, config.ackLoss);
     frame.wantsStatus = wantsStatus;
     frame.senderInstance = from.instance;

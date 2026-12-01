@@ -47,9 +47,9 @@ struct SoakAir {
     }
 
     /** Radio @p from sends the byte @p value to radio @p to, or to everyone when @p to < 0. */
-    int send(int from, int to, uint8_t value, PktType type = PktType::kMatchCommand) {
+    int send(int from, int to, uint8_t value) {
         const uint8_t* dst = to < 0 ? soak::SimRadio::BROADCAST : radios[to]->getMacAddress();
-        return radios[from]->sendData(dst, type, &value, 1);
+        return radios[from]->sendData(dst, PktType::kMatchCommand, &value, 1);
     }
 
     /** Advances virtual time by @p ms in 5 ms ticks, delivering and handling as it goes. */
@@ -117,8 +117,8 @@ inline void soakMediumFaultsReplayFromSeed() {
 }
 
 // Test: a broadcast reaches every other enabled radio and a unicast only its MAC;
-// mute, a disabled radio, a loss burst and the record-ack loss window stop frames,
-// and a delivered frame whose link ack is lost reports failure
+// mute, a disabled radio and a loss burst stop frames, and a delivered frame whose
+// link ack is lost reports failure.
 inline void soakMediumRoutesByMac() {
     SoakAir air(3);
     air.medium.config = {0, 0, 0, 0, 1, 6, 40};
@@ -141,17 +141,15 @@ inline void soakMediumRoutesByMac() {
     air.medium.setMuted(air.radios[2]->getMacAddress(), false);
     air.medium.burstLoss = 1;
     air.medium.burstUntil = air.now + 20;
-    air.medium.dropAcksUntil = air.now + 40;
     air.send(0, 2, 7);
     air.run(20);
-    air.send(0, 2, 8, PktType::kRecordAck);
     air.send(0, 2, 9);
     air.run(20);
     air.medium.config.ackLoss = 1;
     air.send(0, 2, 10);
     air.run(20);
     EXPECT_EQ(air.heard, (std::vector<std::string>{"2:0:9", "2:0:10"}));
-    EXPECT_EQ(air.medium.framesLost, 6u);
+    EXPECT_EQ(air.medium.framesLost, 5u);
     EXPECT_EQ(air.sent, 2);
     EXPECT_EQ(air.failed, 4);
 }
