@@ -5,10 +5,11 @@ The device generates its own P-256 key only at the staffed check-in desk. Pick t
 On a trusted Linux desk with Python 3, pyserial and cryptography, prepare a staff-owned directory with mode `0700`. Put a trusted read-only inventory snapshot in it, a JSON object mapping canonical inventory UUID strings to their numeric printed labels. Use the inventory UUID already assigned to the unit, not one generated for this event or derived from the MAC or label. The following commands use synthetic identifiers and paths:
 
 ```sh
-python3 scripts/origin_checkin.py --registry "$desk/event.json" --event demo-event enroll \
+event=ac362961-d2ce-4f6e-a158-bc45ac962930
+python3 scripts/origin_checkin.py --registry "$desk/event.json" --event "$event" enroll \
   --inventory "$desk/inventory.json" --uuid 1de8fc12-8a06-48a5-a776-f8d34ee2067d \
   --label 1234 --port /dev/ttyACM0
-python3 scripts/origin_checkin.py --registry "$desk/event.json" --event demo-event export
+python3 scripts/origin_checkin.py --registry "$desk/event.json" --event "$event" export
 ```
 
 The desk generates a fresh challenge, checks proof of possession over USB, then saves the PDN role, UUID, label and public key. Repeat check-in confirms the existing entry without changing it. A mismatch or unresponsive unit is a refusal, not permission to clear NVS or edit the existing binding. Keep the registry under the authorized desk operator's control. Hand the exported JSON to the NDN operator or auditor via the existing trusted out-of-band channel and authenticate that copy there; the JSON is public, not self-authenticating. Use event-scoped registries and the correct trusted inventory snapshot. No anonymous enrollment or lookup of advertised radio keys is supported. Rotation/replacement requires an explicit separate operations procedure; this tool does not provide one.

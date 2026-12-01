@@ -42,7 +42,17 @@ Match content order: match UUID, hunter and bounty draw times (`u32` each), hunt
 ### Staff provisioning and evidence retention
 
 - At [staffed event check-in](../../../docs/staffed-origin-checkin.md), use the event UUID as the registry event. The NDN verifies the frame against the trusted event registry's `PDN` role, inventory UUID, label and public key, and the source MAC against the signed origin MAC. Never accept a first-airborne key. The NDN has a distinct key authorized only for saved receipts.
-- Set `[ndn]` in local `wifi_credentials.ini`: `event_id` is the event UUID, `mac_hex` is the 12-digit NDN MAC, and `receipt_key_hex` is the 130-digit uncompressed P-256 public point (`04 || X || Y`). These inputs are public. Blank or invalid configuration disables sending. No provisioning or signing secrets cross the record wire.
+- Staff authenticate the authorized NDN's receipt public key and MAC out of band before provisioning the PDN. Set `[ndn]` in local `wifi_credentials.ini`: `event_id` is the event UUID, `mac_hex` is the 12-digit NDN MAC, and `receipt_key_hex` is the 130-digit uncompressed P-256 public point (`04 || X || Y`). These inputs are public; the file can also contain actual credentials and remains outside version control. Blank or invalid NDN configuration disables sending. No provisioning or signing secrets cross the record wire.
 - Before signing, the NDN must verify the origin signature, context and shape, and durably commit the exact signed object. Preserve that object, verified event/role key reference and signed receipt as independently verifiable evidence after the PDN reuses the slot. Reissue a receipt only for the identical committed object; a different nonce/object is not a duplicate, even with the same record number. A failed save emits no receipt. Reject unauthorized/out-of-event objects; do not treat retries as new scoring events.
-- The signature gives origin attribution and integrity, not secrecy, authenticated opponent identity, hardware tamper resistance or authoritative scoring. Record and receipt fields are public; unrelated gameplay and debug frames are not made authenticated by this change. Protect provisioning and Wi-Fi credentials as before.
+- The signature gives origin attribution and integrity, not secrecy, authenticated opponent identity, hardware tamper resistance or authoritative scoring. Record and receipt fields are public; unrelated gameplay and debug frames are not made authenticated by this change. [Check-in does not harden flash or debug access](../../../docs/staffed-origin-checkin.md#integrator-handoff). Keep the existing protections for Wi-Fi and provisioning credentials.
 - The successor sends the legacy gameplay packet reliably, plus optional registration metadata for registered handshakes on the same packet ID. The original `7cee919585` peer can duel without the metadata; such a match stays local. FDN symbol and cable-context framing is unchanged. The receipt-only `619951a7` development build used extended gameplay frames for all commands and is not a supported mixed-version peer. Legacy JSON lacks the required player UUIDs and stays local.
+
+### Public interoperability fixture
+
+The [synthetic native sender capture](../../../test/ndn-receipt/synthetic-vector.json) contains packet 24 and 25 payloads without their one-byte type prefixes, the exact SHA-256 signing inputs, both DER signatures, and separate PDN and NDN SPKI public keys. All identities and keys are disposable test data; never configure the fixture keys as production trust. Run from the repository root with Python 3 and OpenSSL:
+
+```sh
+python3 test/ndn-receipt/verify-synthetic-vector.py
+```
+
+The verifier checks both signatures and recomputes the saved receipt's binding to the exact signed object, including the origin signature and padding. It does not demonstrate an NDN storage commit or any backhaul delivery.
