@@ -19,6 +19,7 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #include "device/drivers/esp32-s3/esp32-s3-firmware-store.hpp"
 #include "device/crash/crash-logger.hpp"
 
+#include "checkin/esp32-origin-key.hpp"
 #include "pdn-constants.hpp"
 #include "utils/simple-timer.hpp"
 #include "game/player-provider.hpp"
@@ -86,6 +87,10 @@ SymbolApp* symbolApp = nullptr;
 // Remote player management
 SymbolWirelessManager* symbolWirelessManager = nullptr;
 RemoteDebugManager* remoteDebugManager = nullptr;
+
+bool OriginCheckin::isDeviceEntropyReady() {
+    return pdn != nullptr && pdn->getWirelessManager()->isEspNowReady();
+}
 
 void setupEspNow(RemoteDebugManager* remoteDebugManager,
                  PeerCommsInterface* peerCommsDriver) {
@@ -220,7 +225,7 @@ static void setup() {
 void loop() {
     if (crashLogger != nullptr) {
         CrashLogger::noteUptime();
-        crashLogger->pollSerialCommand();
+        crashLogger->pollSerialCommand(OriginCheckin::handleUsbCommand);
     }
     pdn->loop();
     ndnRecordRelay->sync(matchManager->getCurrentMatch().has_value() || shootoutManager->active());

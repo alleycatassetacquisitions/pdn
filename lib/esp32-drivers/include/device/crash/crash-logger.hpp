@@ -132,9 +132,10 @@ public:
     }
 
     /**
-     * Poll the USB Serial/JTAG port (same link as esp_log) for the CRASHLOG command.
+     * Poll the USB Serial/JTAG port for CRASHLOG or an optional local-only command.
      */
-    void pollSerialCommand() {
+    using LocalCommand = void (*)(const char*, void (*)(const char*));
+    void pollSerialCommand(LocalCommand localCommand = nullptr) {
         // A failed install (it allocates from internal RAM) leaves the driver's
         // state null, and reading through it then faults.
         if (!ensureUsbSerialJtagDriver()) {
@@ -148,17 +149,19 @@ public:
         }
 
         for (int i = 0; i < bytesRead; i++) {
-            processSerialInputChar(static_cast<char>(chunk[i]));
+            processSerialInputChar(static_cast<char>(chunk[i]), localCommand);
         }
     }
 
 private:
-    void processSerialInputChar(char c) {
+    void processSerialInputChar(char c, LocalCommand localCommand) {
         if (c == '\n' || c == '\r') {
-            tryExecuteSerialCommand();
+            if (!serialCommandOverflowed) tryExecuteSerialCommand(localCommand);
+            serialCommandOverflowed = false;
             serialCommandLength = 0;
             return;
         }
+        if (serialCommandOverflowed) return;
 
         if (c == 127 || c == 8) {
             if (serialCommandLength > 0) {
@@ -177,7 +180,7 @@ private:
         }
 
         if (serialCommandLength >= sizeof(serialCommandBuffer) - 1) {
-            serialCommandLength = 0;
+            serialCommandOverflowed = true;
             return;
         }
 
@@ -185,12 +188,12 @@ private:
         serialCommandBuffer[serialCommandLength] = '\0';
 
         if (isCrashLogSerialCommand(serialCommandBuffer)) {
-            tryExecuteSerialCommand();
+            tryExecuteSerialCommand(localCommand);
             serialCommandLength = 0;
         }
     }
 
-    void tryExecuteSerialCommand() {
+    void tryExecuteSerialCommand(LocalCommand localCommand) {
         if (serialCommandLength == 0) return;
 
         serialCommandBuffer[serialCommandLength] = '\0';
@@ -199,6 +202,8 @@ private:
         if (isCrashLogSerialCommand(serialCommandBuffer)) {
             flushToSerial();
             usbMonitorWrite("(crash log dump complete)\n");
+        } else if (localCommand != nullptr) {
+            localCommand(serialCommandBuffer, usbMonitorWrite);
         }
     }
 
@@ -208,6 +213,8 @@ private:
             return true;
         }
         usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+        // A public check-in proof must fit as one write, without an interleaved log line.
+        cfg.tx_buffer_size = 512;
         esp_err_t err = usb_serial_jtag_driver_install(&cfg);
         if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) {
             driverReady = true;
@@ -299,7 +306,8 @@ private:
 
     CrashRecordStore crashRecordStore;
     bool hasCaptured = false;
-    char serialCommandBuffer[32]{};
+    char serialCommandBuffer[129]{};
+    bool serialCommandOverflowed = false;
     size_t serialCommandLength = 0;
 
     static const char* const CRASH_LOG_TAG;

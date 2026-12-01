@@ -12,6 +12,10 @@ if(NOT device_sources)
     message(FATAL_ERROR "No sources found under src/${PDN_DEVICE}")
 endif()
 
+if(PDN_DEVICE STREQUAL "pdn")
+    set(checkin_requirements mbedtls)
+endif()
+
 # "." is src/; ${PDN_DEVICE} is src/pdn or
 # src/fdn, whose headers sit beside their own sources and are included by paths
 # relative to it. lib/core and lib/esp32-drivers are not listed: PlatformIO
@@ -40,4 +44,5 @@ idf_component_register(
         espcoredump
         mbedtls
         nvs_flash
+        ${checkin_requirements}
 )
