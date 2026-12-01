@@ -386,7 +386,9 @@ TEST(FirmwareTransportTest, aChunkOfTheWrongLengthIsNotWrittenAndAWholeCopyFills
             return false;
         }
         if (index == 3) {
+            const int writesBeforeShortChunk = f.receiverStore.writeCount;
             f.receiverRadio.deliver(std::vector<uint8_t>(frame.begin(), frame.end() - 1));
+            EXPECT_EQ(f.receiverStore.writeCount, writesBeforeShortChunk);
             return true;
         }
         if (index == 5) {
@@ -397,13 +399,16 @@ TEST(FirmwareTransportTest, aChunkOfTheWrongLengthIsNotWrittenAndAWholeCopyFills
             // Chunk 5 a byte long, after chunk 6 is in: the spare byte would land on chunk 6.
             f.receiverRadio.deliver(frame);
             chunkFive.push_back(0xEE);
+            const int writesBeforeOverlongChunk = f.receiverStore.writeCount;
             f.receiverRadio.deliver(chunkFive);
+            EXPECT_EQ(f.receiverStore.writeCount, writesBeforeOverlongChunk);
             return true;
         }
         return false;
     });
 
     EXPECT_EQ(f.receiverStore.slot, f.image) << "a chunk of the wrong length was written";
+    EXPECT_TRUE(f.receiverStore.bootSet);
     EXPECT_TRUE(f.receiverStore.restarted);
 }
 
