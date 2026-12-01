@@ -307,8 +307,8 @@ bool MatchManager::readLowestPending(uint32_t& recordNumber,
                                      uint8_t (&recordBytes)[MATCH_BINARY_SIZE]) {
     MatchRecord record{};
     if (!findLowestReadableRecord(
-        getCollectedHighWaterMark(), getMatchSequenceNumber(), MATCH_RING_CAPACITY,
-        recordNumber, [this, &record](uint32_t number) { return readRecord(number, record); })) {
+        getCollectedHighWaterMark(), getMatchSequenceNumber(), MATCH_RING_CAPACITY, recordNumber,
+        [this, &record](uint32_t number) { return readRecord(number, record); })) {
         return false;
     }
     memcpy(recordBytes, &record, sizeof(record));

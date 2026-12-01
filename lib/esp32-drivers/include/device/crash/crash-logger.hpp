@@ -34,7 +34,8 @@ inline constexpr const char CRASH_LOG_SERIAL_COMMAND[] = "CRASHLOG";
 class CrashLogger {
 public:
     /** Uses the already initialized shared preferences driver. */
-    explicit CrashLogger(Esp32S3PrefsDriver* prefsDriver) : prefsDriver(prefsDriver) {}
+    explicit CrashLogger(Esp32S3PrefsDriver* prefsDriver)
+        : prefsDriver(prefsDriver) {}
 
     /** Call first in setup(): returns the uptime the last boot noted, and clears it. */
     static uint32_t takeCrashedBootUptime();
@@ -99,7 +100,8 @@ public:
      * Writes the earliest readable crash above the local watermark as a
      * CrashPacket. The watermark and, on failure, the outputs are unchanged.
      */
-    bool readLowestPending(uint32_t& recordNumber, uint8_t (&recordBytes)[sizeof(CrashPacket)]) const {
+    bool readLowestPending(uint32_t& recordNumber,
+                           uint8_t (&recordBytes)[sizeof(CrashPacket)]) const {
         CrashRecord record{};
         if (!findLowestReadableRecord(
             readWatermark(), readCrashSeq(), MAX_CRASH_ENTRIES, recordNumber,
@@ -131,8 +133,8 @@ public:
         }
 
         usbMonitorPrintf("Device crash count: %lu\n", static_cast<unsigned long>(crashSeq));
-        for (uint32_t n = oldestRecordNumber(crashSeq, MAX_CRASH_ENTRIES);
-             n != 0 && n <= crashSeq; ++n) {
+        for (uint32_t n = oldestRecordNumber(crashSeq, MAX_CRASH_ENTRIES); n != 0 && n <= crashSeq;
+             ++n) {
             CrashRecord rec{};
             if (!loadRecordByNumber(n, rec)) {
                 usbMonitorPrintf("[#%lu] <not retained in ring buffer>\n", static_cast<unsigned long>(n));
@@ -140,10 +142,8 @@ public:
             }
 
             usbMonitorPrintf("[#%lu] reason=%-2u %-12s | ts=%ums | %s | commit=%s\n",
-                             static_cast<unsigned long>(rec.crashNumber),
-                             rec.resetReason,
-                             resetReasonName(rec.resetReason),
-                             rec.timestamp,
+                             static_cast<unsigned long>(rec.crashNumber), rec.resetReason,
+                             resetReasonName(rec.resetReason), rec.timestamp,
                              describeCoreDump(rec.coreDumpDetails).c_str(),
                              rec.commitHash[0] != '\0' ? rec.commitHash : "unknown");
         }
