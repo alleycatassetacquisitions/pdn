@@ -1011,6 +1011,14 @@ TEST_F(CrashCodecTestSuite, omitsMissingExceptionCause) {
     crashCodecOmitsMissingExceptionCause(this);
 }
 
+TEST_F(CrashCodecTestSuite, encodesCompactPacketForDevice) {
+    crashCodecEncodesCompactPacketForDevice(this);
+}
+
+TEST_F(CrashCodecTestSuite, preservesMissingPacketDetails) {
+    crashCodecPreservesMissingPacketDetails(this);
+}
+
 TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
     crashCodecReturnZeroWhenBufferTooSmall(this);
 }

@@ -101,6 +101,8 @@ TEST_F(NativeHttpClientDriverTestSuite, DisconnectFailsQueuedRequests) {
     httpClientDisconnectFailsQueuedRequests(this);
 }
 
+TEST_F(NativeHttpClientDriverTestSuite, ReportsHttpStatus) { httpClientReportsHttpStatus(this); }
+
 TEST_F(NativeHttpClientDriverTestSuite, HandlesOfflineServer) {
     httpClientHandlesOfflineServer(this);
 }

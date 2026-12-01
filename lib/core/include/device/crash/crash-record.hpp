@@ -73,3 +73,24 @@ inline CrashPacket toCrashPacket(const CrashRecord& record) {
     memcpy(packet.commitHash, record.commitHash, COMMIT_HASH_LENGTH);
     return packet;
 }
+
+/** @return The crash in @p packet, with fixed-width strings bounded and terminated. */
+inline CrashRecord fromCrashPacket(const CrashPacket& packet) {
+    CrashRecord record{};
+    record.crashNumber = packet.crashNumber;
+    record.timestamp = packet.timestamp;
+    record.resetReason = packet.resetReason;
+    if (packet.taskName[0] != '\0') {
+        CoreDumpDetails& details = record.coreDumpDetails.emplace();
+        details.programCounter = packet.programCounter;
+        const uint32_t cause = packet.exceptionCause;
+        if (cause != CRASH_PACKET_NO_EXCEPTION_CAUSE) {
+            details.exceptionCause = cause;
+        }
+        memcpy(details.taskName, packet.taskName, TASK_NAME_LENGTH - 1);
+        details.taskName[TASK_NAME_LENGTH - 1] = '\0';
+    }
+    memcpy(record.commitHash, packet.commitHash, COMMIT_HASH_LENGTH - 1);
+    record.commitHash[COMMIT_HASH_LENGTH - 1] = '\0';
+    return record;
+}
