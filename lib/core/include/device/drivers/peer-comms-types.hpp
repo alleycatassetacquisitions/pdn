@@ -29,13 +29,7 @@ enum class PktType : uint8_t {
     // their kFoo spelling rather than splitting the enum across two conventions.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kChainJoin = 20,
-    // Record relay, PDN to FDN and the FDN's ack back (wireless/record-relay-types.hpp).
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    kCrashRecord = 23,
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    kMatchRecord = 24,
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    kRecordAck = 25,
+    // Packet number 21 was used by the retired crash broadcast.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFdnConnectionContext = 26,
     kNumPacketTypes  // Not a real packet type, DO NOT USE

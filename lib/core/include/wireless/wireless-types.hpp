@@ -17,8 +17,7 @@ enum class WirelessError {
 struct WirelessErrorInfo {
     WirelessError code;
     std::string message;
-    // The status the server answered with, when the failure is an HTTP error
-    // response; 0 when no response arrived or the failure was local.
+    /** HTTP response status, or 0 when the failure had no HTTP response. */
     int httpStatus = 0;
 };
 
