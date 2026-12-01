@@ -104,8 +104,8 @@ public:
     void onStateLoop(PDN* pdn) override;
     /** @copydoc TypedState::onStateDismounted */
     void onStateDismounted(PDN* pdn) override;
-    /** @return true once a role is confirmed and the hub should launch. */
-    bool transitionToHub() const;
+    /** @return true once a role is confirmed and the welcome state should mount. */
+    bool transitionToWelcome() const;
 
 private:
     void renderUi(PDN* pdn) const;
@@ -113,7 +113,7 @@ private:
     PlayerProvider* playerProvider = nullptr;
     const uint8_t* macAddress = nullptr;
     bool testIdentity = false;
-    bool transitionToHubState = false;
+    bool transitionToWelcomeState = false;
     bool displayIsDirty = false;
     bool hunterSelected = true;
 };

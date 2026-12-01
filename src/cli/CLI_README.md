@@ -49,6 +49,7 @@ Type commands at the prompt and press Enter:
 | `peer <src> <dst> <type> [hex]` | Send ESP-NOW packet between devices |
 | `inject <dst> <type> [hex]` | Inject ESP-NOW packet from external source |
 | `state` | Show all device states |
+| `reboot [n]` | Return the selected or specified device to PIN entry |
 | `http [online\|offline]` | Toggle mock HTTP server state |
 
 ## UI Panel
@@ -81,7 +82,7 @@ disconnect 0       # Disconnect device 0's cable
 
 The simulator includes a mock HTTP server that handles:
 
-- `GET /api/players/{id}` - Returns player data
+- `GET /device/players/by-pin/{pin}` - Returns a registered player's profile
 
 Use `http offline` to simulate network failures.
 

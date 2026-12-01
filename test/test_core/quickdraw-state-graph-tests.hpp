@@ -298,7 +298,7 @@ inline void quickdrawCrossAppEdgesAreAppTransitions() {
 // The pre-split graph's 48th edge. It used to sit on the PlayerRegistrationApp
 // object, guarded by "the current state is WelcomeMessage and it wants
 // gameplay"; nothing checks a top-level app's own transition list, so it moved
-// onto WelcomeMessage, which was its only trigger. ChooseTeam hands off the same way.
+// onto WelcomeMessage, which is shared by PIN registration and Demo.
 inline void registrationHandsOffToHub() {
     QuickdrawAppsForTest apps;
 
@@ -325,5 +325,5 @@ inline void registrationHandsOffToHub() {
 
     ASSERT_NE(chooseTeam, nullptr);
     ASSERT_EQ(chooseTeam->getTransitions().size(), 1u);
-    EXPECT_EQ(chooseTeam->getTransitions()[0]->getTargetAppId().id, HUB_APP_ID);
+    EXPECT_EQ(chooseTeam->getTransitions()[0]->getNextState(), welcomeMessage);
 }

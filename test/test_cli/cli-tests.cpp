@@ -411,14 +411,6 @@ TEST_F(CliCommandTestSuite, MockHttpFetchTransitions) {
     cliDeviceMockHttpFetchTransitions(this);
 }
 
-TEST_F(CliCommandTestSuite, RebootResetsState) {
-    cliCommandRebootResetsState(this);
-}
-
-TEST_F(CliCommandTestSuite, RebootFromLaterState) {
-    cliCommandRebootFromLaterState(this);
-}
-
 TEST_F(CliCommandTestSuite, RebootClearsHistory) {
     cliCommandRebootClearsHistory(this);
 }

@@ -185,7 +185,7 @@ inline void confirmChooseTeam(PlayerFetchTestSuite* suite, ChooseTeamState* choo
     if (pickBounty) {
         primaryPress(primaryCtx);
     }
-    EXPECT_FALSE(chooseTeam->transitionToHub());
+    EXPECT_FALSE(chooseTeam->transitionToWelcome());
     secondaryPress(secondaryCtx);
 }
 
@@ -195,7 +195,7 @@ inline void chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(PlayerFetchTest
     confirmChooseTeam(suite, &chooseTeam, mac, true);
 
     Player* player = suite->playerProvider.getPlayer();
-    EXPECT_TRUE(chooseTeam.transitionToHub());
+    EXPECT_TRUE(chooseTeam.transitionToWelcome());
     EXPECT_TRUE(player->hasRegistrationProfile());
     EXPECT_EQ(player->getServerPlayerId(), Player::testPlayerIdFromMac(mac));
     EXPECT_FALSE(player->isHunter());
@@ -203,7 +203,7 @@ inline void chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(PlayerFetchTest
     EXPECT_FALSE(player->hasTeam());
 
     dismountState(&chooseTeam, &suite->device);
-    EXPECT_FALSE(chooseTeam.transitionToHub());
+    EXPECT_FALSE(chooseTeam.transitionToWelcome());
 }
 
 inline void chooseTeamDemoKeepsNilPlayerId(PlayerFetchTestSuite* suite) {
@@ -212,11 +212,11 @@ inline void chooseTeamDemoKeepsNilPlayerId(PlayerFetchTestSuite* suite) {
     confirmChooseTeam(suite, &chooseTeam, mac, false);
 
     Player* player = suite->playerProvider.getPlayer();
-    EXPECT_TRUE(chooseTeam.transitionToHub());
+    EXPECT_TRUE(chooseTeam.transitionToWelcome());
     EXPECT_TRUE(player->getServerPlayerId().isZero());
     EXPECT_TRUE(player->isHunter());
     EXPECT_STREQ(player->getServerPlayerName(), "Demo");
 
     dismountState(&chooseTeam, &suite->device);
-    EXPECT_FALSE(chooseTeam.transitionToHub());
+    EXPECT_FALSE(chooseTeam.transitionToWelcome());
 }

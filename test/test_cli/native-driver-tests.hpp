@@ -955,55 +955,119 @@ void cliDeviceMockHttpFetchTransitions(CliCommandTestSuite* suite) {
     ASSERT_EQ(state->getStateId(), PlayerFetchStateId::WELCOME);
 }
 
-// Test: Reboot resets device back to FetchUserData
-void cliCommandRebootResetsState(CliCommandTestSuite* suite) {
-    // Advance past FetchUserData
-    for (int i = 0; i < 10; i++) {
-        suite->device.pdn->loop();
+// Steps time by hand, so a whole duel runs in a few thousand simulator ticks.
+class SteppedClock : public PlatformClock {
+public:
+    /** Milliseconds since an arbitrary origin, moved only by the test. */
+    unsigned long milliseconds() override { return now; }
+    /** UTC milliseconds, moving with milliseconds(). */
+    int64_t unixMilliseconds() override { return 1763200000000LL + now; }
+    unsigned long now = 1000;
+};
+
+/** Drives the CLI's default registration graph after a simulated reboot. */
+class FreshPinTest : public testing::Test {
+public:
+    /** Creates one uncabled PDN with the simulator's player service. */
+    void SetUp() override {
+        logger.setSuppressOutput(true);
+        g_logger = &logger;
+        SimpleTimer::setPlatformClock(&clock);
+        devices.push_back(cli::DeviceFactory::createDevice(0, true));
+        cli::MockHttpServer::getInstance().clearHistory();
     }
-    State* state = suite->device.getCurrentState();
-    ASSERT_NE(state, nullptr);
-    ASSERT_NE(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 
-    // Reboot: same sequence as cmdReboot
-    suite->device.httpClientDriver->setMockServerEnabled(true);
-    suite->device.httpClientDriver->setConnected(true);
-    suite->device.stateHistory.clear();
-    suite->device.lastStateId = -1;
-    cliSkipQuickdrawToFetchUser(suite->device);
+    /** Clears the mock service and broker state between cases. */
+    void TearDown() override {
+        NativePeerBroker::getInstance().deliverPackets();
+        cli::DeviceFactory::destroyDevice(devices.front());
+        cli::MockHttpServer::getInstance().clearHistory();
+        SimpleTimer::setPlatformClock(nullptr);
+        g_logger = nullptr;
+    }
 
-    // Should be back at FetchUserData within the registration app
-    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    state = suite->device.getCurrentState();
-    ASSERT_NE(state, nullptr);
-    ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_USER);
+    /** Re-enters registration and checks that the previous identity is gone. */
+    void reboot() {
+        int selected = 0;
+        cli::CommandProcessor processor;
+        cli::Renderer renderer;
+        processor.execute("reboot", devices, selected, renderer);
+        ASSERT_EQ(device().pdn->getActiveApp(), device().playerFetchApp);
+        ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+        ASSERT_FALSE(device().player->hasRegistrationProfile());
+        ASSERT_TRUE(device().player->getServerPlayerId().isZero());
+    }
+
+    /** Enters PIN digits using the native button callbacks. */
+    void enterPin(const char* digits) {
+        for (; *digits != '\0'; ++digits) {
+            for (int presses = 0; presses < *digits - '0'; ++presses) {
+                device().primaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+            }
+            device().secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+            tick();
+        }
+    }
+
+    /** Advances simulated time and runs a device tick. */
+    void tick() {
+        clock.now += 50;
+        cli::advanceSimulation(devices);
+    }
+
+    /** @return The single PDN, with no desk or cable connected. */
+    cli::DeviceInstance& device() { return devices.front(); }
+
+private:
+    std::vector<cli::DeviceInstance> devices;
+    SteppedClock clock;
+    NativeLoggerDriver logger{"fresh-pin"};
+};
+
+TEST_F(FreshPinTest, KnownPinReachesIdleWithDecodedIdentity) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    bool welcomed = false;
+    for (int ticks = 0; ticks < 320; ++ticks) {
+        tick();
+        welcomed |= device().pdn->getActiveApp() == device().playerFetchApp &&
+                    device().getCurrentState()->getStateId() == PlayerFetchStateId::WELCOME;
+        if (device().pdn->getActiveApp() == device().hubApp &&
+            device().getCurrentState()->getStateId() == IDLE)
+            break;
+    }
+    const std::deque<cli::HttpHistoryEntry>& history =
+    cli::MockHttpServer::getInstance().getHistory();
+    ASSERT_EQ(history.size(), 1u);
+    EXPECT_EQ(history.front().method, "GET");
+    EXPECT_EQ(history.front().path, "/device/players/by-pin/0010");
+    EXPECT_EQ(history.front().statusCode, 200);
+    UUIDBytes expected;
+    ASSERT_TRUE(UUIDBytes::parse("7d1f0c52-3a6e-4f0b-9c1d-2e8a4b6c0d11", expected));
+    EXPECT_TRUE(welcomed);
+    EXPECT_EQ(device().pdn->getActiveApp(), device().hubApp);
+    EXPECT_EQ(device().getCurrentState()->getStateId(), IDLE);
+    EXPECT_EQ(device().player->getServerPlayerId(), expected);
+    EXPECT_STREQ(device().player->getServerPlayerName(), "Hunter0010");
 }
 
-// Test: Reboot from a later state returns to FetchUserData and can re-transition
-void cliCommandRebootFromLaterState(CliCommandTestSuite* suite) {
-    // Advance device further (past FetchUserData into WelcomeMessage or beyond)
-    for (int i = 0; i < 10; i++) {
-        suite->device.pdn->loop();
+TEST_F(FreshPinTest, UnknownPinReturnsToEntryWithoutProfile) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("9753");
+    for (int ticks = 0; ticks < 320; ++ticks) {
+        if (device().getCurrentState()->getStateId() == PlayerFetchStateId::PIN_ENTRY) break;
+        ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+        tick();
     }
-
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
-
-    // Reboot
-    suite->device.httpClientDriver->setMockServerEnabled(true);
-    suite->device.httpClientDriver->setConnected(true);
-    suite->device.stateHistory.clear();
-    suite->device.lastStateId = -1;
-    cliSkipQuickdrawToFetchUser(suite->device);
-
-    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
-
-    // Run loops again — should transition to WelcomeMessage again
-    for (int i = 0; i < 10; i++) {
-        suite->device.pdn->loop();
-    }
-
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
+    const std::deque<cli::HttpHistoryEntry>& history =
+    cli::MockHttpServer::getInstance().getHistory();
+    ASSERT_EQ(history.size(), 1u);
+    EXPECT_EQ(history.front().path, "/device/players/by-pin/9753");
+    EXPECT_EQ(history.front().statusCode, 404);
+    EXPECT_EQ(device().pdn->getActiveApp(), device().playerFetchApp);
+    EXPECT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+    EXPECT_FALSE(device().player->hasRegistrationProfile());
+    EXPECT_TRUE(device().player->getServerPlayerId().isZero());
 }
 
 // ============================================
@@ -1103,16 +1167,6 @@ void cliSimulationCabledDevicesConnect(CliSimulationTestSuite* suite) {
     ASSERT_EQ(hunter->getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
     ASSERT_EQ(bounty->getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
 }
-
-// Steps time by hand, so a whole duel runs in a few thousand simulator ticks.
-class SteppedClock : public PlatformClock {
-public:
-    /** Milliseconds since an arbitrary origin, moved only by the test. */
-    unsigned long milliseconds() override { return now; }
-    /** UTC milliseconds, moving with milliseconds(). */
-    int64_t unixMilliseconds() override { return 1763200000000LL + now; }
-    unsigned long now = 1000;
-};
 
 // Test: a cabled duel between two test identities leaves one record on each PDN naming both
 void cliDuelStoresOneRecordOnEachPdn(CliSimulationTestSuite* suite) {
@@ -1238,19 +1292,16 @@ void cliCommandRebootClearsHistory(CliCommandTestSuite* suite) {
     ASSERT_EQ(suite->device.stateHistory.size(), 3u);
     ASSERT_EQ(suite->device.lastStateId, 7);
 
-    // Reboot
-    suite->device.httpClientDriver->setMockServerEnabled(true);
-    suite->device.httpClientDriver->setConnected(true);
-    suite->device.stateHistory.clear();
-    suite->device.lastStateId = -1;
+    std::vector<cli::DeviceInstance> devices;
+    devices.push_back(std::move(suite->device));
+    int selected = 0;
+    cli::CommandProcessor processor;
+    cli::Renderer renderer;
+    processor.execute("reboot", devices, selected, renderer);
+    suite->device = std::move(devices.front());
 
-    cliSkipQuickdrawToFetchUser(suite->device);
-
-    // History should be cleared
-    ASSERT_TRUE(suite->device.stateHistory.empty());
-    ASSERT_EQ(suite->device.lastStateId, -1);
-
-    // Device should be at FetchUserData within the registration app
-    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+    EXPECT_TRUE(suite->device.stateHistory.empty());
+    EXPECT_EQ(suite->device.lastStateId, -1);
+    EXPECT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
+    EXPECT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
 }

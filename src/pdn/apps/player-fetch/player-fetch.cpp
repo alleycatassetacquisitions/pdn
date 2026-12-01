@@ -37,8 +37,8 @@ void PlayerFetchApp::populateStateMap() {
     welcome->addAppTransition(
         [welcome]() { return welcome->transitionToAwaken(); },
         StateId(HUB_APP_ID));
-    chooseTeam->addAppTransition([chooseTeam]() { return chooseTeam->transitionToHub(); },
-                                 StateId(HUB_APP_ID));
+    chooseTeam->addTransition(
+    new StateTransition([chooseTeam]() { return chooseTeam->transitionToWelcome(); }, welcome));
 
     stateMap.push_back(pinEntry);
     stateMap.push_back(fetchUser);
