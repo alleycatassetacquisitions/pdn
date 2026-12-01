@@ -64,11 +64,19 @@ You can find the developer wiki [here](https://deepwiki.com/alleycatassetacquisi
    platformio upgrade
    ```
 
-4. Configure WiFi credentials (for FDN builds):
+4. Configure Wi-Fi credentials (for PDN and FDN firmware builds):
    ```bash
    cp wifi_credentials.ini.example wifi_credentials.ini
    ```
-   Then edit `wifi_credentials.ini` with your WiFi SSID, password, and API base URL (`https://` only: the FDN sends nothing to any other address), the NTP server the FDN sets its clock from before its first HTTPS request (`pool.ntp.org` unless a closed venue network needs its own), and the FDN's symbol-match codeword. Only FDN builds need the file and only FDN images embed its values: a PDN has no Wi-Fi. This file is excluded from version control for security.
+   Set the Wi-Fi SSID, password, and HTTPS API base URL. Set the NTP server
+   if the venue cannot reach `pool.ntp.org`; both devices need a valid clock
+   for HTTPS. The FDN also needs its symbol-match codeword.
+   Firmware images embed their configured values; the file is not tracked.
+
+   On the PDN, enter an ordinary PIN to sign in over Wi-Fi (no FDN required).
+   Tap the primary button to change a digit and the secondary button to
+   submit it. Hold the primary button for the optional wristband desk, or
+   enter `0000` for Demo instead.
 
 5. Build the project using PlatformIO:
    ```bash

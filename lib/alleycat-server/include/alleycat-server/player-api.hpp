@@ -30,6 +30,30 @@ enum class ProvisionLookupResult : uint8_t {
 namespace PlayerApi {
 
 constexpr const char GET_DEVICE_PLAYER_BY_BAND_ENDPOINT[] = "/device/players/by-band/";
+constexpr const char GET_DEVICE_PLAYER_BY_PIN_ENDPOINT[] = "/device/players/by-pin/";
+
+/**
+ * Looks up @p pin via HTTPS and decodes the response into @p player before
+ * @p onSuccess. The PIN route installs no record key, even if one is returned.
+ */
+inline void getDevicePlayerByPin(WirelessManager* wirelessManager, const std::string& pin,
+                                 Player& player, const std::function<void()>& onSuccess,
+                                 const HttpErrorCallback& onError) {
+    HttpRequest request(
+    GET_DEVICE_PLAYER_BY_PIN_ENDPOINT + pin, "GET", "", "",
+    [&player, onSuccess, onError](const std::string& response) {
+        RecordKey unusedKey;
+        if (!DevicePlayerCodec::decode(response, player, unusedKey)) {
+            onError({WirelessError::INVALID_RESPONSE, "Failed to decode device player response"});
+            return;
+        }
+        onSuccess();
+    },
+    onError);
+    request.loggablePathLength = sizeof(GET_DEVICE_PLAYER_BY_PIN_ENDPOINT) - 1;
+    request.requestHeaders.push_back({"Accept", "application/protobuf"});
+    wirelessManager->queueHttpRequest(std::move(request));
+}
 
 /**
  * Told how a by-band lookup ended. @p player holds the decoded profile and

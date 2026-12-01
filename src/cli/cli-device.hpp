@@ -12,6 +12,7 @@
 #include "device/drivers/native/native-display-driver.hpp"
 #include "device/drivers/native/native-button-driver.hpp"
 #include "device/drivers/native/native-light-strip-driver.hpp"
+#include "device/drivers/native/native-http-client-driver.hpp"
 #include "device/drivers/native/native-haptics-driver.hpp"
 #include "device/drivers/native/native-serial-driver.hpp"
 #include "device/drivers/native/native-peer-comms-driver.hpp"
@@ -39,14 +40,14 @@ namespace cli {
 /**
  * Human-readable name for a state id shown in the CLI's state history.
  *
- * Ids come from two namespaces that share one numbering: player-fetch owns
- * 0, 1, 2, 4 and 31 and the game owns the rest. Naming the constants rather than the
- * numbers is what keeps this from drifting — a retired state stops compiling here.
+ * The registration and gameplay state IDs share a number space.
  */
 inline const char* getStateName(int stateId) {
     switch (stateId) {
+        case PlayerFetchStateId::PIN_ENTRY: return "PinEntry";
         case PlayerFetchStateId::AWAIT_BAND: return "AwaitBand";
         case PlayerFetchStateId::FETCH_USER: return "FetchUser";
+        case PlayerFetchStateId::FETCH_PIN: return "FetchPin";
         case PlayerFetchStateId::CHOOSE_TEAM: return "ChooseTeam";
         case PlayerFetchStateId::WELCOME: return "WelcomeMessage";
         case PlayerFetchStateId::FIRMWARE_UPDATE: return "FirmwareUpdate";
@@ -92,6 +93,7 @@ struct DeviceInstance {
     NativeSerialDriver* serialOutDriver = nullptr;
     NativeSerialDriver* serialInDriver = nullptr;
     NativePeerCommsDriver* peerCommsDriver = nullptr;
+    NativeHttpClientDriver* httpClientDriver = nullptr;
     NativePrefsDriver* storageDriver = nullptr;
     
     // Game objects
@@ -169,6 +171,8 @@ public:
         instance.serialOutDriver = new NativeSerialDriver(SERIAL_OUT_DRIVER_NAME + suffix);
         instance.serialInDriver = new NativeSerialDriver(SERIAL_IN_DRIVER_NAME + suffix);
         instance.peerCommsDriver = new NativePeerCommsDriver(PEER_COMMS_DRIVER_NAME + suffix);
+        instance.httpClientDriver = new NativeHttpClientDriver(
+        HTTP_CLIENT_DRIVER_NAME + suffix, instance.peerCommsDriver->getMacAddress());
         instance.storageDriver =
         new NativePrefsDriver(STORAGE_DRIVER_NAME + suffix, {MATCH_RING_PREFS_NAMESPACE});
 
@@ -182,6 +186,7 @@ public:
         {SERIAL_OUT_DRIVER_NAME, instance.serialOutDriver},
         {SERIAL_IN_DRIVER_NAME, instance.serialInDriver},
         {PEER_COMMS_DRIVER_NAME, instance.peerCommsDriver},
+        {HTTP_CLIENT_DRIVER_NAME, instance.httpClientDriver},
         {PLATFORM_CLOCK_DRIVER_NAME, instance.clockDriver},
         {LOGGER_DRIVER_NAME, instance.loggerDriver},
         {STORAGE_DRIVER_NAME, instance.storageDriver},

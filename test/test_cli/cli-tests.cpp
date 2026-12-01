@@ -340,7 +340,80 @@ TEST_F(CliRoleCommandTestSuite, NoDevices) {
 // CLI COMMAND / REBOOT TESTS
 // ============================================
 
-TEST(CliCommandTest, RebootEntersAwaitBand) { cliCommandRebootEntersAwaitBand(); }
+TEST(CliCommandTest, RebootEntersPinEntry) { cliCommandRebootEntersPinEntry(); }
+
+TEST_F(UnpluggedPinTests, KnownPinInstallsServerIdentityAndReachesIdle) {
+    const UUIDBytes playerId{{0x28, 0xe7, 0xa2, 0x1e, 0xc2, 0x61, 0x4a, 0x59,
+                             0x9d, 0x7e, 0x8e, 0xbc, 0x22, 0xdb, 0xc3, 0x5f}};
+    const std::string response = encodePinLookupResponse(playerId, "Venue Player");
+    ASSERT_FALSE(response.empty());
+    int requestCount = 0;
+    device().httpClientDriver->setResponseHandler(
+    [&](const HttpRequest& request, std::string& body) {
+        ++requestCount;
+        if (request.method != "GET" || request.path != "/device/players/by-pin/2468") {
+            return 404;
+        }
+        body = response;
+        return 200;
+    });
+
+    enterPin("2468");
+    ASSERT_EQ(state(), PlayerFetchStateId::FETCH_PIN);
+    step();
+    ASSERT_EQ(state(), PlayerFetchStateId::WELCOME);
+    EXPECT_TRUE(device().playerProvider->hasPlayer());
+    EXPECT_EQ(device().player->getServerPlayerId(), playerId);
+    EXPECT_STREQ(device().player->getServerPlayerName(), "Venue Player");
+    EXPECT_FALSE(device().playerProvider->getRecordKey()->isHeld());
+
+    step(WELCOME_MESSAGE_TIMEOUT_MS + 1);
+    ASSERT_EQ(device().pdn->getActiveApp(), device().hubApp);
+    for (int tick = 0; tick < 40 && state() != IDLE; ++tick) step(101);
+    EXPECT_EQ(state(), IDLE);
+    EXPECT_EQ(device().player->getServerPlayerId(), playerId);
+    EXPECT_EQ(requestCount, 1);
+    EXPECT_TRUE(device().pdn->getWirelessManager()->isEspNowReady());
+    expectNoCable();
+}
+
+TEST_F(UnpluggedPinTests, UnknownPinReturnsToEntryWithoutAProfile) {
+    int requestCount = 0;
+    device().httpClientDriver->setResponseHandler(
+    [&](const HttpRequest& request, std::string&) {
+        ++requestCount;
+        EXPECT_EQ(request.method, "GET");
+        EXPECT_EQ(request.path, "/device/players/by-pin/9753");
+        return 404;
+    });
+
+    enterPin("9753");
+    ASSERT_EQ(state(), PlayerFetchStateId::FETCH_PIN);
+    step();
+    EXPECT_EQ(state(), PlayerFetchStateId::FETCH_PIN);
+    step(FETCH_FAILURE_PAGE_TIMEOUT_MS + 1);
+    EXPECT_EQ(state(), PlayerFetchStateId::PIN_ENTRY);
+    EXPECT_FALSE(device().playerProvider->hasPlayer());
+    EXPECT_TRUE(device().player->getServerPlayerId().isZero());
+    EXPECT_FALSE(device().playerProvider->getRecordKey()->isHeld());
+    EXPECT_EQ(requestCount, 1);
+    EXPECT_TRUE(device().pdn->getWirelessManager()->isEspNowReady());
+    expectNoCable();
+}
+
+TEST_F(UnpluggedPinTests, DemoCodeEntersRolePickerWithoutLookup) {
+    device().httpClientDriver->setResponseHandler([](const HttpRequest&, std::string&) {
+        ADD_FAILURE() << "Demo unexpectedly requested a player profile";
+        return 404;
+    });
+    enterPin("0000");
+    ASSERT_EQ(state(), PlayerFetchStateId::CHOOSE_TEAM);
+    device().secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+    step();
+    EXPECT_EQ(state(), PlayerFetchStateId::WELCOME);
+    EXPECT_FALSE(device().playerProvider->getRecordKey()->isHeld());
+    expectNoCable();
+}
 
 TEST_F(CliSimulationTestSuite, DevicesStartWithDistinctTestIdentities) {
     cliDevicesStartWithDistinctTestIdentities(this);

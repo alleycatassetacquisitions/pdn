@@ -1181,8 +1181,8 @@ TEST_F(PlayerFetchTestSuite, chooseTeamDemoKeepsNilPlayerId) {
     chooseTeamDemoKeepsNilPlayerId(this);
 }
 
-TEST_F(PlayerFetchTestSuite, awaitBandAndFirmwareUpdateLeadToEachOther) {
-    awaitBandAndFirmwareUpdateLeadToEachOther(this);
+TEST_F(PlayerFetchTestSuite, pinEntryHoldStartsFirmwareUpdateAndReturnsToPinEntry) {
+    pinEntryHoldStartsFirmwareUpdateAndReturnsToPinEntry(this);
 }
 
 TEST_F(PlayerFetchTestSuite, welcomeShowsPlayerNameThenHandsOff) {
@@ -2371,11 +2371,11 @@ TEST_F(FdnRegistrationTests, welcomesOnlyOnceThePdnConfirms) {
 TEST_F(FdnRegistrationTests, countsOnlyTheConfirmOfThePdnOnItsJack) {
     fdnRegistrationCountsOnlyTheConfirmOfThePdnOnItsJack(this);
 }
-TEST_F(FdnRegistrationTests, showsPdnLeftWhenUnpluggedBeforeConfirming) {
-    fdnRegistrationShowsPdnLeftWhenUnpluggedBeforeConfirming(this);
+TEST_F(FdnRegistrationTests, showsUnconfirmedWhenUnplugged) {
+    fdnRegistrationShowsUnconfirmedWhenUnplugged(this);
 }
-TEST_F(FdnRegistrationTests, showsPdnLeftWhenItsJackChangesPeer) {
-    fdnRegistrationShowsPdnLeftWhenItsJackChangesPeer(this);
+TEST_F(FdnRegistrationTests, showsUnconfirmedWhenItsJackChangesPeer) {
+    fdnRegistrationShowsUnconfirmedWhenItsJackChangesPeer(this);
 }
 TEST_F(FdnRegistrationTests, givesUpOnAConfirmationThatNeverComes) {
     fdnRegistrationGivesUpOnAConfirmationThatNeverComes(this);

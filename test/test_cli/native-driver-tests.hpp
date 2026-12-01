@@ -5,6 +5,7 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <pb_encode.h>
 #include "device/drivers/native/native-display-driver.hpp"
 #include "device/drivers/native/native-serial-driver.hpp"
 #include "device/drivers/native/native-peer-comms-driver.hpp"
@@ -15,6 +16,7 @@
 #include "game/quickdraw-states.hpp"
 #include "apps/player-fetch/player-fetch.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
+#include "alleycat-server/device_api.pb.h"
 #include "alleycat-server/fdn-record-store.hpp"
 #include "wireless/remote-player-manager.hpp"
 
@@ -1145,8 +1147,8 @@ void cliRoleCommandNoDevices(CliRoleCommandTestSuite* suite) {
     ASSERT_EQ(result.message, "No devices");
 }
 
-// Test: reboot puts a hub device on the band waiting screen with no player and clears its history
-inline void cliCommandRebootEntersAwaitBand() {
+// A simulator reboot starts sign-in without retaining the quick-start profile or history.
+inline void cliCommandRebootEntersPinEntry() {
     NativeClockDriver clock("test_reboot_clock");
     SimpleTimer::setPlatformClock(&clock);
     std::vector<cli::DeviceInstance> devices{cli::DeviceFactory::createDevice(0, true)};
@@ -1155,11 +1157,80 @@ inline void cliCommandRebootEntersAwaitBand() {
     int selected = 0;
     cli::Renderer renderer;
     EXPECT_EQ(cli::CommandProcessor().execute("reboot", devices, selected, renderer).message,
-              "Rebooted 0010 -> AwaitBand");
+              "Rebooted 0010 -> PinEntry");
     EXPECT_EQ(device.pdn->getActiveApp(), device.playerFetchApp);
-    EXPECT_EQ(device.getCurrentState()->getStateId(), PlayerFetchStateId::AWAIT_BAND);
+    EXPECT_EQ(device.getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
     EXPECT_FALSE(device.player->hasRegistrationProfile());
     EXPECT_TRUE(device.stateHistory.empty());
     cli::DeviceFactory::destroyDevice(device);
     SimpleTimer::setPlatformClock(nullptr);
+}
+
+class UnpluggedPinTests : public testing::Test {
+public:
+    /** Mounts the same registration entry as firmware, with no FDN or second PDN. */
+    void SetUp() override {
+        SimpleTimer::setPlatformClock(&clock);
+        devices.push_back(cli::DeviceFactory::createDevice(0, true));
+        device().player->clearUserID();
+        device().pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID));
+        ASSERT_EQ(state(), PlayerFetchStateId::PIN_ENTRY);
+        EXPECT_FALSE(device().playerProvider->hasPlayer());
+        EXPECT_TRUE(device().player->getServerPlayerId().isZero());
+        expectNoCable();
+    }
+
+    /** Cleans up the device and restores the shared timer. */
+    void TearDown() override {
+        cli::DeviceFactory::destroyDevice(device());
+        SimpleTimer::setPlatformClock(nullptr);
+    }
+
+    /** Drives the same button callbacks as the simulator's press commands. */
+    void enterPin(const char* pin) {
+        for (const char* digit = pin; *digit != '\0'; ++digit) {
+            for (int press = 0; press < *digit - '0'; ++press) {
+                device().primaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+                step();
+            }
+            device().secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+            step();
+        }
+    }
+
+    /** Advances native time and performs one normal simulator tick. */
+    void step(unsigned long milliseconds = 20) {
+        clock.now += milliseconds;
+        cli::advanceSimulation(devices);
+    }
+
+    /** Checks that no device is connected on any jack. */
+    void expectNoCable() {
+        RemoteDeviceCoordinator* remoteDeviceCoordinator =
+        device().pdn->getRemoteDeviceCoordinator();
+        for (SerialIdentifier jack : RemoteDeviceCoordinator::HELLO_JACKS) {
+            EXPECT_NE(remoteDeviceCoordinator->getJackStatus(jack), JackStatus::CONNECTED);
+        }
+    }
+
+    /** @return the active state's ID. */
+    int state() { return device().getCurrentState()->getStateId(); }
+    /** @return the only PDN in the simulator. */
+    cli::DeviceInstance& device() { return devices.front(); }
+
+    SteppedClock clock;
+    std::vector<cli::DeviceInstance> devices;
+};
+
+/** Encodes the synthetic service's UUID and display name in the real wire format. */
+inline std::string encodePinLookupResponse(const UUIDBytes& playerId, const char* name) {
+    pb_byte_t bytes[64];
+    pb_ostream_t stream = pb_ostream_from_buffer(bytes, sizeof(bytes));
+    if (!pb_encode_tag(&stream, PB_WT_STRING, alleycat_device_DevicePlayerResponse_id_tag) ||
+        !pb_encode_string(&stream, playerId.bytes, UUIDBytes::SIZE) ||
+        !pb_encode_tag(&stream, PB_WT_STRING, alleycat_device_DevicePlayerResponse_name_tag) ||
+        !pb_encode_string(&stream, reinterpret_cast<const pb_byte_t*>(name), std::strlen(name))) {
+        return {};
+    }
+    return std::string(reinterpret_cast<const char*>(bytes), stream.bytes_written);
 }

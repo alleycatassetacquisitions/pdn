@@ -21,9 +21,9 @@
 #include "utils/simple-timer.hpp"
 
 // Without this mbedTLS ignores certificate dates, and the SNTP clock hold
-// below guards nothing; sdkconfig.defaults.fdn sets it.
+// below guards nothing.
 #if !CONFIG_MBEDTLS_HAVE_TIME_DATE
-#error "CONFIG_MBEDTLS_HAVE_TIME_DATE is off: the FDN would accept expired certificates"
+#error "CONFIG_MBEDTLS_HAVE_TIME_DATE is off: the HTTP client would accept expired certificates"
 #endif
 
 // Forward declaration for the event handler
@@ -101,7 +101,7 @@ public:
     }
 
     void exec() override {
-        if (!wifiConnected && !wifiGivenUp) {
+        if (!wifiConnected && !wifiGivenUp && connectionAttemptTimer.isRunning()) {
             checkWifiConnection();
         } else if (wifiConnected && !httpClientInitialized) {
             httpClientInitialized = initializeHttpClient();
@@ -180,6 +180,7 @@ public:
 
         // Start WiFi connection
         startWifiConnection();
+        connectionAttemptTimer.setTimer(WIFI_CONNECTION_TIMEOUT_MS);
 
         // Wait for connection with timeout
         int attempts = 0;
@@ -192,6 +193,7 @@ public:
         if (isStationConnected()) {
             wifiConnected = true;
             wifiGivenUp = false;
+            connectionAttemptTimer.invalidate();
             startClockSync();
             channel = stationChannel();
             LOG_I(HTTP_TAG, "WiFi connected, IP: %s, Channel: %d",

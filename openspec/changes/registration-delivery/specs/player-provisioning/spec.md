@@ -21,20 +21,26 @@ When a band is tapped at an FDN while the jack of a Connected unprovisioned PDN 
 - **WHEN** the server responds with a player or affiliation UUID whose length is not 16 bytes or whose 16 bytes are all zero
 - **THEN** the codec rejects the response as undecodable and no profile is delivered to the PDN
 
-### Requirement: Unprovisioned PDN state and prohibition of offline or PDN Wi-Fi registration
+### Requirement: PDN sign-in options
 
-An unprovisioned PDN SHALL wait for registration without using Wi-Fi or offering offline registration:
+An unprovisioned PDN SHALL make ordinary PIN sign-in available without an FDN:
 
 - On boot, a PDN SHALL initialize with no registered profile and a nil 16-byte player UUID (never generating a random player ID at boot that could masquerade as a provisioned profile). After the boot splash hold, an unprovisioned PDN SHALL remain in the provisioning app until registered or a role is chosen.
-- A PDN SHALL NOT enable Wi-Fi station mode, SHALL NOT issue HTTP player-lookup requests directly, and a release build SHALL NOT offer offline registration. The PDN's first provisioning screen SHALL be the band waiting screen (PDN waiting screens); players type no PIN. Releasing and holding the primary button for `5000 ms` on it SHALL lead to role selection with the build's identity and no record key: a test build applies its MAC test identity (Test-only registration), a release build keeps the nil player UUID as "Demo", so its matches are practice matches, played but not stored (`quickdraw-match`).
+- The PDN SHALL start on PIN entry. An ordinary PIN SHALL trigger a verified HTTPS `GET /device/players/by-pin/{pin}` using the PDN's own Wi-Fi. A valid protobuf response with a non-nil player UUID SHALL install the returned profile without a record key and lead to Welcome, then the hub. A missing player, invalid response, timeout, or transport error SHALL show a failure and return to PIN entry with no registered profile. The PDN SHALL give the radio back to ESP-NOW when the lookup ends.
+- Holding the primary button on PIN entry SHALL open the optional wristband waiting screen, where a secondary tap returns to PIN entry. The cabled desk still requires both its profile and record key.
+- `0000` on PIN entry or holding the primary button for `5000 ms` on the wristband screen SHALL open the role picker without a lookup. No record key is installed: a test build applies its MAC test identity (Test-only registration), while a release build keeps the nil player UUID as "Demo", so its matches are practice matches, played but not stored (`quickdraw-match`).
 - While waiting on the provisioning screen, the PDN SHALL remain eligible to receive peer-to-peer firmware distribution images and SHALL start seeding its running firmware image when the secondary button is released and held for `5000 ms` (`firmware-distribution`).
 
-#### Scenario: Unprovisioned PDN waits for FDN without Wi-Fi or offline fallback
-- **WHEN** a release-build PDN boots with no provisioned profile and no FDN connected
-- **THEN** the PDN has a nil player UUID, stays in the provisioning app on the band waiting screen with the peer-to-peer radio enabled, and never offers offline registration or looks a player up itself
+#### Scenario: Ordinary PIN works without an FDN
+- **WHEN** a PDN boots with no profile and no FDN connected and the player enters an ordinary PIN recognized by the service
+- **THEN** the PDN shows Welcome and enters the hub with the server's player profile, no record key and ESP-NOW enabled
 
-#### Scenario: Any PIN leads to role selection
-- **WHEN** a user releases and holds the primary button for `5000 ms` on the band waiting screen, which takes no PIN
+#### Scenario: Unknown PIN does not register
+- **WHEN** the player enters an ordinary PIN that the service does not recognize
+- **THEN** the PDN returns to PIN entry unregistered, not to the role picker
+
+#### Scenario: Demo is selected separately
+- **WHEN** the player enters `0000` or holds the primary button for `5000 ms` on the wristband screen
 - **THEN** the PDN shows role selection, and confirming a role applies the build's identity with no record key, shows `"Welcome"` and the player's name for `5000 ms`, and enters the hub
 
 #### Scenario: Holding secondary button for 5 seconds on provisioning screen starts firmware seeding
@@ -163,13 +169,18 @@ The band waiting screen SHALL show `"Tap band"` / `"at FDN"` while an FDN Connec
 - **THEN** the PDN displays `"Please"` / `"wait"` with the cable still seated
 
 #### Scenario: PDN with no FDN waits
-- **WHEN** no FDN is Connected on either of an unprovisioned PDN's jacks
+- **WHEN** the player selects the wristband screen and no FDN is Connected on either PDN jack
 - **THEN** the PDN displays `"Please"` / `"wait"`
 
 ### Requirement: Random seed from the registered player
 
-When a PDN applies a profile delivered by an FDN, it SHALL seed its random number generator from that profile's player UUID, the same on any PDN, before the welcome screen is shown. The demo path SHALL leave the default seed.
+When a PDN applies a profile from a PIN lookup or the FDN desk, it SHALL seed its random number generator from that profile's player UUID, the same on any PDN, before the welcome screen is shown. The demo path SHALL leave the default seed.
 
 #### Scenario: Same player gives the same seed
 - **WHEN** two PDNs each apply a delivered profile with the same player UUID
 - **THEN** both seed their random number generators with the same value
+
+## RENAMED Requirements
+
+- FROM: `### Requirement: Unprovisioned PDN state and prohibition of offline or PDN Wi-Fi registration`
+- TO: `### Requirement: PDN sign-in options`

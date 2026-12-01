@@ -19,16 +19,30 @@ PlayerFetchApp::~PlayerFetchApp() {
 }
 
 void PlayerFetchApp::populateStateMap() {
+    FetchPinState* fetchPin = new FetchPinState(playerProvider);
+    PinEntryState* pinEntry = new PinEntryState(playerProvider, fetchPin);
     AwaitBandState* awaitBand = new AwaitBandState(remoteDeviceCoordinator, playerProvider,
                                                    bandRegistration, firmwareUpdateManager);
     FetchUserState* fetchUser = new FetchUserState(playerProvider, bandRegistration);
     ChooseTeamState* chooseTeam = new ChooseTeamState(playerProvider, testIdentity);
     PlayerFetchWelcome* welcome = new PlayerFetchWelcome(playerProvider);
 
+    pinEntry->addTransition(
+    new StateTransition([pinEntry]() { return pinEntry->transitionToFetchPin(); }, fetchPin));
+    pinEntry->addTransition(
+    new StateTransition([pinEntry]() { return pinEntry->transitionToAwaitBand(); }, awaitBand));
+    pinEntry->addTransition(
+    new StateTransition([pinEntry]() { return pinEntry->transitionToChooseTeam(); }, chooseTeam));
+    fetchPin->addTransition(
+    new StateTransition([fetchPin]() { return fetchPin->transitionToWelcome(); }, welcome));
+    fetchPin->addTransition(
+    new StateTransition([fetchPin]() { return fetchPin->transitionToPinEntry(); }, pinEntry));
     awaitBand->addTransition(
     new StateTransition([awaitBand]() { return awaitBand->transitionToFetchUser(); }, fetchUser));
     awaitBand->addTransition(
     new StateTransition([awaitBand]() { return awaitBand->transitionToChooseTeam(); }, chooseTeam));
+    awaitBand->addTransition(
+    new StateTransition([awaitBand]() { return awaitBand->transitionToPinEntry(); }, pinEntry));
     fetchUser->addTransition(
     new StateTransition([fetchUser]() { return fetchUser->transitionToWelcome(); }, welcome));
     fetchUser->addTransition(
@@ -41,6 +55,8 @@ void PlayerFetchApp::populateStateMap() {
     welcome->addAppTransition([welcome]() { return welcome->transitionToAwaken(); },
                               StateId(HUB_APP_ID));
 
+    stateMap.push_back(pinEntry);
+    stateMap.push_back(fetchPin);
     stateMap.push_back(awaitBand);
     stateMap.push_back(fetchUser);
     stateMap.push_back(chooseTeam);
@@ -49,10 +65,12 @@ void PlayerFetchApp::populateStateMap() {
     if (firmwareUpdateManager != nullptr) {
         FirmwareUpdate* firmwareUpdate =
         new FirmwareUpdate(PlayerFetchStateId::FIRMWARE_UPDATE, firmwareUpdateManager);
+        pinEntry->addTransition(new StateTransition(
+        [pinEntry]() { return pinEntry->transitionToFirmwareUpdate(); }, firmwareUpdate));
         awaitBand->addTransition(new StateTransition(
         [awaitBand]() { return awaitBand->transitionToFirmwareUpdate(); }, firmwareUpdate));
         firmwareUpdate->addTransition(new StateTransition(
-        [firmwareUpdate]() { return firmwareUpdate->transitionToHost(); }, awaitBand));
+        [firmwareUpdate]() { return firmwareUpdate->transitionToHost(); }, pinEntry));
         stateMap.push_back(firmwareUpdate);
     }
 }

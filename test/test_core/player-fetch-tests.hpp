@@ -107,16 +107,25 @@ inline void chooseTeamDemoKeepsNilPlayerId(PlayerFetchTestSuite* suite) {
     EXPECT_FALSE(chooseTeam.transitionToWelcome());
 }
 
-inline void awaitBandAndFirmwareUpdateLeadToEachOther(PlayerFetchTestSuite* suite) {
+inline void pinEntryHoldStartsFirmwareUpdateAndReturnsToPinEntry(PlayerFetchTestSuite* suite) {
     FakeFirmwareStore store;
     FirmwareUpdateManager manager(suite->device.mockPeerComms, &store);
+    suite->device.firmwareUpdateManager = &manager;
     PlayerFetchApp app(&manager, &suite->playerProvider, &suite->bandRegistration,
                        suite->device.getRemoteDeviceCoordinator(), false);
-    app.populateStateMap();
-    ASSERT_EQ(app.getStateMap().size(), 5u);
-    State* awaitBand = app.getStateMap()[0];
-    EXPECT_EQ(awaitBand->getTransitions()[2]->getNextState(), app.getStateMap()[4]);
-    EXPECT_EQ(app.getStateMap()[4]->getTransitions()[0]->getNextState(), awaitBand);
+    suite->device.loadAppConfig({{StateId(PLAYER_FETCH_APP_ID), &app}},
+                                StateId(PLAYER_FETCH_APP_ID));
+    suite->fakeClock->advance(PLAYER_FETCH_FIRMWARE_HOLD_MS);
+    ON_CALL(*suite->device.mockSecondaryButton, longPressedMillis())
+    .WillByDefault(Return(PLAYER_FETCH_FIRMWARE_HOLD_MS));
+    suite->device.loop();
+    EXPECT_EQ(app.getCurrentState()->getStateId(), PlayerFetchStateId::FIRMWARE_UPDATE);
+
+    // With no readable running image, there is nothing to seed.
+    suite->device.loop();
+    EXPECT_EQ(app.getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+    suite->device.loadAppConfig({}, StateId(-1));
+    suite->device.firmwareUpdateManager = nullptr;
 }
 
 inline void welcomeShowsPlayerNameThenHandsOff(PlayerFetchTestSuite* suite) {

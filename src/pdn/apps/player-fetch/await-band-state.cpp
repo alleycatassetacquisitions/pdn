@@ -29,6 +29,9 @@ void AwaitBandState::onStateMounted(PDN* pdn) {
     bandRegistration->open();
     // A hold seen in a later loop yields to the attempt; see onStateLoop.
     bandRegistration->setOnPieceTaken([this]() { transitionToFetchUserState = true; });
+    pdn->getSecondaryButton()->setButtonPress(
+    [](void* context) { static_cast<AwaitBandState*>(context)->transitionToPinEntryState = true; },
+    this, ButtonInteraction::CLICK);
     sinceMount.setTimer(0);
     if (firmwareUpdateManager != nullptr) {
         firmwareUpdateManager->setEligible(true);
@@ -58,12 +61,14 @@ void AwaitBandState::onStateDismounted(PDN* pdn) {
     if (!transitionToFetchUserState) {
         bandRegistration->close(false);
     }
+    pdn->getSecondaryButton()->removeButtonCallbacks();
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     turnIsOpenByJack.fill(false);
     displayIsDirty = false;
     transitionToFetchUserState = false;
     transitionToChooseTeamState = false;
     transitionToFirmwareUpdateState = false;
+    transitionToPinEntryState = false;
     if (firmwareUpdateManager != nullptr) {
         firmwareUpdateManager->setEligible(false);
     }
@@ -74,6 +79,8 @@ bool AwaitBandState::transitionToFetchUser() const { return transitionToFetchUse
 bool AwaitBandState::transitionToChooseTeam() const { return transitionToChooseTeamState; }
 
 bool AwaitBandState::transitionToFirmwareUpdate() const { return transitionToFirmwareUpdateState; }
+
+bool AwaitBandState::transitionToPinEntry() const { return transitionToPinEntryState; }
 
 bool AwaitBandState::isPrimaryRequired() { return false; }
 
@@ -108,5 +115,6 @@ void AwaitBandState::renderWaitingScreen(PDN* pdn) const {
     } else {
         pdn->getDisplay()->drawText("Please", 28, 26)->drawText("wait", 40, 42);
     }
+    pdn->getDisplay()->drawText("2: PIN entry", 16, 60);
     pdn->getDisplay()->render();
 }

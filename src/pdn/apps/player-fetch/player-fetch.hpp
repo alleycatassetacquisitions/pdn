@@ -8,7 +8,7 @@
 
 class FirmwareUpdateManager;
 
-/** Registration app: band waiting screen, registration, demo path and firmware update. */
+/** Registration app: PIN lookup, optional wristband desk, Demo and firmware update. */
 class PlayerFetchApp : public StateMachine {
 public:
     /** @p firmwareUpdateManager may be null to skip the hold-to-update state. */

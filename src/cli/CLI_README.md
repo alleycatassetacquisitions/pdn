@@ -49,6 +49,14 @@ Type commands at the prompt and press Enter:
 | `peer <src> <dst> <type> [hex]` | Send ESP-NOW packet between devices |
 | `inject <dst> <type> [hex]` | Inject ESP-NOW packet from external source |
 | `state` | Show all device states |
+| `reboot [dev]` | Clear the player's session and start at PIN entry |
+
+The simulator normally starts in the Hub with test identities for quick
+gameplay. After `reboot`, tap primary to change a digit and secondary to enter
+it. `0000` opens the Demo role picker; `longpress [dev]` selects the optional
+wristband screen, where tapping secondary returns to PIN entry. Ordinary PIN
+lookup uses the simulated HTTP driver, not a live service. Without a simulated
+server response configured, ordinary PINs are not recognized.
 
 ## UI Panel
 

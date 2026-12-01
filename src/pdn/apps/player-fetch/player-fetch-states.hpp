@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <string>
 
 #include "apps/player-fetch/band-registration.hpp"
 #include "device/pdn.hpp"
@@ -13,10 +14,12 @@
 class FirmwareUpdateManager;
 
 namespace PlayerFetchStateId {
-constexpr int AWAIT_BAND = 0;
+constexpr int PIN_ENTRY = 0;
 constexpr int FETCH_USER = 1;
 constexpr int CHOOSE_TEAM = 2;
+constexpr int AWAIT_BAND = 3;
 constexpr int WELCOME = 4;
+constexpr int FETCH_PIN = 5;
 constexpr int FIRMWARE_UPDATE = 31;
 }  // namespace PlayerFetchStateId
 
@@ -24,6 +27,73 @@ constexpr unsigned long PLAYER_FETCH_FIRMWARE_HOLD_MS = 5000;
 constexpr unsigned long PLAYER_FETCH_DEMO_HOLD_MS = 5000;
 constexpr int FETCH_FAILURE_PAGE_TIMEOUT_MS = 3000;
 constexpr int WELCOME_MESSAGE_TIMEOUT_MS = 5000;
+
+class FetchPinState : public TypedState<PDN> {
+public:
+    /** Looks up an ordinary PIN over HTTPS without contacting the desk. */
+    explicit FetchPinState(PlayerProvider* playerProvider);
+
+    /** Stores the submitted PIN until the lookup state mounts. */
+    void setPin(const char* pin);
+    /** @copydoc TypedState::onStateMounted */
+    void onStateMounted(PDN* pdn) override;
+    /** @copydoc TypedState::onStateLoop */
+    void onStateLoop(PDN* pdn) override;
+    /** @copydoc TypedState::onStateDismounted */
+    void onStateDismounted(PDN* pdn) override;
+    /** @return true when a decoded server profile has been applied. */
+    bool transitionToWelcome() const;
+    /** @return true once the failure page has been shown. */
+    bool transitionToPinEntry() const;
+
+private:
+    PlayerProvider* playerProvider = nullptr;
+    std::string pin;
+    Player foundPlayer;
+    SimpleTimer fetchTimer;
+    SimpleTimer failurePageTimer;
+    bool profileDecoded = false;
+    bool transitionToWelcomeState = false;
+    bool transitionToPinEntryState = false;
+};
+
+class PinEntryState : public TypedState<PDN> {
+public:
+    /** Default sign-in screen; sends ordinary PINs to @p fetchPin. */
+    PinEntryState(PlayerProvider* playerProvider, FetchPinState* fetchPin);
+
+    /** @copydoc TypedState::onStateMounted */
+    void onStateMounted(PDN* pdn) override;
+    /** @copydoc TypedState::onStateLoop */
+    void onStateLoop(PDN* pdn) override;
+    /** @copydoc TypedState::onStateDismounted */
+    void onStateDismounted(PDN* pdn) override;
+    /** @return true when a non-demo PIN is submitted. */
+    bool transitionToFetchPin() const;
+    /** @return true when the player chooses the wristband desk. */
+    bool transitionToAwaitBand() const;
+    /** @return true when the player enters 0000 for Demo. */
+    bool transitionToChooseTeam() const;
+    /** @return true when the secondary-button firmware hold completed. */
+    bool transitionToFirmwareUpdate() const;
+
+private:
+    void render(PDN* pdn) const;
+    void submitDigit();
+
+    PlayerProvider* playerProvider = nullptr;
+    FetchPinState* fetchPin = nullptr;
+    SimpleTimer mountedTimer;
+    static constexpr size_t DIGIT_COUNT = 4;
+    std::array<char, DIGIT_COUNT + 1> pin{};
+    size_t digitIndex = 0;
+    int digit = 0;
+    bool displayIsDirty = false;
+    bool transitionToFetchPinState = false;
+    bool transitionToAwaitBandState = false;
+    bool transitionToChooseTeamState = false;
+    bool transitionToFirmwareUpdateState = false;
+};
 
 class AwaitBandState : public ConnectState<PDN> {
 public:
@@ -50,6 +120,8 @@ public:
     bool transitionToChooseTeam() const;
     /** @return true when the secondary-button firmware hold completed. */
     bool transitionToFirmwareUpdate() const;
+    /** @return true when the player leaves desk registration for PIN entry. */
+    bool transitionToPinEntry() const;
 
 protected:
     bool isPrimaryRequired() override;
@@ -70,6 +142,7 @@ private:
     bool transitionToFetchUserState = false;
     bool transitionToChooseTeamState = false;
     bool transitionToFirmwareUpdateState = false;
+    bool transitionToPinEntryState = false;
 };
 
 /**

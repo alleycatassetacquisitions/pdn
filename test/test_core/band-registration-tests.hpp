@@ -79,11 +79,11 @@ public:
         ON_CALL(*display, drawButton(_, _, _)).WillByDefault(Return(display));
         ON_CALL(*display, renderGlyph(_, _, _)).WillByDefault(Return(display));
         ON_CALL(*display, drawImage(_)).WillByDefault(Return(display));
-        ON_CALL(*pdn.mockPrimaryButton, setButtonPress(_, _, _))
-        .WillByDefault(
-        testing::Invoke([this](parameterizedCallbackFunction fn, void* ctx, ButtonInteraction) {
-            primaryPress = fn;
-            primaryCtx = ctx;
+        ON_CALL(*pdn.mockPrimaryButton, setButtonPress(_, _, ButtonInteraction::LONG_PRESS))
+        .WillByDefault(testing::Invoke(
+        [this](parameterizedCallbackFunction fn, void* ctx, ButtonInteraction) {
+            primaryHold = fn;
+            primaryHoldContext = ctx;
         }));
         ON_CALL(*pdn.mockSecondaryButton, setButtonPress(_, _, _))
         .WillByDefault(
@@ -118,6 +118,11 @@ public:
         AppConfig apps;
         apps[StateId(PLAYER_FETCH_APP_ID)] = app;
         pdn.loadAppConfig(apps, StateId(PLAYER_FETCH_APP_ID));
+        ASSERT_EQ(pdnState(), PlayerFetchStateId::PIN_ENTRY);
+        ASSERT_NE(primaryHold, nullptr);
+        primaryHold(primaryHoldContext);
+        pdn.loop();
+        ASSERT_EQ(pdnState(), PlayerFetchStateId::AWAIT_BAND);
     }
 
     /** Dismounts the app, then frees what borrows the coordinators. */
@@ -318,8 +323,8 @@ public:
     Radio fdnRadio;
     std::vector<HttpRequest> requests;
     std::vector<std::string> screen;
-    parameterizedCallbackFunction primaryPress = nullptr;
-    void* primaryCtx = nullptr;
+    parameterizedCallbackFunction primaryHold = nullptr;
+    void* primaryHoldContext = nullptr;
     parameterizedCallbackFunction secondaryPress = nullptr;
     void* secondaryCtx = nullptr;
     FakePlatformClock clock;
@@ -587,7 +592,7 @@ inline void bandRegistrationLateProfileAfterApplyIsIgnored(BandRegistrationTests
     EXPECT_STREQ(suite->playerProvider.getPlayer()->getServerPlayerName(), "Alex");
     EXPECT_TRUE(suite->holdsKeyOf(0xA5));
 
-    // Shown again (as the CLI reboot does), the waiting screen starts unregistered.
+    // Shown again, the waiting screen starts unregistered.
     suite->pdn.setActiveApp(StateId(PLAYER_FETCH_APP_ID), StateId(PlayerFetchStateId::AWAIT_BAND));
     suite->step();
     EXPECT_FALSE(suite->playerProvider.hasPlayer());

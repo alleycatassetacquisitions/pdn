@@ -13,6 +13,7 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #include "device/drivers/esp32-s3/esp32-s3-haptics-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-serial-driver.hpp"
 #include "device/drivers/esp32-s3/esp-now-driver.hpp"
+#include "device/drivers/esp32-s3/esp32-s3-http-client-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1306-u8g2-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-firmware-store.hpp"
@@ -105,6 +106,8 @@ static void setup() {
     serialInDriver = new Esp32s3SerialIn(SERIAL_IN_DRIVER_NAME, RXt, RXr);
 
     peerCommsDriver = EspNowDriver::CreateEspNowManager(PEER_COMMS_DRIVER_NAME);
+    static WifiConfig wifiConfig(WIFI_SSID, WIFI_PASSWORD, BASE_URL, NTP_SERVER);
+    Esp32S3HttpClient* httpClientDriver = new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, &wifiConfig);
     storageDriver =
     new Esp32S3PrefsDriver(STORAGE_DRIVER_NAME, {MATCH_RING_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE});
 
@@ -118,6 +121,7 @@ static void setup() {
     {SERIAL_OUT_DRIVER_NAME, serialOutDriver},
     {SERIAL_IN_DRIVER_NAME, serialInDriver},
     {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
+    {HTTP_CLIENT_DRIVER_NAME, httpClientDriver},
     {PLATFORM_CLOCK_DRIVER_NAME, clockDriver},
     {LOGGER_DRIVER_NAME, loggerDriver},
     {STORAGE_DRIVER_NAME, storageDriver},
