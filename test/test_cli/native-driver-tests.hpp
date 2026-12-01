@@ -968,6 +968,7 @@ public:
 /** Drives the CLI's default registration graph after a simulated reboot. */
 class FreshPinTest : public testing::Test {
 public:
+    /** Creates one uncabled PDN with the simulator's player service. */
     void SetUp() override {
         logger.setSuppressOutput(true);
         g_logger = &logger;
@@ -976,6 +977,7 @@ public:
         cli::MockHttpServer::getInstance().clearHistory();
     }
 
+    /** Clears the mock service and broker state between cases. */
     void TearDown() override {
         NativePeerBroker::getInstance().deliverPackets();
         cli::DeviceFactory::destroyDevice(devices.front());
@@ -984,6 +986,7 @@ public:
         g_logger = nullptr;
     }
 
+    /** Re-enters registration and checks that the previous identity is gone. */
     void reboot() {
         int selected = 0;
         cli::CommandProcessor processor;
@@ -995,6 +998,7 @@ public:
         ASSERT_TRUE(device().player->getServerPlayerId().isZero());
     }
 
+    /** Enters PIN digits using the native button callbacks. */
     void enterPin(const char* digits) {
         for (; *digits != '\0'; ++digits) {
             for (int presses = 0; presses < *digits - '0'; ++presses) {
@@ -1005,11 +1009,13 @@ public:
         }
     }
 
+    /** Advances simulated time and runs a device tick. */
     void tick() {
         clock.now += 50;
         cli::advanceSimulation(devices);
     }
 
+    /** @return The single PDN, with no desk or cable connected. */
     cli::DeviceInstance& device() { return devices.front(); }
 
 private:
