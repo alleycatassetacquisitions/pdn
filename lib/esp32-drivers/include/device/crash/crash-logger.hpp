@@ -14,10 +14,7 @@
 #include <ArduinoJson.h>
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
 #include "device/crash/crash-record.hpp"
-#include "device/wireless-manager.hpp"
-#include "wireless/record-source.hpp"
-#include "utils/simple-timer.hpp"
-#include "alleycat-server/crash-api.hpp"
+#include "utils/record-ring.hpp"
 
 #ifndef FIRMWARE_COMMIT_HASH
 #define FIRMWARE_COMMIT_HASH "unknown"
@@ -30,23 +27,14 @@ inline constexpr const char CRASH_LOG_NAMESPACE[] = "crashlog";
 inline constexpr const char CRASH_LOG_SERIAL_COMMAND[] = "CRASHLOG";
 
 /**
- * Captures and persists crash records across reboots, then reports them.
- * Register CRASH_LOG_NAMESPACE on the shared Esp32S3PrefsDriver; call capture() after
- * storage is initialized and poll serial in loop(). An FDN uploads its own records
- * over HTTP with transmitPending(); a PDN hands this object to its record relay,
- * which sends the pending records to an FDN through the RecordSource calls.
+ * Captures and persists crash records across reboots. Register
+ * CRASH_LOG_NAMESPACE on the shared preferences driver, call capture() after
+ * storage is initialized, and poll serial in loop() to support USB dumps.
  */
-class CrashLogger : public RecordSource<CrashRecordTraits> {
+class CrashLogger {
 public:
-    /** Capture still works before the radio is up; @p wirelessManager serves only the HTTP upload.
-     */
-    explicit CrashLogger(Esp32S3PrefsDriver* prefsDriver, WirelessManager* wirelessManager)
-        : prefsDriver(prefsDriver)
-        , wirelessManager(wirelessManager)
-        , hasCaptured(false)
-        , serialCommandLength(0) {
-        serialCommandBuffer[0] = '\0';
-    }
+    /** Uses the already initialized shared preferences driver. */
+    explicit CrashLogger(Esp32S3PrefsDriver* prefsDriver) : prefsDriver(prefsDriver) {}
 
     /** Call first in setup(): returns the uptime the last boot noted, and clears it. */
     static uint32_t takeCrashedBootUptime();
@@ -85,7 +73,7 @@ public:
         // note pointing at the crashed task or skipped that task's TCB, and a fake PC
         // with an invalid cause when the crashed task's stack was unusable.
         if (hadCoreDumpSummary && summary.exc_task[0] != '\0' &&
-            summary.ex_info.exc_cause != CORE_DUMP_INVALID_CAUSE) {
+            summary.ex_info.exc_cause != CRASH_PACKET_NO_EXCEPTION_CAUSE) {
             CoreDumpDetails& details = rec.coreDumpDetails.emplace();
             details.programCounter = summary.exc_pc;
             // A task watchdog panic hands the core dump the running task's interrupt
@@ -107,71 +95,33 @@ public:
         eraseCoreDumpAfterCapture(hadCoreDumpSummary);
     }
 
-    /** True while a recorded crash has not been reported yet. */
-    bool hasPending() const {
-        return readSentSeq() < readCrashSeq();
-    }
-
     /**
-     * Writes the lowest crash record above the sent mark that the ring holds
-     * readably. An unreadable one is passed over without moving the mark.
+     * Writes the earliest readable crash above the local watermark as a
+     * CrashPacket. The watermark and, on failure, the outputs are unchanged.
      */
-    bool readLowestPending(uint32_t& recordNumber,
-                           uint8_t (&recordBytes)[CrashRecordTraits::RECORD_SIZE]) override {
-        CrashRecord rec{};
+    bool readLowestPending(uint32_t& recordNumber, uint8_t (&recordBytes)[sizeof(CrashPacket)]) const {
+        CrashRecord record{};
         if (!findLowestReadableRecord(
-            readSentSeq(), readCrashSeq(), MAX_CRASH_ENTRIES, highestUnreadableReported,
-            recordNumber, [this, &rec](uint32_t number) { return loadRecordByNumber(number, rec); },
-            [](uint32_t number) {
-                LOG_W(CRASH_LOG_TAG, "Crash #%lu cannot be read from the ring buffer",
-                      static_cast<unsigned long>(number));
-            })) {
+            readWatermark(), readCrashSeq(), MAX_CRASH_ENTRIES, recordNumber,
+            [this, &record](uint32_t number) { return loadRecordByNumber(number, record); })) {
             return false;
         }
-        const CrashPacket packet = toCrashPacket(rec);
+        const CrashPacket packet = toCrashPacket(record);
         memcpy(recordBytes, &packet, sizeof(packet));
         return true;
     }
 
-    /** Moves the sent mark up to @p recordNumber; never down, never past the newest record. */
-    bool advanceMark(uint32_t recordNumber) override {
-        const uint32_t sentSeq = readSentSeq();
-        const uint32_t advanced = advancedRecordMark(sentSeq, readCrashSeq(), recordNumber);
-        return advanced != sentSeq && writeSentSeq(advanced);
+    /** Advances the local watermark through @p recordNumber if it is pending. */
+    bool advanceMark(uint32_t recordNumber) {
+        if (recordNumber <= readWatermark() || recordNumber > readCrashSeq()) {
+            return false;
+        }
+        return writeUint32Pref(WATERMARK_KEY, recordNumber);
     }
 
-    /**
-     * Uploads every unreported record over HTTP; only the first call per boot
-     * does anything. A failed upload stays pending for the next boot.
-     */
-    void transmitPending() {
-        if (offeredThisBoot) return;
-        offeredThisBoot = true;
-        if (!hasPending()) return;
-        transmitHttp();
-    }
-
-    /**
-     * Call every loop() pass: returns the radio to ESP-NOW once the uploads end and
-     * no other HTTP request is queued, or after UPLOAD_TIMEOUT_MS.
-     */
-    void restoreEspNowAfterUploads() {
-        if (!uploadTimer.isRunning()) {
-            return;
-        }
-        if (wirelessManager->hasQueuedHttpRequests()) {
-            if (!uploadTimer.expired()) {
-                return;
-            }
-            LOG_W(CRASH_LOG_TAG, "Crash uploads timed out");
-        }
-        uploadTimer.invalidate();
-        wirelessManager->enablePeerCommsMode();
-    }
     /** Dumps every stored record to the USB monitor, for a device on a bench. */
     void flushToSerial() const {
         const uint32_t crashSeq = readCrashSeq();
-        const uint32_t sentSeq  = readSentSeq();
 
         usbMonitorWrite("\n=== CRASH LOG ===\n");
 
@@ -180,26 +130,17 @@ public:
             return;
         }
 
-        usbMonitorPrintf("Device crash count: %lu (%lu pending transmission)\n",
-                         static_cast<unsigned long>(crashSeq),
-                         static_cast<unsigned long>(crashSeq - sentSeq));
-
-        const uint32_t firstToShow = crashSeq > MAX_CRASH_ENTRIES
-            ? crashSeq - MAX_CRASH_ENTRIES + 1
-            : 1;
-
-        for (uint32_t n = firstToShow; n <= crashSeq; n++) {
+        usbMonitorPrintf("Device crash count: %lu\n", static_cast<unsigned long>(crashSeq));
+        for (uint32_t n = oldestRecordNumber(crashSeq, MAX_CRASH_ENTRIES);
+             n != 0 && n <= crashSeq; ++n) {
             CrashRecord rec{};
             if (!loadRecordByNumber(n, rec)) {
                 usbMonitorPrintf("[#%lu] <not retained in ring buffer>\n", static_cast<unsigned long>(n));
                 continue;
             }
 
-            const char* status = (n <= sentSeq) ? "sent   " : "pending";
-
-            usbMonitorPrintf("[#%lu][%s] reason=%-2u %-12s | ts=%ums | %s | commit=%s\n",
+            usbMonitorPrintf("[#%lu] reason=%-2u %-12s | ts=%ums | %s | commit=%s\n",
                              static_cast<unsigned long>(rec.crashNumber),
-                             status,
                              rec.resetReason,
                              resetReasonName(rec.resetReason),
                              rec.timestamp,
@@ -335,16 +276,9 @@ private:
         trimSerialCommandBuffer(serialCommandBuffer, serialCommandLength);
     }
 
-    // IDF's COREDUMP_INVALID_CAUSE_VALUE, which espcoredump does not export.
-    static constexpr uint32_t CORE_DUMP_INVALID_CAUSE = 0xFFFF;
-    static constexpr const char* SEQ_KEY     = "seq";
-    static constexpr const char* SENT_SEQ_KEY = "sentSeq";
-    bool offeredThisBoot = false;
-    // Each unreadable record is logged once per boot, not on every beacon.
-    uint32_t highestUnreadableReported = 0;
-    SimpleTimer uploadTimer;
-    // With no AP in range, a queued HTTP request never fails.
-    static constexpr unsigned long UPLOAD_TIMEOUT_MS = 15000;
+    static constexpr const char* SEQ_KEY = "seq";
+    // Reuse the watermark persisted by firmware that tracked sent crashes.
+    static constexpr const char* WATERMARK_KEY = "sentSeq";
 
     /**
      * Panics often reboot as ESP_RST_SW; capture when a core dump exists or the
@@ -369,11 +303,9 @@ private:
 
     uint32_t readCrashSeq() const { return readUint32Pref(SEQ_KEY); }
 
-    uint32_t readSentSeq() const { return readUint32Pref(SENT_SEQ_KEY); }
+    uint32_t readWatermark() const { return readUint32Pref(WATERMARK_KEY); }
 
     void writeCrashSeq(uint32_t value) { writeUint32Pref(SEQ_KEY, value); }
-
-    bool writeSentSeq(uint32_t value) { return writeUint32Pref(SENT_SEQ_KEY, value); }
 
     uint32_t readUint32Pref(const char* key) const {
         std::string s = prefsDriver->read(CRASH_LOG_NAMESPACE, std::string(key), "0");
@@ -464,55 +396,16 @@ private:
         }
     }
 
-    void transmitHttp() {
-        if (!wirelessManager) return;
-        uploadTimer.setTimer(UPLOAD_TIMEOUT_MS);
-        uploadFrom(readSentSeq() + 1);
-    }
-
-    // One at a time, since sentSeq is a high-water mark.
-    void uploadFrom(uint32_t first) {
-        const uint32_t crashSeq = readCrashSeq();
-        uint8_t* mac = wirelessManager->getMacAddress();
-
-        for (uint32_t n = first; n <= crashSeq; n++) {
-            CrashRecord rec{};
-            if (!loadRecordByNumber(n, rec)) {
-                LOG_W(CRASH_LOG_TAG, "Crash #%lu not in ring buffer — skipping",
-                      static_cast<unsigned long>(n));
-                writeSentSeq(n);
-                continue;
-            }
-
-            CrashApi::uploadCrash(
-                wirelessManager,
-                rec,
-                mac,
-                [this, n](const std::string&) {
-                    LOG_I(CRASH_LOG_TAG, "Uploaded crash #%lu",
-                          static_cast<unsigned long>(n));
-                    writeSentSeq(n);
-                    uploadFrom(n + 1);
-                },
-                [n](const WirelessErrorInfo& err) {
-                    LOG_E(CRASH_LOG_TAG, "Failed to upload crash #%lu: %s — will retry on next boot",
-                          static_cast<unsigned long>(n), err.message.c_str());
-                });
-            return;
-        }
-    }
-
     static bool isCrashLogSerialCommand(const char* line) {
         if (line == nullptr) return false;
         return strcasecmp(line, CRASH_LOG_SERIAL_COMMAND) == 0;
     }
 
-    Esp32S3PrefsDriver* prefsDriver;
-    WirelessManager* wirelessManager;
-    bool hasCaptured;
+    Esp32S3PrefsDriver* prefsDriver = nullptr;
+    bool hasCaptured = false;
 
-    char   serialCommandBuffer[32];
-    size_t serialCommandLength;
+    char serialCommandBuffer[32] = {};
+    size_t serialCommandLength = 0;
 
     static const char* const CRASH_LOG_TAG;
 

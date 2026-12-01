@@ -181,12 +181,10 @@ static void setup() {
     // Register ESP-NOW packet handlers
     setupEspNow(remoteDebugManager, peerCommsDriver);
 
-    // The PDN's crash records go to an FDN through the record relay, not over HTTP.
-    crashLogger = new CrashLogger(storageDriver, pdn->getWirelessManager());
+    crashLogger = new CrashLogger(storageDriver);
     crashLogger->capture(crashedBootUptimeMs);
 
     gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
-    gameSession->setCrashRecordSource(crashLogger);
 
     GameContext gameContext = gameSession->getContext();
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(), pdn->getFirmwareUpdateManager(),
@@ -201,12 +199,7 @@ static void setup() {
         drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::LOGO_LEFT))->
         drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::STAMP))->
         render();
-    SimpleTimer splashTimer;
-    splashTimer.setTimer(SPLASH_HOLD_MS);
-    while (!splashTimer.expired()) {
-        httpClientDriver->exec();
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
+    vTaskDelay(pdMS_TO_TICKS(SPLASH_HOLD_MS));
 
     // Register the swappable state machines and boot into registration
     AppConfig apps = {
