@@ -53,7 +53,8 @@ public:
             HttpRequest request = std::move(requests.front());
             requests.pop();
             if (request.onError) {
-                request.onError({WirelessError::CONNECTION_FAILED, "Disconnected before an answer"});
+                request.onError(
+                {WirelessError::CONNECTION_FAILED, "Disconnected before an answer"});
             }
         }
     }

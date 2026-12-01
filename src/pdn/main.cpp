@@ -102,7 +102,8 @@ static void setup() {
     lightDriver = new WS2812BLedStripDriver(LIGHT_DRIVER_NAME, displayLightsPin, gripLightsPin,
                                            numDisplayLights, numGripLights);
     static WifiConfig wifiConfig(WIFI_SSID, WIFI_PASSWORD, BASE_URL, NTP_SERVER);
-    Esp32S3HttpClient* httpClientDriver = new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, &wifiConfig);
+    Esp32S3HttpClient* httpClientDriver =
+    new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, &wifiConfig);
     hapticsDriver = new Esp32S3HapticsDriver(HAPTICS_DRIVER_NAME, motorPin);
     serialOutDriver = new Esp32s3SerialOut(SERIAL_OUT_DRIVER_NAME, TXt, TXr);
     serialInDriver = new Esp32s3SerialIn(SERIAL_IN_DRIVER_NAME, RXt, RXr);

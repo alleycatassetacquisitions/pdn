@@ -80,8 +80,8 @@ public:
         ON_CALL(*display, renderGlyph(_, _, _)).WillByDefault(Return(display));
         ON_CALL(*display, drawImage(_)).WillByDefault(Return(display));
         ON_CALL(*pdn.mockPrimaryButton, setButtonPress(_, _, ButtonInteraction::LONG_PRESS))
-        .WillByDefault(testing::Invoke(
-        [this](parameterizedCallbackFunction fn, void* ctx, ButtonInteraction) {
+        .WillByDefault(
+        testing::Invoke([this](parameterizedCallbackFunction fn, void* ctx, ButtonInteraction) {
             primaryHold = fn;
             primaryHoldContext = ctx;
         }));

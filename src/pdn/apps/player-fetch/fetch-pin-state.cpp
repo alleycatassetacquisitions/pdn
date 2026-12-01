@@ -49,17 +49,17 @@ void FetchPinState::onStateLoop(PDN* pdn) {
     pdn->getWirelessManager()->enablePeerCommsMode();
     if (profileDecoded) {
         Player* player = playerProvider->getPlayer();
-        player->applyRegistrationProfile(foundPlayer.getServerPlayerId(),
-                                         foundPlayer.getServerPlayerName(),
-                                         foundPlayer.getRegistrationTeam(),
-                                         foundPlayer.getRegistrationAffiliations());
+        player->applyRegistrationProfile(
+        foundPlayer.getServerPlayerId(), foundPlayer.getServerPlayerName(),
+        foundPlayer.getRegistrationTeam(), foundPlayer.getRegistrationAffiliations());
         player->applyRngSeedFromServerPlayerId();
         transitionToWelcomeState = true;
         return;
     }
 
     failurePageTimer.setTimer(FETCH_FAILURE_PAGE_TIMEOUT_MS);
-    pdn->getDisplay()->invalidateScreen()
+    pdn->getDisplay()
+    ->invalidateScreen()
     ->setGlyphMode(FontMode::TEXT)
     ->drawText("PIN lookup", 12, 26)
     ->drawText("failed", 30, 42)

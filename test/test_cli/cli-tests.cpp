@@ -343,8 +343,8 @@ TEST_F(CliRoleCommandTestSuite, NoDevices) {
 TEST(CliCommandTest, RebootEntersPinEntry) { cliCommandRebootEntersPinEntry(); }
 
 TEST_F(UnpluggedPinTests, KnownPinInstallsServerIdentityAndReachesIdle) {
-    const UUIDBytes playerId{{0x28, 0xe7, 0xa2, 0x1e, 0xc2, 0x61, 0x4a, 0x59,
-                             0x9d, 0x7e, 0x8e, 0xbc, 0x22, 0xdb, 0xc3, 0x5f}};
+    const UUIDBytes playerId{{0x28, 0xe7, 0xa2, 0x1e, 0xc2, 0x61, 0x4a, 0x59, 0x9d, 0x7e, 0x8e,
+                              0xbc, 0x22, 0xdb, 0xc3, 0x5f}};
     const std::string response = encodePinLookupResponse(playerId, "Venue Player");
     ASSERT_FALSE(response.empty());
     int requestCount = 0;
@@ -369,7 +369,8 @@ TEST_F(UnpluggedPinTests, KnownPinInstallsServerIdentityAndReachesIdle) {
 
     step(WELCOME_MESSAGE_TIMEOUT_MS + 1);
     ASSERT_EQ(device().pdn->getActiveApp(), device().hubApp);
-    for (int tick = 0; tick < 40 && state() != IDLE; ++tick) step(101);
+    for (int tick = 0; tick < 40 && state() != IDLE; ++tick)
+        step(101);
     EXPECT_EQ(state(), IDLE);
     EXPECT_EQ(device().player->getServerPlayerId(), playerId);
     EXPECT_EQ(requestCount, 1);
@@ -379,8 +380,7 @@ TEST_F(UnpluggedPinTests, KnownPinInstallsServerIdentityAndReachesIdle) {
 
 TEST_F(UnpluggedPinTests, UnknownPinReturnsToEntryWithoutAProfile) {
     int requestCount = 0;
-    device().httpClientDriver->setResponseHandler(
-    [&](const HttpRequest& request, std::string&) {
+    device().httpClientDriver->setResponseHandler([&](const HttpRequest& request, std::string&) {
         ++requestCount;
         EXPECT_EQ(request.method, "GET");
         EXPECT_EQ(request.path, "/device/players/by-pin/9753");
