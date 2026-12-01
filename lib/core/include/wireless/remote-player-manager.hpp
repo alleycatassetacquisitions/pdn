@@ -4,20 +4,9 @@
 #include <cstring>  // For memcpy
 #include <string>
 
-#include "device/device-type.hpp"
 #include "device/drivers/peer-comms-interface.hpp"
 #include "game/player.hpp"
-#include "id-generator.hpp"
 #include "wireless/remote-player.hpp"
-
-/// The kPlayerInfoBroadcast beacon; the struct layout is the wire format.
-struct PlayerInfoPkt {
-    char id[IdGenerator::UUID_BUFFER_SIZE];  // UUID string + null terminator
-    Allegiance allegiance;
-    uint8_t hunter;
-    // A DeviceType; a PDN takes a beacon from an FDN as its cue to relay records.
-    uint8_t senderDeviceType;
-} __attribute__((packed));
 
 class RemotePlayerManager
 {
@@ -26,10 +15,8 @@ public:
 
     void Update();
 
-    /** Broadcasts now and every interval after; each beacon carries senderDeviceType. */
-    void StartBroadcastingPlayerInfo(  // NOLINT(readability-identifier-naming)
-    Player* playerInfo, unsigned long broadcastIntervalMillis, DeviceType senderDeviceType);
-
+    void StartBroadcastingPlayerInfo(Player* playerInfo, unsigned long broadcastIntervalMillis);
+    
     void SetRemotePlayerTTL(unsigned long ttl);
     unsigned long GetRemotePlayerTTL();
 
@@ -43,7 +30,6 @@ protected:
     int BroadcastPlayerInfo();
     PeerCommsInterface* peerComms;
     Player* localPlayerInfo;
-    DeviceType localDeviceType = DeviceType::UNKNOWN;
     std::vector<RemotePlayer> remotePlayers;
     unsigned long remotePlayerTTL;
     unsigned long broadcastInterval;
