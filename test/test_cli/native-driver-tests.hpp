@@ -1051,6 +1051,109 @@ public:
     NativeLoggerDriver* globalLogger_;
 };
 
+class CliSimulationTestSuite : public testing::Test {
+public:
+    /** A hunter and a bounty on a real clock, uncabled. */
+    void SetUp() override {
+        globalLogger.setSuppressOutput(true);
+        g_logger = &globalLogger;
+        SimpleTimer::setPlatformClock(&globalClock);
+        devices.push_back(cli::DeviceFactory::createDevice(0, true));
+        devices.push_back(cli::DeviceFactory::createDevice(1, false));
+    }
+
+    /** Drains the radio broker so no packet reaches a later test. */
+    void TearDown() override {
+        NativePeerBroker::getInstance().deliverPackets();
+        for (cli::DeviceInstance& device : devices) {
+            cli::DeviceFactory::destroyDevice(device);
+        }
+        SimpleTimer::setPlatformClock(nullptr);
+        g_logger = nullptr;
+    }
+
+    std::vector<cli::DeviceInstance> devices;
+    NativeClockDriver globalClock{"test_sim_clock"};
+    NativeLoggerDriver globalLogger{"test_sim_logger"};
+};
+
+// Test: every simulated PDN boots into the hub with its own MAC test identity
+void cliDevicesStartWithDistinctTestIdentities(CliSimulationTestSuite* suite) {
+    for (cli::DeviceInstance& device : suite->devices) {
+        ASSERT_EQ(device.pdn->getActiveApp(), device.hubApp);
+        ASSERT_TRUE(device.player->hasRegistrationProfile());
+        ASSERT_FALSE(device.player->getServerPlayerId().isZero());
+        ASSERT_EQ(device.player->getServerPlayerId(),
+                  Player::testPlayerIdFromMac(device.peerCommsDriver->getMacAddress()));
+    }
+    ASSERT_NE(suite->devices[0].player->getServerPlayerId(),
+              suite->devices[1].player->getServerPlayerId());
+    ASSERT_TRUE(suite->devices[0].player->isHunter());
+    ASSERT_FALSE(suite->devices[1].player->isHunter());
+}
+
+// Test: a cabled hunter and bounty link through the simulator's own tick (HELLO + loop)
+void cliSimulationCabledDevicesConnect(CliSimulationTestSuite* suite) {
+    ASSERT_TRUE(cli::SerialCableBroker::getInstance().connect(0, 1));
+    RemoteDeviceCoordinator* hunter = suite->devices[0].pdn->getRemoteDeviceCoordinator();
+    RemoteDeviceCoordinator* bounty = suite->devices[1].pdn->getRemoteDeviceCoordinator();
+    for (int tick = 0; tick < 200; tick++) {
+        cli::advanceSimulation(suite->devices);
+    }
+    ASSERT_EQ(hunter->getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
+    ASSERT_EQ(bounty->getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
+}
+
+// Steps time by hand, so a whole duel runs in a few thousand simulator ticks.
+class SteppedClock : public PlatformClock {
+public:
+    /** Milliseconds since an arbitrary origin, moved only by the test. */
+    unsigned long milliseconds() override { return now; }
+    /** UTC milliseconds, moving with milliseconds(). */
+    int64_t unixMilliseconds() override { return 1763200000000LL + now; }
+    unsigned long now = 1000;
+};
+
+// Test: a cabled duel between two test identities leaves one record on each PDN naming both
+void cliDuelStoresOneRecordOnEachPdn(CliSimulationTestSuite* suite) {
+    // cli-main seeds this at boot; the hunter draws the match id from it.
+    IdGenerator::initialize(42);
+    ASSERT_TRUE(cli::SerialCableBroker::getInstance().connect(0, 1));
+    SteppedClock clock;
+    SimpleTimer::setPlatformClock(&clock);
+
+    MatchManager* matchManagers[2] = {suite->devices[0].gameSession->getContext().matchManager,
+                                      suite->devices[1].gameSession->getContext().matchManager};
+    for (int tick = 0; tick < 20000; tick++) {
+        if (matchManagers[0]->getMatchSequenceNumber() == 1 &&
+            matchManagers[1]->getMatchSequenceNumber() == 1) {
+            break;
+        }
+        clock.now += 5;
+        cli::advanceSimulation(suite->devices);
+        for (int i = 0; i < 2; i++) {
+            State* state = suite->devices[i].pdn->getActiveApp()->getCurrentState();
+            if (state->getStateId() == MATCH && !matchManagers[i]->getHasPressedButton()) {
+                suite->devices[i].primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
+            }
+        }
+    }
+    SimpleTimer::setPlatformClock(&suite->globalClock);
+
+    const UUIDBytes& hunterId = suite->devices[0].player->getServerPlayerId();
+    const UUIDBytes& bountyId = suite->devices[1].player->getServerPlayerId();
+    MatchRecord records[2] = {};
+    for (int i = 0; i < 2; i++) {
+        ASSERT_EQ(matchManagers[i]->getMatchSequenceNumber(), 1u) << "device " << i;
+        ASSERT_TRUE(matchManagers[i]->readRecord(1, records[i]));
+        EXPECT_EQ(records[i].hunterPlayerId, hunterId);
+        EXPECT_EQ(records[i].bountyPlayerId, bountyId);
+        EXPECT_TRUE(records[i].winnerPlayerId == hunterId || records[i].winnerPlayerId == bountyId);
+    }
+    EXPECT_EQ(records[0].matchUuid, records[1].matchUuid);
+    EXPECT_EQ(records[0].winnerPlayerId, records[1].winnerPlayerId);
+}
+
 // Test: role command shows selected device's role
 void cliRoleCommandShowsSelectedDevice(CliRoleCommandTestSuite* suite) {
     // Selected device is 0 (hunter)
