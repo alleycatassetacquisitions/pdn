@@ -15,12 +15,11 @@ inline constexpr const char CRASH_LOG_NAMESPACE[] = "crashlog";
 class CrashRecordStore {
 public:
     /** Storage must outlive this history. */
-    explicit CrashRecordStore(StorageInterface& storage) : storage(storage) {}
+    explicit CrashRecordStore(StorageInterface& storage)
+        : storage(storage) {}
 
     /** Last recorded crash number. */
-    uint32_t getCrashSequence() const {
-        return recoverSequence(readSequence("seq"));
-    }
+    uint32_t getCrashSequence() const { return recoverSequence(readSequence("seq")); }
 
     /** Historic reporting mark, retained for diagnostics; never advanced here. */
     uint32_t getSentSequence() const { return readSequence("sentSeq"); }
@@ -137,7 +136,8 @@ private:
     }
 
     static void formatSlotKey(char (&key)[12], uint32_t number) {
-        std::snprintf(key, sizeof(key), "rec_%u", static_cast<unsigned>(number % MAX_CRASH_ENTRIES));
+        std::snprintf(key, sizeof(key), "rec_%u",
+                      static_cast<unsigned>(number % MAX_CRASH_ENTRIES));
     }
 
     StorageInterface& storage;

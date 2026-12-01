@@ -13,7 +13,8 @@ class NdnOriginStore {
 public:
     /** Storage and the staffed check-in key outlive this object. */
     NdnOriginStore(StorageInterface& storage, OriginCheckin::OriginKey& key)
-        : storage(storage), key(key) {}
+        : storage(storage)
+        , key(key) {}
 
     /** Reopens a previously signed object or signs and commits the new pending head. */
     template <size_t Size>
@@ -35,7 +36,8 @@ public:
                 return frame.context.role == NdnOrigin::RECORD_ROLE &&
                        std::memcmp(frame.context.event, event.bytes, sizeof(event.bytes)) == 0 &&
                        std::memcmp(frame.context.inventory, identity.inventoryId.data(), 16) == 0 &&
-                       frame.context.labelBigEndian[0] == static_cast<uint8_t>(identity.label >> 8) &&
+                       frame.context.labelBigEndian[0] ==
+                       static_cast<uint8_t>(identity.label >> 8) &&
                        frame.context.labelBigEndian[1] == static_cast<uint8_t>(identity.label) &&
                        std::memcmp(frame.context.originMac, origin, 6) == 0 &&
                        std::memcmp(frame.content, content, Size) == 0;
@@ -53,11 +55,12 @@ public:
         std::memcpy(frame.content, content, Size);
         mbedtls_entropy_context entropy;
         mbedtls_entropy_init(&entropy);
-        const int random = mbedtls_entropy_func(&entropy, frame.context.nonce,
-                                                sizeof(frame.context.nonce));
+        const int random =
+        mbedtls_entropy_func(&entropy, frame.context.nonce, sizeof(frame.context.nonce));
         mbedtls_entropy_free(&entropy);
         OriginCheckin::Signature signature;
-        if (random != 0 || !key.signRecord(frame.canonicalBytes(), frame.CANONICAL_SIZE, signature) ||
+        if (random != 0 ||
+            !key.signRecord(frame.canonicalBytes(), frame.CANONICAL_SIZE, signature) ||
             signature.length == 0 || signature.length > sizeof(frame.signature)) {
             LOG_E("NDN_ORIGIN", "Could not sign record; keeping it pending");
             return false;

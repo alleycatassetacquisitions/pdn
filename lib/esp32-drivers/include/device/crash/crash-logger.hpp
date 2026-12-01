@@ -25,7 +25,8 @@ inline constexpr const char CRASH_LOG_SERIAL_COMMAND[] = "CRASHLOG";
 class CrashLogger {
 public:
     /** Storage must outlive the logger. */
-    explicit CrashLogger(StorageInterface& storage) : crashRecordStore(storage) {}
+    explicit CrashLogger(StorageInterface& storage)
+        : crashRecordStore(storage) {}
 
     /** Call first in setup(): returns the uptime the last boot noted, and clears it. */
     static uint32_t takeCrashedBootUptime();
@@ -131,10 +132,9 @@ public:
         usbMonitorWrite("=================\n\n");
     }
 
-    /**
-     * Poll the USB Serial/JTAG port for CRASHLOG or an optional local-only command.
-     */
     using LocalCommand = void (*)(const char*, void (*)(const char*));
+
+    /** Poll the USB Serial/JTAG port for CRASHLOG or an optional local-only command. */
     void pollSerialCommand(LocalCommand localCommand = nullptr) {
         // A failed install (it allocates from internal RAM) leaves the driver's
         // state null, and reading through it then faults.

@@ -31,14 +31,17 @@ MatchManager::MatchManager(WirelessManager* wirelessManager)
     });
     matchChannel.onRegistration([this](const uint8_t* mac, const RegisteredMatchPacket& packet) {
         const MatchPacket& gameplay = packet.gameplay;
-        if ((gameplay.command != MatchCmd::SEND_MATCH_ID && gameplay.command != MatchCmd::MATCH_ID_ACK) ||
+        if ((gameplay.command != MatchCmd::SEND_MATCH_ID &&
+             gameplay.command != MatchCmd::MATCH_ID_ACK) ||
             !activeMatchState.match || gameplay.isHunter == activeMatchState.localIsHunter ||
             std::memcmp(mac, activeMatchState.opponentMac.data(), 6) != 0 ||
             std::strncmp(gameplay.matchId, activeMatchState.match->getMatchId(),
-                         sizeof(gameplay.matchId)) != 0 || !activeMatchState.opponentPlayerId.isZero()) {
+                         sizeof(gameplay.matchId)) != 0 ||
+            !activeMatchState.opponentPlayerId.isZero()) {
             return;
         }
-        std::memcpy(activeMatchState.opponentPlayerId.bytes, packet.registeredPlayer, UUIDBytes::SIZE);
+        std::memcpy(activeMatchState.opponentPlayerId.bytes, packet.registeredPlayer,
+                    UUIDBytes::SIZE);
         std::memcpy(activeMatchState.opponentTeamId.bytes, packet.registeredTeam, UUIDBytes::SIZE);
     });
     // Ready only on SEND_SUCCESS for the ack: the hunter's radio has then taken it.
@@ -81,9 +84,10 @@ uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* m
         RegisteredMatchPacket extended{};
         extended.gameplay = packet;
         std::memcpy(extended.registeredPlayer, player->getServerPlayerId().bytes, UUIDBytes::SIZE);
-        std::memcpy(extended.registeredTeam, player->getRegistrationTeam().id.bytes, UUIDBytes::SIZE);
-        wirelessManager->sendEspNowData(mac, PktType::kMatchCommand,
-                                       reinterpret_cast<const uint8_t*>(&extended), sizeof(extended));
+        std::memcpy(extended.registeredTeam, player->getRegistrationTeam().id.bytes,
+                    UUIDBytes::SIZE);
+        wirelessManager->sendEspNowData(
+        mac, PktType::kMatchCommand, reinterpret_cast<const uint8_t*>(&extended), sizeof(extended));
     }
     return sequence;
 }
@@ -266,10 +270,10 @@ bool MatchManager::finalizeMatch() {
     const UUIDBytes& ownId = player->getServerPlayerId();
     const UUIDBytes& peerId = activeMatchState.opponentPlayerId;
     NdnMatchRecord record{};
-    const bool usesNdnQueue = ndnMatchStore && !ownId.isZero() && !peerId.isZero() &&
-                              ownId != peerId && UUIDBytes::parse(match.getMatchId(), record.matchId) &&
-                              !record.matchId.isZero() && match.getHunterDrawTime() <= UINT32_MAX &&
-                              match.getBountyDrawTime() <= UINT32_MAX;
+    const bool usesNdnQueue =
+    ndnMatchStore && !ownId.isZero() && !peerId.isZero() && ownId != peerId &&
+    UUIDBytes::parse(match.getMatchId(), record.matchId) && !record.matchId.isZero() &&
+    match.getHunterDrawTime() <= UINT32_MAX && match.getBountyDrawTime() <= UINT32_MAX;
     if (usesNdnQueue) {
         const bool hunter = activeMatchState.localIsHunter;
         const UUIDBytes& ownTeam = player->getRegistrationTeam().id;

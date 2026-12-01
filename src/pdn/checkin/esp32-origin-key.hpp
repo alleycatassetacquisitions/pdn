@@ -8,6 +8,7 @@ namespace OriginCheckin {
 
 class NvsKeyStore final : public KeyStore {
 public:
+    /** Distinguishes absent keys from NVS errors or corrupt lengths. */
     Read read(const char* name, uint8_t* bytes, size_t length) override {
         nvs_handle_t handle;
         const esp_err_t opened = nvs_open(NAMESPACE, NVS_READONLY, &handle);
@@ -20,11 +21,12 @@ public:
         return result == ESP_OK && storedLength == length ? Read::PRESENT : Read::ERROR;
     }
 
+    /** Reports success only after NVS commit. */
     bool write(const char* name, const uint8_t* bytes, size_t length) override {
         nvs_handle_t handle;
         if (nvs_open(NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
-        const bool committed = nvs_set_blob(handle, name, bytes, length) == ESP_OK &&
-                               nvs_commit(handle) == ESP_OK;
+        const bool committed =
+        nvs_set_blob(handle, name, bytes, length) == ESP_OK && nvs_commit(handle) == ESP_OK;
         nvs_close(handle);
         return committed;
     }

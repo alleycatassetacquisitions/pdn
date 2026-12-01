@@ -40,7 +40,9 @@ TEST(CrashRecordStoreTests, retainsLegacyAndNewCrashesWithoutAdvancingSentMark) 
 TEST(CrashRecordStoreTests, recoversCrashAfterSequenceWriteFails) {
     class CrashIndexFailureStorage : public NativePrefsDriver {
     public:
-        CrashIndexFailureStorage() : NativePrefsDriver("crash-index", {CRASH_LOG_NAMESPACE}) {}
+        /** Starts with an empty in-memory crash namespace. */
+        CrashIndexFailureStorage()
+            : NativePrefsDriver("crash-index", {CRASH_LOG_NAMESPACE}) {}
         /** Refuse only the compatibility index write to model interruption after payload. */
         size_t write(const std::string& area, const std::string& key,
                      const std::string& value) override {

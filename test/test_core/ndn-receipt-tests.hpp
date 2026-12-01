@@ -14,7 +14,9 @@
 // Synthetic signer, native tests only. No private key is shipped or provisioned to a PDN.
 class ReceiptTestSigner {
 public:
-    explicit ReceiptTestSigner(unsigned seed) : random(seed) {
+    /** Deterministic, disposable key generation for the synthetic NDN. */
+    explicit ReceiptTestSigner(unsigned seed)
+        : random(seed) {
         mbedtls_ecp_group_init(&group);
         mbedtls_ecp_point_init(&point);
         mbedtls_mpi_init(&secret);
@@ -22,21 +24,25 @@ public:
         EXPECT_EQ(mbedtls_ecp_gen_keypair(&group, &secret, &point, fill, &random), 0);
     }
 
+    /** Releases the fixture's mbedTLS signing contexts. */
     ~ReceiptTestSigner() {
         mbedtls_mpi_free(&secret);
         mbedtls_ecp_point_free(&point);
         mbedtls_ecp_group_free(&group);
     }
 
+    /** Exports the public point in the PDN's receipt-key configuration format. */
     std::string publicHex() {
         uint8_t bytes[65]{};
         size_t count = 0;
         EXPECT_EQ(mbedtls_ecp_point_write_binary(&group, &point, MBEDTLS_ECP_PF_UNCOMPRESSED,
-                                                 &count, bytes, sizeof(bytes)), 0);
+                                                 &count, bytes, sizeof(bytes)),
+                  0);
         EXPECT_EQ(count, sizeof(bytes));
         return hex(bytes, count);
     }
 
+    /** Encodes the fixture's public binary data for console and vector records. */
     static std::string hex(const uint8_t* bytes, size_t count) {
         std::string text;
         for (size_t i = 0; i < count; ++i) {
@@ -47,6 +53,7 @@ public:
         return text;
     }
 
+    /** Signs a saved receipt for the complete object rather than its CRC. */
     template <class Frame>
     NdnSavedReceipt sign(const Frame& frame, const uint8_t* ndn,
                          NdnOrigin::ReceiptPreimage* exported = nullptr) {
@@ -65,7 +72,8 @@ public:
         mbedtls_mpi s;
         mbedtls_mpi_init(&r);
         mbedtls_mpi_init(&s);
-        EXPECT_EQ(mbedtls_ecdsa_sign(&group, &r, &s, &secret, digest, sizeof(digest), fill, &random), 0);
+        EXPECT_EQ(
+        mbedtls_ecdsa_sign(&group, &r, &s, &secret, digest, sizeof(digest), fill, &random), 0);
         NdnSavedReceipt receipt{};
         receipt.seqId = 1;
         receipt.kind = frame.kind;
@@ -81,7 +89,8 @@ public:
 private:
     static int fill(void* context, unsigned char* output, size_t size) {
         std::mt19937& generator = *static_cast<std::mt19937*>(context);
-        for (size_t i = 0; i < size; ++i) output[i] = static_cast<uint8_t>(generator());
+        for (size_t i = 0; i < size; ++i)
+            output[i] = static_cast<uint8_t>(generator());
         return 0;
     }
 
@@ -98,6 +107,7 @@ protected:
 
     class TestKeyStore : public OriginCheckin::KeyStore {
     public:
+        /** Models missing and corrupt stored origin-key material separately. */
         Read read(const char* name, uint8_t* bytes, size_t length) override {
             const auto entry = values.find(name);
             if (entry == values.end()) return Read::ABSENT;
@@ -105,10 +115,12 @@ protected:
             std::memcpy(bytes, entry->second.data(), length);
             return Read::PRESENT;
         }
+        /** Commits one origin-key item to disposable native storage. */
         bool write(const char* name, const uint8_t* bytes, size_t length) override {
             values[name] = std::vector<uint8_t>(bytes, bytes + length);
             return true;
         }
+
     private:
         std::map<std::string, std::vector<uint8_t>> values;
     };
@@ -116,13 +128,13 @@ protected:
     void checkIn() {
         OriginCheckin::Response response{};
         const std::string challenge(64, 'a');
-        const std::string command = std::string("ORIGIN-CHECKIN ") + INVENTORY_HEX + " 41 " +
-                                    challenge + " new";
+        const std::string command =
+        std::string("ORIGIN-CHECKIN ") + INVENTORY_HEX + " 41 " + challenge + " new";
         ASSERT_TRUE(OriginCheckin::handleCommand(originKey, command, response));
-        constexpr std::string_view prefix = "\nORIGIN-PROOF ";
+        constexpr std::string_view PREFIX = "\nORIGIN-PROOF ";
         std::string_view fields(response.data());
-        ASSERT_EQ(fields.substr(0, prefix.size()), prefix);
-        fields.remove_prefix(prefix.size());
+        ASSERT_EQ(fields.substr(0, PREFIX.size()), PREFIX);
+        fields.remove_prefix(PREFIX.size());
         ASSERT_TRUE(OriginCheckin::Detail::decodeHex(fields.substr(0, 182), authorizedPublic));
         ASSERT_GT(fields.size(), 183u);
         ASSERT_EQ(fields[182], ' ');
@@ -153,12 +165,14 @@ protected:
     bool verifyOrigin(const Frame& frame, uint8_t authorizedRole = NdnOrigin::RECORD_ROLE) {
         std::array<uint8_t, 16> inventory{};
         OriginCheckin::Detail::decodeHex(INVENTORY_HEX, inventory);
-        if (!authorized || frame.context.role != authorizedRole || authorizedRole != NdnOrigin::RECORD_ROLE ||
+        if (!authorized || frame.context.role != authorizedRole ||
+            authorizedRole != NdnOrigin::RECORD_ROLE ||
             std::memcmp(frame.context.event, event.bytes, 16) != 0 ||
             std::memcmp(frame.context.inventory, inventory.data(), 16) != 0 ||
             frame.context.labelBigEndian[0] != 0 || frame.context.labelBigEndian[1] != 41 ||
             std::memcmp(frame.context.originMac, pdn.getMacAddress(), 6) != 0 ||
-            frame.signatureLength == 0 || frame.signatureLength > sizeof(frame.signature)) return false;
+            frame.signatureLength == 0 || frame.signatureLength > sizeof(frame.signature))
+            return false;
         return verifyPublic(originPreimage(frame), frame.signature, frame.signatureLength);
     }
 
@@ -167,20 +181,23 @@ protected:
         mbedtls_pk_context key;
         mbedtls_pk_init(&key);
         const bool valid =
-            mbedtls_sha256(reinterpret_cast<const uint8_t*>(preimage.data()), preimage.size(), digest, 0) == 0 &&
-            mbedtls_pk_parse_public_key(&key, authorizedPublic.data(), authorizedPublic.size()) == 0 &&
-            mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, digest, sizeof(digest), signature, length) == 0;
+        mbedtls_sha256(reinterpret_cast<const uint8_t*>(preimage.data()), preimage.size(), digest,
+                       0) == 0 &&
+        mbedtls_pk_parse_public_key(&key, authorizedPublic.data(), authorizedPublic.size()) == 0 &&
+        mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, digest, sizeof(digest), signature, length) == 0;
         mbedtls_pk_free(&key);
         return valid;
     }
 
     template <class Frame> static std::string originPreimage(const Frame& frame) {
         std::string preimage(OriginCheckin::RECORD_DOMAIN, sizeof(OriginCheckin::RECORD_DOMAIN));
-        preimage.append(reinterpret_cast<const char*>(frame.canonicalBytes()), frame.CANONICAL_SIZE);
+        preimage.append(reinterpret_cast<const char*>(frame.canonicalBytes()),
+                        frame.CANONICAL_SIZE);
         return preimage;
     }
 
-    static void vectorFile(const std::string& directory, const char* name, const void* data, size_t size) {
+    static void vectorFile(const std::string& directory, const char* name, const void* data,
+                           size_t size) {
         std::ofstream file(directory + "/" + name, std::ios::binary);
         file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
         EXPECT_TRUE(file.good());
@@ -208,7 +225,9 @@ protected:
     bool authorized = false;
     class MarkStorage : public NativePrefsDriver {
     public:
-        MarkStorage() : NativePrefsDriver("receipt-storage", {NDN_MATCH_NAMESPACE, CRASH_LOG_NAMESPACE}) {}
+        /** Keeps match and crash marks in separate in-memory namespaces. */
+        MarkStorage()
+            : NativePrefsDriver("receipt-storage", {NDN_MATCH_NAMESPACE, CRASH_LOG_NAMESPACE}) {}
         /** Models a flash failure at the local confirmation boundary. */
         size_t write(const std::string& area, const std::string& key,
                      const std::string& value) override {
@@ -258,16 +277,20 @@ protected:
 
     void receipt(const NdnSavedReceipt& message, size_t length = sizeof(NdnSavedReceipt)) {
         ASSERT_EQ(ndn.sendData(pdn.getMacAddress(), PktType::kRecordAck,
-                               reinterpret_cast<const uint8_t*>(&message), length), 0);
+                               reinterpret_cast<const uint8_t*>(&message), length),
+                  0);
         deliver();
     }
 
     template <class Frame>
-    NdnSavedReceipt saveAndSign(const Frame& frame, NdnOrigin::ReceiptPreimage* exported = nullptr) {
+    NdnSavedReceipt saveAndSign(const Frame& frame,
+                                NdnOrigin::ReceiptPreimage* exported = nullptr) {
         // This test double models commit-before-sign without claiming real NDN flash durability.
         if (!verifyOrigin(frame)) return {};
-        const std::string bytes(reinterpret_cast<const char*>(frame.canonicalBytes()), frame.SIGNED_SIZE);
-        const std::string key = std::to_string(frame.kind) + "-" + std::to_string(frame.getNumber());
+        const std::string bytes(reinterpret_cast<const char*>(frame.canonicalBytes()),
+                                frame.SIGNED_SIZE);
+        const std::string key =
+        std::to_string(frame.kind) + "-" + std::to_string(frame.getNumber());
         if (ndnStorage.write("custody", key, bytes) != bytes.size()) {
             ADD_FAILURE() << "Synthetic NDN save failed";
             return {};
@@ -341,7 +364,8 @@ TEST_F(NdnReceiptTests, onlySignedExactReceiptFreesOneSlotAcrossRestart) {
         NdnOrigin::MatchFrame wrongRole = matchFrame;
         wrongRole.context.role = 2;
         OriginCheckin::Signature unrelated{};
-        ASSERT_TRUE(originKey.signRecord(wrongRole.canonicalBytes(), wrongRole.CANONICAL_SIZE, unrelated));
+        ASSERT_TRUE(
+        originKey.signRecord(wrongRole.canonicalBytes(), wrongRole.CANONICAL_SIZE, unrelated));
         wrongRole.signatureLength = static_cast<uint8_t>(unrelated.length);
         std::memset(wrongRole.signature, 0, sizeof(wrongRole.signature));
         std::memcpy(wrongRole.signature, unrelated.der.data(), unrelated.length);
@@ -395,8 +419,9 @@ TEST_F(NdnReceiptTests, onlySignedExactReceiptFreesOneSlotAcrossRestart) {
         relay.sync(false);
         deliver();
         ASSERT_EQ(matchOffers, 2u);
-        EXPECT_EQ(std::memcmp(original.canonicalBytes(), matchFrame.canonicalBytes(),
-                              original.SIGNED_SIZE), 0);
+        EXPECT_EQ(
+        std::memcmp(original.canonicalBytes(), matchFrame.canonicalBytes(), original.SIGNED_SIZE),
+        0);
         storage.rejectMark = true;
         receipt(saved);
         EXPECT_EQ(storage.markAttempts, 1u);
@@ -409,8 +434,8 @@ TEST_F(NdnReceiptTests, onlySignedExactReceiptFreesOneSlotAcrossRestart) {
     afterBoot.sync(false);
     deliver();
     ASSERT_EQ(matchFrame.getNumber(), 1u);
-    EXPECT_EQ(std::memcmp(original.canonicalBytes(), matchFrame.canonicalBytes(),
-                          original.SIGNED_SIZE), 0);
+    EXPECT_EQ(
+    std::memcmp(original.canonicalBytes(), matchFrame.canonicalBytes(), original.SIGNED_SIZE), 0);
     EXPECT_EQ(matchOffers, 3u);
     storage.rejectMark = false;
     receipt(saved);

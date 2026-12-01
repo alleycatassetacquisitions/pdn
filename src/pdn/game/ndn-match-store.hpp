@@ -15,7 +15,8 @@ public:
     static constexpr uint32_t CAPACITY = 32;
 
     /** Storage must outlive the queue. */
-    explicit NdnMatchStore(StorageInterface& storage) : storage(storage) {}
+    explicit NdnMatchStore(StorageInterface& storage)
+        : storage(storage) {}
 
     /** Persists without overwriting an unconfirmed record. */
     bool append(const NdnMatchRecord& record) {
@@ -32,10 +33,10 @@ public:
         std::memcpy(bytes, &number, sizeof(number));
         std::memcpy(bytes + sizeof(number), &record, sizeof(record));
         std::string value(2 * sizeof(bytes), '0');
-        constexpr char digits[] = "0123456789abcdef";
+        constexpr char DIGITS[] = "0123456789abcdef";
         for (size_t i = 0; i < sizeof(bytes); ++i) {
-            value[2 * i] = digits[bytes[i] >> 4];
-            value[2 * i + 1] = digits[bytes[i] & 15];
+            value[2 * i] = DIGITS[bytes[i] >> 4];
+            value[2 * i + 1] = DIGITS[bytes[i] & 15];
         }
         char key[10];
         slotKey(key, number);

@@ -19,17 +19,21 @@ class NdnRecordRelay {
 public:
     /** The radio and local stores must outlive the relay. */
     NdnRecordRelay(WirelessManager& wirelessManager, NdnMatchStore& matches,
-                   CrashRecordStore& crashes, NdnOriginStore& originStore,
-                   const char* eventId, std::string_view macHex, std::string_view keyHex)
-        : wirelessManager(wirelessManager), matches(matches), crashes(crashes), originStore(originStore),
-          resender(&wirelessManager), crashChannel(&wirelessManager, &resender, PktType::kCrashRecord, nullptr),
-          matchChannel(&wirelessManager, &resender, PktType::kMatchRecord, nullptr) {
+                   CrashRecordStore& crashes, NdnOriginStore& originStore, const char* eventId,
+                   std::string_view macHex, std::string_view keyHex)
+        : wirelessManager(wirelessManager)
+        , matches(matches)
+        , crashes(crashes)
+        , originStore(originStore)
+        , resender(&wirelessManager)
+        , crashChannel(&wirelessManager, &resender, PktType::kCrashRecord, nullptr)
+        , matchChannel(&wirelessManager, &resender, PktType::kMatchRecord, nullptr) {
         mbedtls_ecp_group_init(&group);
         mbedtls_ecp_point_init(&key);
         uint8_t point[65];
         configured = UUIDBytes::parse(eventId, event) && !event.isZero() &&
-                     decodeHex(macHex, ndnMac.data(), ndnMac.size()) &&
-                     (ndnMac[0] & 1) == 0 && ndnMac != std::array<uint8_t, 6>{} &&
+                     decodeHex(macHex, ndnMac.data(), ndnMac.size()) && (ndnMac[0] & 1) == 0 &&
+                     ndnMac != std::array<uint8_t, 6>{} &&
                      decodeHex(keyHex, point, sizeof(point)) && point[0] == 4 &&
                      mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
                      mbedtls_ecp_point_read_binary(&group, &key, point, sizeof(point)) == 0 &&
@@ -41,10 +45,12 @@ public:
             return;
         }
         // Authenticated binding below, not the unauthenticated seqId, decides duplicates.
-        wirelessManager.setEspNowPacketHandler(PktType::kRecordAck,
-            [](const uint8_t* from, const uint8_t* data, size_t size, void* context) {
-                static_cast<NdnRecordRelay*>(context)->onReceipt(from, data, size);
-            }, this);
+        wirelessManager.setEspNowPacketHandler(
+        PktType::kRecordAck,
+        [](const uint8_t* from, const uint8_t* data, size_t size, void* context) {
+            static_cast<NdnRecordRelay*>(context)->onReceipt(from, data, size);
+        },
+        this);
     }
 
     /** Releases the receive slot and the verifier's public-key context. */
@@ -54,7 +60,9 @@ public:
         mbedtls_ecp_group_free(&group);
     }
 
+    /** A single relay owns its radio callbacks. */
     NdnRecordRelay(const NdnRecordRelay&) = delete;
+    /** Do not replace an active callback owner by assignment. */
     NdnRecordRelay& operator=(const NdnRecordRelay&) = delete;
 
     /** Retries only in an ESP-NOW gameplay-safe window. */
@@ -71,7 +79,8 @@ public:
             uint32_t number = 0;
             CrashRecord record{};
             if (crashes.readPending(number, record)) {
-                offer(crash, crashChannel, SavedRecordKind::CRASH, number, encodeNdnCrashRecord(record));
+                offer(crash, crashChannel, SavedRecordKind::CRASH, number,
+                      encodeNdnCrashRecord(record));
             }
         }
         if (canOffer(match)) {
@@ -109,13 +118,15 @@ private:
         std::memcpy(content, &record, sizeof(record));
         const uint8_t* origin = wirelessManager.getMacAddress();
         if (std::memcmp(origin, ndnMac.data(), ndnMac.size()) == 0 ||
-            !originStore.prepare(frame, kind, number, event, origin, content)) return;
+            !originStore.prepare(frame, kind, number, event, origin, content))
+            return;
         uint8_t signedDigest[32];
         if (mbedtls_sha256(frame.canonicalBytes(), frame.SIGNED_SIZE, signedDigest, 0) != 0) {
             LOG_E("NDN", "Could not hash signed record");
             return;
         }
-        const NdnOrigin::ReceiptPreimage message = NdnOrigin::receiptPreimage(ndnMac.data(), signedDigest);
+        const NdnOrigin::ReceiptPreimage message =
+        NdnOrigin::receiptPreimage(ndnMac.data(), signedDigest);
         if (mbedtls_sha256(message.data(), message.size(), pending.digest, 0) != 0) {
             LOG_E("NDN", "Could not hash pending record");
             return;
@@ -136,11 +147,14 @@ private:
         pending.window.updateTime();
         if (!pending.window.isRunning() || pending.window.expired() ||
             receipt.recordNumber != pending.number || receipt.contentCrc != pending.crc ||
-            !verify(pending.digest, receipt.signature)) return;
+            !verify(pending.digest, receipt.signature))
+            return;
 
         pending.window.invalidate();
-        if (isMatch) matchChannel.cancel(ndnMac.data());
-        else crashChannel.cancel(ndnMac.data());
+        if (isMatch)
+            matchChannel.cancel(ndnMac.data());
+        else
+            crashChannel.cancel(ndnMac.data());
         if (isMatch ? matches.markSaved(pending.number) : crashes.markNdnSaved(pending.number)) {
             pending.nextOffer.invalidate();
         }

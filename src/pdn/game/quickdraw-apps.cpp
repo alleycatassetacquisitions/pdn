@@ -160,8 +160,10 @@ void MatchApp::populateStateMap() {
     [matchResult]() { return matchResult->transitionToShootoutEliminated(); },
     StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_ELIMINATED));
 
-    win->addAppTransition([win]() { return win->resetGame(); }, StateId(HUB_APP_ID), StateId(SLEEP));
-    lose->addAppTransition([lose]() { return lose->resetGame(); }, StateId(HUB_APP_ID), StateId(SLEEP));
+    win->addAppTransition([win]() { return win->resetGame(); }, StateId(HUB_APP_ID),
+                          StateId(SLEEP));
+    lose->addAppTransition([lose]() { return lose->resetGame(); }, StateId(HUB_APP_ID),
+                           StateId(SLEEP));
 
     stateMap.push_back(matchCountdown);
     stateMap.push_back(matchState);

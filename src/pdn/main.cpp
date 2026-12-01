@@ -139,7 +139,7 @@ static void setup() {
     peerCommsDriver = EspNowDriver::CreateEspNowManager(PEER_COMMS_DRIVER_NAME);
     httpClientDriver = new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, wifiConfig);
     storageDriver = new Esp32S3PrefsDriver(
-        STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE, NDN_MATCH_NAMESPACE});
+    STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE, NDN_MATCH_NAMESPACE});
 
     // Create driver configuration
     DriverConfig pdnConfig = {
@@ -191,7 +191,7 @@ static void setup() {
     auto* ndnOrigin = new NdnOriginStore(*storageDriver, OriginCheckin::deviceKey());
     matchManager->setNdnMatchStore(ndnMatches);
     ndnRecordRelay = new NdnRecordRelay(*pdn->getWirelessManager(), *ndnMatches, *ndnCrashes,
-                                         *ndnOrigin, NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX);
+                                        *ndnOrigin, NDN_EVENT_ID, NDN_MAC_HEX, NDN_RECEIPT_KEY_HEX);
     playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
                                         pdn->getFirmwareUpdateManager(), playerProvider);
     hubApp = new HubApp(gameContext);

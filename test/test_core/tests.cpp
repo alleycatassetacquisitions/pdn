@@ -632,9 +632,7 @@ TEST(QuickdrawStateGraph, appsRegisterStatesInDeclaredOrder) {
     quickdrawAppsRegisterStatesInDeclaredOrder();
 }
 
-TEST(QuickdrawStateGraph, appEdgesMatchDeclaredRoutes) {
-    quickdrawAppEdgesMatchDeclaredRoutes();
-}
+TEST(QuickdrawStateGraph, appEdgesMatchDeclaredRoutes) { quickdrawAppEdgesMatchDeclaredRoutes(); }
 
 TEST(QuickdrawStateGraph, crossAppEdgesAreAppTransitions) {
     quickdrawCrossAppEdgesAreAppTransitions();

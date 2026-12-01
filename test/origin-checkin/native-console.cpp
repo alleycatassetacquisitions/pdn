@@ -7,7 +7,8 @@
 
 class FileStore final : public OriginCheckin::KeyStore {
 public:
-    explicit FileStore(const char* path) : root(path) {}
+    explicit FileStore(const char* path)
+        : root(path) {}
 
     Read read(const char* name, uint8_t* bytes, size_t length) override {
         const std::filesystem::path path = root / name;
@@ -36,8 +37,10 @@ int main(int argc, char** argv) {
         OriginCheckin::Identity identity{};
         OriginCheckin::Signature signature{};
         const std::string_view record(argv[3]);
-        if (!key.getIdentity(identity) || !key.signRecord(reinterpret_cast<const uint8_t*>(record.data()),
-                                                          record.size(), signature)) return 1;
+        if (!key.getIdentity(identity) ||
+            !key.signRecord(reinterpret_cast<const uint8_t*>(record.data()), record.size(),
+                            signature))
+            return 1;
         std::array<char, 2 * OriginCheckin::Signature{}.der.size()> result{};
         OriginCheckin::Detail::encodeHex(signature.der.data(), signature.length, result.data());
         std::cout.write(result.data(), signature.length * 2);
@@ -47,6 +50,7 @@ int main(int argc, char** argv) {
     std::string line;
     while (std::getline(std::cin, line)) {
         OriginCheckin::Response response{};
-        if (OriginCheckin::handleCommand(key, line, response)) std::cout << response.data() << std::flush;
+        if (OriginCheckin::handleCommand(key, line, response))
+            std::cout << response.data() << std::flush;
     }
 }

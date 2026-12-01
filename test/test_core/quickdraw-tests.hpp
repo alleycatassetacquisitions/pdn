@@ -18,6 +18,7 @@
 #include "utility-tests.hpp"
 #include "fake-firmware-store.hpp"
 #include "protocol-constants.hpp"
+#include "device/drivers/native/native-prefs-driver.hpp"
 
 using ::testing::_;
 using ::testing::Return;
@@ -1219,13 +1220,9 @@ inline void resultPlayerStatsUpdatedOnLoss(MatchResultTests* suite) {
 // Test: Match finalized on result
 inline void resultMatchFinalizedOnResult(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
-    
-    EXPECT_CALL(suite->storage, write(_, _, _))
-        .Times(testing::AtLeast(1))
-        .WillRepeatedly(Return(100));
-    EXPECT_CALL(suite->storage, writeUChar(_, _, _))
-        .Times(testing::AtLeast(1))
-        .WillRepeatedly(Return(1));
+
+    NativePrefsDriver storage("match-result", {MATCHES_PREFS_NAMESPACE});
+    suite->matchManager->initialize(suite->player, &storage);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     suite->matchManager->setHunterDrawTime(200);
@@ -1235,10 +1232,9 @@ inline void resultMatchFinalizedOnResult(MatchResultTests* suite) {
 
     MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
-    
-    // Match should be finalized (saved to storage)
-    // We verify this by checking the mock was called
-    SUCCEED();
+
+    EXPECT_EQ(suite->matchManager->getStoredMatchCount(), 1u);
+    suite->matchManager->initialize(suite->player, &suite->storage);
 }
 
 // The ordinary press-and-lose path, with no timeout involved. The winner's

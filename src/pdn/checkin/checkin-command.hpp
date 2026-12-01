@@ -58,15 +58,19 @@ inline bool handleCommand(OriginKey& key, std::string_view line, Response& respo
     fields.back() = line;
     Identity identity{};
     Challenge challenge{};
-    const auto label = std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), identity.label);
-    if (!Detail::decodeHex(fields[0], identity.inventoryId) ||
-        label.ec != std::errc{} || label.ptr != fields[1].data() + fields[1].size() ||
-        !Detail::decodeHex(fields[2], challenge) || (fields[3] != "new" && fields[3] != "known")) return true;
+    const std::from_chars_result label =
+    std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), identity.label);
+    if (!Detail::decodeHex(fields[0], identity.inventoryId) || label.ec != std::errc{} ||
+        label.ptr != fields[1].data() + fields[1].size() ||
+        !Detail::decodeHex(fields[2], challenge) || (fields[3] != "new" && fields[3] != "known"))
+        return true;
 
     PublicProof proof{};
     if (!key.checkIn(identity, challenge, fields[3] == "new", proof)) return true;
     constexpr char PREFIX[] = "\nORIGIN-PROOF ";
-    static_assert(sizeof(PREFIX) + 2 * (PublicProof{}.publicDer.size() + Signature{}.der.size()) + 2 <= MAX_RESPONSE);
+    static_assert(sizeof(PREFIX) + 2 * (PublicProof{}.publicDer.size() + Signature{}.der.size()) +
+                  2 <=
+                  MAX_RESPONSE);
     char* output = std::copy_n(PREFIX, sizeof(PREFIX) - 1, response.data());
     output = Detail::encodeHex(proof.publicDer.data(), proof.publicDer.size(), output);
     *output++ = ' ';
