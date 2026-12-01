@@ -1023,6 +1023,12 @@ TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
     crashCodecReturnZeroWhenBufferTooSmall(this);
 }
 
+TEST(CrashPacketTests, carriesRecordInRelayLayout) { crashPacketCarriesRecordInRelayLayout(); }
+
+TEST_F(CrashCodecTestSuite, crashWithoutCauseRelaysWithoutCause) {
+    crashWithoutCauseRelaysWithoutCause(this);
+}
+
 // ============================================
 // DEVICE PLAYER (PROTOBUF) TESTS
 // ============================================
