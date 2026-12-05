@@ -9,16 +9,22 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <esp_crt_bundle.h>
+#include <esp_log.h>
+#include <esp_netif_sntp.h>
 #include <esp_mac.h>
 #include <esp_http_client.h>
 #include <queue>
-#include <strings.h>
-#include <sys/time.h>
+#include <sdkconfig.h>
 #include "device/drivers/driver-interface.hpp"
+#include "device/drivers/esp32-s3/authorized-https-transport.hpp"
+#include "wireless/tls-clock-gate.hpp"
 #include "wireless/wireless-types.hpp"
-#include "utils/http-date.hpp"
 #include "utils/simple-timer.hpp"
+
+// The clock gates are not a substitute for checking elapsed certificate validity.
+#if !CONFIG_MBEDTLS_HAVE_TIME_DATE
+#error "CONFIG_MBEDTLS_HAVE_TIME_DATE is off: HTTPS certificate dates would not be checked"
+#endif
 
 // Forward declaration for the event handler
 class Esp32S3HttpClient;
@@ -48,6 +54,9 @@ public:
 
     ~Esp32S3HttpClient() override {
         disconnect();
+        if (clockSyncStarted) {
+            esp_netif_sntp_deinit();
+        }
     }
 
     int initialize() override {
@@ -73,14 +82,26 @@ public:
         return wifiConnected && httpClientInitialized;
     }
 
-    /** Takes ownership of @p request; a large payload is moved, not copied. */
+    /**
+     * Takes ownership of @p request; a large payload is moved, not copied.
+     * Unless the server address is `https://` the request fails at once with
+     * SERVER_NOT_TRUSTED and nothing is sent.
+     */
     bool queueRequest(HttpRequest&& request) override {
+        if (!isHttpsAddress(wifiConfig->baseUrl)) {
+            LOG_E(HTTP_TAG, "Request refused: BASE_URL is not https://");
+            if (request.onError) {
+                request.onError(
+                {WirelessError::SERVER_NOT_TRUSTED, "Server address is not https://"});
+            }
+            return false;
+        }
         httpQueue.push(std::move(request));
         return true;
     }
 
     void exec() override {
-        if (!wifiConnected && !wifiGivenUp) {
+        if (!wifiConnected && !wifiGivenUp && connectionAttemptTimer.isRunning()) {
             checkWifiConnection();
         } else if (wifiConnected && !httpClientInitialized) {
             httpClientInitialized = initializeHttpClient();
@@ -107,6 +128,7 @@ public:
         httpClientInitialized = false;
         wifiGivenUp = false;
         connectionAttemptTimer.invalidate();
+        clockGate.reset();
         httpClientState = HttpClientState::DISCONNECTED;
     }
 
@@ -158,6 +180,7 @@ public:
 
         // Start WiFi connection
         startWifiConnection();
+        connectionAttemptTimer.setTimer(WIFI_CONNECTION_TIMEOUT_MS);
 
         // Wait for connection with timeout
         int attempts = 0;
@@ -170,6 +193,8 @@ public:
         if (isStationConnected()) {
             wifiConnected = true;
             wifiGivenUp = false;
+            connectionAttemptTimer.invalidate();
+            startClockSync();
             channel = stationChannel();
             LOG_I(HTTP_TAG, "WiFi connected, IP: %s, Channel: %d",
                   stationIpString().c_str(), channel);
@@ -186,6 +211,30 @@ public:
     friend esp_err_t esp32_http_event_handler(esp_http_client_event_t* evt);
 
 private:
+    // SNTP starts on the first Wi-Fi connection and lwIP re-polls on its own. A
+    // later connection asks again at once while the clock is unset, and restarts
+    // SNTP if the configuration now names another server.
+    void startClockSync() {
+        if (wifiConfig->ntpServer.empty()) return;
+        if (clockSyncStarted && sntpServer == wifiConfig->ntpServer) {
+            if (!TlsClockGate::isClockSet()) {
+                esp_netif_sntp_start();
+            }
+            return;
+        }
+        if (clockSyncStarted) {
+            esp_netif_sntp_deinit();
+        }
+        // lwIP keeps this pointer, not a copy, so the driver owns the string.
+        sntpServer = wifiConfig->ntpServer;
+        esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(sntpServer.c_str());
+        config.wait_for_sync = false;
+        clockSyncStarted = esp_netif_sntp_init(&config) == ESP_OK;
+        if (!clockSyncStarted) {
+            LOG_E(HTTP_TAG, "SNTP did not start (%s)", sntpServer.c_str());
+        }
+    }
+
     /**
      * Station states this driver distinguishes. IDF only delivers these as
      * events, so the current state is tracked here for callers that poll.
@@ -323,6 +372,7 @@ private:
             LOG_I(HTTP_TAG, "WiFi connected, IP: %s, Channel: %d", stationIpString().c_str(), channel);
             wifiConnected = true;
             wifiGivenUp = false;
+            startClockSync();
             connectionAttemptTimer.invalidate();
             httpClientInitialized = initializeHttpClient();
             // Leave auto-reconnect ON so WiFi recovers from disconnections
@@ -356,20 +406,28 @@ private:
     }
 
     bool initializeHttpClient() {
+        // The SDK's debug logs include the HTTP request line.
+        esp_log_level_set("HTTP_CLIENT", ESP_LOG_WARN);
         esp_http_client_config_t config = {};
         config.event_handler = esp32_http_event_handler;
         config.timeout_ms = 10000;
         config.user_data = this;
         config.keep_alive_enable = true;
         config.url = wifiConfig->baseUrl.c_str();
-        // The server certificate is checked against the CA bundle compiled into
-        // IDF, hostname included.
-        config.crt_bundle_attach = esp_crt_bundle_attach;
+        config.transport = transport.initialize();
+        if (config.transport == nullptr) {
+            LOG_E(HTTP_TAG, "Failed to init authorized HTTPS transport");
+            return false;
+        }
+        // A redirect could lead away from https, so none is followed; it is
+        // answered as a failed request instead (httpStatusFailure).
+        config.disable_auto_redirect = true;
         config.is_async = true;
 
         httpClient = esp_http_client_init(&config);
 
         if (!httpClient) {
+            transport.destroy();
             LOG_E(HTTP_TAG, "Failed to init HTTP client");
         }
 
@@ -381,6 +439,7 @@ private:
             esp_http_client_cleanup(httpClient);
             httpClient = nullptr;
         }
+        transport.destroy();
     }
 
     // Headers persist on the reused handle. Delete by name: delete_all would drop Host/User-Agent.
@@ -404,13 +463,9 @@ private:
         }
     }
 
+    // Only an https:// address reaches here (queueRequest), so no scheme is added.
     std::string buildRequestUrl(const HttpRequest& request) const {
         std::string fullUrl = wifiConfig->baseUrl;
-
-        if (fullUrl.find("http://") == std::string::npos &&
-            fullUrl.find("https://") == std::string::npos) {
-            fullUrl = "http://" + fullUrl;
-        }
 
         if (!fullUrl.empty() && !request.path.empty()) {
             if (fullUrl.back() == '/' && request.path.front() == '/') {
@@ -433,6 +488,17 @@ private:
         if (retryAt != 0 && static_cast<long>(now - retryAt) < 0) {
             return;
         }
+        // A request with an independent clock authority must not fall back to desk UTC.
+        if (!httpQueue.front().requiresAuthenticatedUtc) {
+            switch (clockGate.check()) {
+                case TlsClockGate::Decision::HOLD: return;
+                case TlsClockGate::Decision::GIVE_UP:
+                    LOG_E(HTTP_TAG, "No usable local UTC for HTTPS");
+                    completeFront(false, {WirelessError::TIMEOUT, "Clock not set"});
+                    return;
+                case TlsClockGate::Decision::SEND: break;
+            }
+        }
         initiateHttpRequest(httpQueue.front());
     }
 
@@ -453,6 +519,7 @@ private:
         request.inProgress = true;
         request.lastAttemptTime = SimpleTimer::getPlatformClock()->milliseconds();
         currentRequest = &request;
+        writeAuthorization.begin(request);
 
         esp_http_client_set_url(httpClient, fullUrl.c_str());
 
@@ -478,23 +545,48 @@ private:
             esp_http_client_set_post_field(httpClient, nullptr, 0);
         }
 
-        LOG_D(HTTP_TAG, "Starting %s %s", request.method.c_str(), request.path.c_str());
+        LOG_D(HTTP_TAG, "Starting %s %s", request.method.c_str(),
+              request.getLoggablePath().c_str());
         // The first perform() runs in checkOngoingRequests() on the same exec() tick.
     }
 
-    // In async mode perform() returns ESP_ERR_HTTP_EAGAIN until the transfer is
-    // done, so it is called once per tick. Only connecting is non-blocking: once
-    // connected, each read and write can still block for up to timeout_ms. Its
-    // return is the only outcome this driver acts on, though IDF also reports a
-    // failure as HTTP_EVENT_ERROR.
+    // Keep SDK continuations only while their transport stays open.
     void pumpHttpTransfer() {
-        const esp_err_t err = esp_http_client_perform(httpClient);
-        if (err == ESP_ERR_HTTP_EAGAIN) {
+        if (!httpQueue.front().isDispatchAuthorized()) {
+            resetHttpClient();
+            completeFront(false, {WirelessError::TIMEOUT, "Request authorization expired"});
             return;
+        }
+        transport.beginPump();
+        errno = 0;
+        esp_err_t err = esp_http_client_perform(httpClient);
+        if (writeAuthorization.didRefuse()) {
+            resetHttpClient();
+            completeFront(false, {WirelessError::TIMEOUT, "Request authorization expired"});
+            return;
+        }
+        if (err == ESP_ERR_HTTP_EAGAIN) {
+            if (transport.canContinuePump()) return;
+            // The SDK closes on a nonpositive request-header write before it
+            // translates EAGAIN. Only the driver's bounded retry may reconnect.
+            err = ESP_ERR_HTTP_WRITE_DATA;
         }
         HttpRequest& request = httpQueue.front();
         if (err != ESP_OK) {
-            LOG_E(HTTP_TAG, "Request failed: %s (%s)", esp_err_to_name(err), request.path.c_str());
+            // esp-tls records the certificate verification flags of a refused
+            // handshake (CA, host name or dates); they go with the handle.
+            const int tlsFlags = transport.getCertificateFlags();
+            if (tlsFlags != 0) {
+                LOG_E(HTTP_TAG, "Server certificate not verified (flags 0x%x, %s)", tlsFlags,
+                      request.getLoggablePath().c_str());
+                resetHttpClient();
+                // No retry: the same server presents the same certificate.
+                completeFront(
+                false, {WirelessError::SERVER_NOT_TRUSTED, "Server certificate not verified"});
+                return;
+            }
+            LOG_E(HTTP_TAG, "Request failed: %s (%s)", esp_err_to_name(err),
+                  request.getLoggablePath().c_str());
             resetHttpClient();
             endAttempt({WirelessError::CONNECTION_FAILED, esp_err_to_name(err)});
             return;
@@ -502,18 +594,14 @@ private:
         deleteRequestHeaders(request);
 
         const int statusCode = esp_http_client_get_status_code(httpClient);
-        if (statusCode >= 200 && statusCode < 300) {
+        const std::optional<WirelessErrorInfo> failure = httpStatusFailure(statusCode);
+        if (!failure) {
             completeFront(true, {});
             return;
         }
-        LOG_E(HTTP_TAG, "HTTP %d for: %s (%s)", statusCode, request.path.c_str(),
-              buildRequestUrl(request).c_str());
-        logHttpErrorBody(request.responseData);
-        char errorMsg[64] = {0};
-        snprintf(errorMsg, sizeof(errorMsg), "HTTP Error: %d", statusCode);
-        const WirelessError errorType =
-            statusCode >= 500 ? WirelessError::SERVER_ERROR : WirelessError::INVALID_RESPONSE;
-        completeFront(false, {errorType, errorMsg, statusCode});
+        LOG_E(HTTP_TAG, "HTTP %d for: %s", statusCode, request.getLoggablePath().c_str());
+        if (!request.hasPrivatePath()) logHttpErrorBody(request.responseData);
+        completeFront(false, *failure);
     }
 
     void checkOngoingRequests() {
@@ -525,7 +613,7 @@ private:
         const unsigned long elapsedTime =
             SimpleTimer::getPlatformClock()->milliseconds() - request.lastAttemptTime;
         if (elapsedTime > REQUEST_TIMEOUT_MS) {
-            LOG_E(HTTP_TAG, "Timeout: %s", request.path.c_str());
+            LOG_E(HTTP_TAG, "Timeout: %s", request.getLoggablePath().c_str());
             resetHttpClient();
             endAttempt({WirelessError::TIMEOUT, "Request timed out"});
             return;
@@ -546,7 +634,8 @@ private:
         if (request.retryCount < MAX_RETRIES) {
             request.retryCount++;
             retryAt = SimpleTimer::getPlatformClock()->milliseconds() + (1UL << request.retryCount) * 1000;
-            LOG_W(HTTP_TAG, "Retrying %s (attempt %d)", request.path.c_str(), request.retryCount + 1);
+            LOG_W(HTTP_TAG, "Retrying %s (attempt %d)", request.getLoggablePath().c_str(),
+                  request.retryCount + 1);
             return;
         }
         completeFront(false, error);
@@ -555,6 +644,7 @@ private:
     // Pops the front request before calling back, so a callback may queue the
     // next request and the queue is never touched again for this one.
     void completeFront(bool success, const WirelessErrorInfo& error) {
+        writeAuthorization.clear();
         HttpRequest done = std::move(httpQueue.front());
         httpQueue.pop();
         currentRequest = nullptr;
@@ -591,29 +681,22 @@ private:
     std::queue<HttpRequest> httpQueue;
     esp_http_client_handle_t httpClient = nullptr;
     HttpRequest* currentRequest = nullptr;
+    HttpWriteAuthorization writeAuthorization;
+    AuthorizedHttpsTransport transport{writeAuthorization};
     HttpClientState httpClientState = HttpClientState::DISCONNECTED;
     // When the front request may be attempted again after a failure; 0 = now.
     unsigned long retryAt = 0;
+    TlsClockGate clockGate;
+    bool clockSyncStarted = false;
+    // The NTP server SNTP was started with; lwIP points into it.
+    std::string sntpServer;
 };
 
-// Defined after the class: syncs clock from the Date header, collects the
-// response body; outcomes are decided from perform()'s return in exec().
+// Defined after the class: collects the response body; outcomes are decided
+// from perform()'s return in exec().
 inline esp_err_t esp32_http_event_handler(esp_http_client_event_t* evt) {
     auto* client = static_cast<Esp32S3HttpClient*>(evt->user_data);
-    if (evt->event_id == HTTP_EVENT_ON_HEADER && evt->header_key != nullptr &&
-        strcasecmp(evt->header_key, "Date") == 0) {
-        const std::optional<int64_t> epochSec = parseHttpDate(evt->header_value);
-        if (epochSec.has_value()) {
-            struct timeval tv = {};
-            tv.tv_sec = static_cast<time_t>(*epochSec);
-            settimeofday(&tv, nullptr);
-            PlatformClock* clock = SimpleTimer::getPlatformClock();
-            LOG_I(HTTP_TAG, "Synced clock from HTTP Date: %lld (unixMs=%lld, uptimeMs=%lu)",
-                  static_cast<long long>(*epochSec),
-                  static_cast<long long>(clock ? clock->unixMilliseconds() : 0),
-                  clock ? clock->milliseconds() : 0UL);
-        }
-    } else if (evt->event_id == HTTP_EVENT_ON_DATA && client->currentRequest != nullptr) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && client->currentRequest != nullptr) {
         client->handleHttpData(client->currentRequest, evt->data, evt->data_len);
     }
     return ESP_OK;

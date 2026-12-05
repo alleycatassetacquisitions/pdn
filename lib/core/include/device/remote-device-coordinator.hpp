@@ -183,8 +183,7 @@ public:
     /**
      * Hands a received peer context to the game layer opaquely: the jack it
      * arrived on, the peer's device kind, and the raw profile bytes
-     * (PlayerProfile for PDN, FdnProfile for FDN). RDC reads only
-     * FdnProfile::utcUnixMs, for clock sync; otherwise opaque.
+     * (PlayerProfile for PDN, FdnProfile for FDN).
      */
     using ContextReceivedCallback =
         std::function<void(SerialIdentifier jack, DeviceType peerType,
@@ -230,9 +229,8 @@ public:
     /**
      * The peer's opaque profile bytes on `jack`, or nullptr before its context
      * arrives. PlayerProfile for a PDN peer, FdnProfile for an FDN one; which it
-     * is comes from getPeerDeviceType. RDC reads only FdnProfile::utcUnixMs. Held per jack
-     * rather than only forwarded on arrival, so a state mounting later still gets
-     * the peer's identity instead of only whoever was mounted at the time.
+     * is given by getPeerDeviceType. The bytes are held per jack so a state mounting later still
+     * gets the peer's identity instead of only whoever was mounted at the time.
      */
     virtual const uint8_t* getPeerProfile(SerialIdentifier jack, size_t& length) const {
         const JackHelloLink& link = helloByJack[jackIndex(jack)];

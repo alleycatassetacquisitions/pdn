@@ -6,6 +6,7 @@
 #include "alleycat-protobuf-test-helpers.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
 #include "connect-state-callback-tests.hpp"
+#include "device/drivers/native/native-pin-time.hpp"
 #include "device-player-codec-tests.hpp"
 #include "utility-tests.hpp"
 #include "game/player-provider.hpp"
@@ -21,6 +22,7 @@ public:
         fakeClock = new FakePlatformClock();
         SimpleTimer::setPlatformClock(fakeClock);
         fakeClock->setTime(0);
+        device.wirelessManager->setPinTimeSource(&pinTime);
 
         ON_CALL(*device.mockHttpClient, queueRequest(testing::_))
         .WillByDefault(Invoke([this](HttpRequest&& request) {
@@ -45,6 +47,7 @@ public:
     }
 
     FakePlatformClock* fakeClock = nullptr;
+    NativePinTime pinTime;
     PlayerProvider playerProvider;
     MockDevice device;
     std::vector<HttpRequest> queuedRequests;

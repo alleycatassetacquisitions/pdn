@@ -6,6 +6,7 @@
 #include "utils/simple-timer.hpp"
 #include "game/quickdraw-resources.hpp"
 #include "game/player-provider.hpp"
+#include "wireless/pin-time-source.hpp"
 
 class FirmwareUpdateManager;
 
@@ -80,9 +81,11 @@ private:
     void showLoadingGlyphs(PDN* pdn);
     void showAssetNotFoundPage(PDN* pdn);
     void beginFailurePage(PDN* pdn);
+    void onTimeStatus(PDN* pdn, PinTimeSource::Status status);
 
     WirelessManager* wirelessManager = nullptr;
     PlayerProvider* playerProvider = nullptr;
+    PinTimeSource* pinTimeSource = nullptr;
     SimpleTimer fetchTimer;
     SimpleTimer failurePageTimer;
     bool transitionToWelcomeState = false;

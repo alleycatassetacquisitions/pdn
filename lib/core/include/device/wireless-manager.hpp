@@ -118,17 +118,24 @@ public:
                peerComms->getPeerCommsState() == PeerCommsState::ENABLED;
     }
 
-    /** Queues an HTTP request, automatically switching to WiFi mode if needed. */
+    /** Queues before switching radio modes so a refused request leaves ESP-NOW available. */
     bool queueHttpRequest(HttpRequest&& request) {
-        if (currentMode != WirelessMode::WIFI) {
-            LOG_I(WM_TAG, "Auto-switching to WiFi mode for HTTP request");
-            enableWifiMode();
+        if (httpClient == nullptr) {
+            LOG_E(WM_TAG, "Cannot queue HTTP request - no HTTP client");
+            if (request.onError) {
+                request.onError({WirelessError::INVALID_STATE, "No HTTP client"});
+            }
+            return false;
         }
-
-        // Note: We queue the request even if not fully connected yet,
-        // the HTTP client will process it once connection is established
-        return httpClient->queueRequest(std::move(request));
+        if (!httpClient->queueRequest(std::move(request))) return false;
+        if (currentMode != WirelessMode::WIFI) enableWifiMode();
+        return true;
     }
+
+    /** Supplies the device's locally owned UTC source for PIN registration. */
+    void setPinTimeSource(class PinTimeSource* source) { pinTimeSource = source; }
+    /** Returns the PIN clock source, or null if unavailable. */
+    class PinTimeSource* getPinTimeSource() const { return pinTimeSource; }
 
     /** Sends a peer-to-peer packet via ESP-NOW, rejecting sends while WiFi holds the radio. */
     int sendEspNowData(const uint8_t* dst, PktType packetType, const uint8_t* data, size_t length) {
@@ -196,5 +203,6 @@ public:
 private:
     PeerCommsInterface* peerComms;
     HttpClientInterface* httpClient;
+    class PinTimeSource* pinTimeSource = nullptr;
     WirelessMode currentMode;
 };
