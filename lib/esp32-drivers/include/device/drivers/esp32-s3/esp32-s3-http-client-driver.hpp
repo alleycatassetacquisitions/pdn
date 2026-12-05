@@ -43,7 +43,6 @@ inline esp_err_t esp32_http_event_handler(esp_http_client_event_t* evt);
  */
 class Esp32S3HttpClient : public HttpClientDriverInterface {
 public:
-    static const int CONNECT_POLL_MS = 100;
     static const int WIFI_CONNECTION_TIMEOUT_MS = 12500;  // 2.5 sec * 5 attempts
     static const uint8_t MAX_RETRIES = 1;
 
@@ -174,38 +173,9 @@ public:
     void connect() {
         LOG_I(HTTP_TAG, "Enabling HTTP mode...");
 
-        if (wifiConnected && isStationConnected()) {
-            LOG_D(HTTP_TAG, "Already connected to WiFi");
-        }
-
-        // Start WiFi connection
+        // Association completes in exec(); the main loop must keep parsing HELLO.
         startWifiConnection();
         connectionAttemptTimer.setTimer(WIFI_CONNECTION_TIMEOUT_MS);
-
-        // Wait for connection with timeout
-        int attempts = 0;
-        const int maxAttempts = 50;  // 5 seconds max (50 * 100ms)
-        while (!isStationConnected() && attempts < maxAttempts) {
-            vTaskDelay(pdMS_TO_TICKS(CONNECT_POLL_MS));
-            attempts++;
-        }
-
-        if (isStationConnected()) {
-            wifiConnected = true;
-            wifiGivenUp = false;
-            connectionAttemptTimer.invalidate();
-            startClockSync();
-            channel = stationChannel();
-            LOG_I(HTTP_TAG, "WiFi connected, IP: %s, Channel: %d",
-                  stationIpString().c_str(), channel);
-
-            if (!httpClientInitialized) {
-                httpClientInitialized = initializeHttpClient();
-            }
-            httpClientState = HttpClientState::CONNECTED;
-        } else {
-            LOG_W(HTTP_TAG, "WiFi connection failed after %d attempts", attempts);
-        }
     }
 
     friend esp_err_t esp32_http_event_handler(esp_http_client_event_t* evt);
@@ -516,6 +486,7 @@ private:
         }
 
         request.responseData = "";
+        request.responseTooLarge = false;
         request.inProgress = true;
         request.lastAttemptTime = SimpleTimer::getPlatformClock()->milliseconds();
         currentRequest = &request;
@@ -563,6 +534,13 @@ private:
         if (writeAuthorization.didRefuse()) {
             resetHttpClient();
             completeFront(false, {WirelessError::TIMEOUT, "Request authorization expired"});
+            return;
+        }
+        if (httpQueue.front().responseTooLarge) {
+            const WirelessErrorInfo failure =
+            httpResponseOverflow(esp_http_client_get_status_code(httpClient));
+            resetHttpClient();
+            completeFront(false, failure);
             return;
         }
         if (err == ESP_ERR_HTTP_EAGAIN) {
@@ -660,7 +638,8 @@ private:
 
     void handleHttpData(HttpRequest* request, void* data, int dataLen) {
         if (dataLen > 0) {
-            request->responseData.append(reinterpret_cast<char*>(data), dataLen);
+            request->appendResponseData(data, static_cast<size_t>(dataLen));
+            if (request->responseTooLarge) transport.abortResponse();
         }
     }
 

@@ -4,11 +4,13 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <vector>
 #include "device/serial-manager.hpp"
 #include "device/serial-frame-parser.hpp"
+#include "device/application-frame-hand-off.hpp"
 #include "utils/simple-timer.hpp"
 #include "device/wireless-manager.hpp"
 #include "wireless/reliable-transport.hpp"
@@ -97,6 +99,9 @@ public:
      */
     virtual const uint8_t* getPeerMac(SerialIdentifier jack) const;
 
+    /** Local generation of this Connected jack, or zero when it has no live session. */
+    uint32_t getJackSession(SerialIdentifier jack) const;
+
     /** The direct peer's hardware kind (PDN/FDN) for the given jack. */
     virtual DeviceType getPeerDeviceType(SerialIdentifier jack) const;
 
@@ -147,9 +152,9 @@ public:
     }
 
     // ---- Per-jack HELLO connectivity ----
-    // HELLO is the only thing serial carries: discovery, liveness and hop-by-hop
-    // chain context. Each jack runs an independent link SM fed by the real
-    // exec()-driven RX byte pump.
+    // HELLO carries discovery, liveness and hop-by-hop chain context; the only
+    // other jack traffic is the application frame. Each jack runs an
+    // independent link SM fed by the real exec()-driven RX byte pump.
 
     // The jacks that can carry a HELLO link, in the order sync() drives them.
     static constexpr std::array<SerialIdentifier, 3> HELLO_JACKS = {
@@ -210,10 +215,27 @@ public:
     }
 
     /**
+     * Answers, on an FDN, whether the registration turn is with the PDN whose
+     * radio MAC is `peerMac`. Read at send time, as the self profile is.
+     */
+    using RegistrationTurnProvider = std::function<bool(const uint8_t* peerMac)>;
+
+    /**
+     * Registers the registration-turn source an FDN's contexts carry; null
+     * removes it, and with none every context says the turn is closed. An FDN
+     * context whose send is abandoned while its peer stays Connected is sent
+     * again, so a PDN never keeps a turn the FDN has moved on from.
+     */
+    void setRegistrationTurnProvider(RegistrationTurnProvider provider) {
+        registrationTurnProvider = std::move(provider);
+    }
+
+    /**
      * Queues a fresh context to the peer on every Connected jack. The exchange
      * is otherwise once-per-connect, so a profile field a peer acts on (the
-     * hunter/bounty role) changing on an already-open link has to push itself
-     * or the peer keeps acting on the stale value until the next replug.
+     * hunter/bounty role, an FDN's registration turn) changing on an
+     * already-open link has to push itself or the peer keeps acting on the
+     * stale value until the next replug.
      */
     void resendContext();
 
@@ -238,8 +260,80 @@ public:
         return link.peerProfileLen == 0 ? nullptr : link.peerProfile.data();
     }
 
+    /**
+     * Copies the PlayerProfile the PDN peer on `jack` sent. False, leaving
+     * `profile` as it was, while the jack holds no PDN profile.
+     */
+    bool getPeerPlayerProfile(SerialIdentifier jack, PlayerProfile& profile) const {
+        size_t length = 0;
+        const uint8_t* bytes = getPeerProfile(jack, length);
+        if (getPeerDeviceType(jack) != DeviceType::PDN || bytes == nullptr ||
+            length < sizeof(PlayerProfile)) {
+            return false;
+        }
+        memcpy(&profile, bytes, sizeof(profile));
+        return true;
+    }
+
     /** True while a context send to `mac` is still awaiting its SEND_SUCCESS. */
     bool isContextSendPending(const uint8_t* mac) const;
+
+    // ---- Application frame ----
+    // The one frame a jack carries besides HELLO: a kind and up to
+    // APPLICATION_PAYLOAD_MAX_LEN bytes for the peer on that jack, for bytes
+    // that must not cross the radio. RDC routes it by kind with the jack and
+    // never reads the payload.
+
+    /** One received frame of the registered kind; `payload` is valid for the call. */
+    using ApplicationFrameCallback =
+    std::function<void(SerialIdentifier jack, const uint8_t* payload, size_t length)>;
+
+    /** How one frame of the registered kind this device sent ended, and on which jack. */
+    using ApplicationFrameOutcomeCallback =
+    std::function<void(SerialIdentifier jack, ApplicationFrameOutcome outcome)>;
+
+    /**
+     * Registers the one owner of `kind`: its receiver, its outcome observer,
+     * either may be null. Both null removes it. False, with a LOG_E and the
+     * owner kept, when `kind` already has one. Receivers get, on the main
+     * loop, only frames whose source is the jack's HELLO peer (never this
+     * device's own echo), and only once that peer is Connected: a frame from
+     * a peer still Connecting is held, latest wins, until it connects, and
+     * wiped if it leaves first. Each accepted send is reported once: WRITTEN
+     * at the sync() after every byte went to the UART (nothing confirms the
+     * peer parsed it), or DROPPED at link-down for a frame not yet begun;
+     * every outcome is out before another peer can be Connected on the jack.
+     */
+    bool setOnApplicationFrame(ApplicationFrameKind kind, ApplicationFrameCallback onFrame,
+                               ApplicationFrameOutcomeCallback onOutcome = nullptr);
+
+    /**
+     * Queues one frame of `kind` carrying `length` bytes of `payload` for the
+     * peer Connected on `jack`, written whole straight after that jack's next
+     * HELLO. Main loop only. False, with a LOG_E, when `length` exceeds
+     * APPLICATION_PAYLOAD_MAX_LEN or `payload` is null with a length, no peer
+     * is Connected on `jack`, or the jack's last frame has no outcome reported
+     * yet. The coordinator's copy is wiped once written or dropped.
+     */
+    virtual bool sendApplicationFrame(SerialIdentifier jack, ApplicationFrameKind kind,
+                                      const uint8_t* payload, size_t length);
+
+    /** Queues desk DATA with a lease the UART writer rechecks at acquisition. */
+    bool sendDeskData(SerialIdentifier jack, const uint8_t* payload, size_t length,
+                      unsigned long deadline);
+    /** Revokes the current desk's unwritten queued frame without touching other kinds. */
+    void cancelDeskWrite(SerialIdentifier jack);
+    /** Evaluates a local, nonblocking withdrawal predicate under the writer's ownership lock. */
+    template <typename Predicate>
+    void cancelDeskWriteIf(SerialIdentifier jack, Predicate shouldRevoke) {
+        reportApplicationFrameOutcome(
+        jack, helloByJack[jackIndex(jack)].applicationFrameHandOff.dropIfKind(
+              ApplicationFrameKind::DESK_TRANSACTION, shouldRevoke));
+    }
+    /** Whether the UART writer has acquired the queued desk frame. */
+    bool hasDeskWriteStarted(SerialIdentifier jack) const;
+    /** Revokes the unwritten opt-in and queues its withdrawal behind anything already writing. */
+    void deferDeskExit(SerialIdentifier jack, const uint8_t* payload, size_t length);
 
     /**
      * Native/test hook: suppress the FreeRTOS emit-task spawn so the caller
@@ -248,8 +342,9 @@ public:
     void setExternalConnectivityTask(bool external) { externalConnectivityTask = external; }
 
     /**
-     * Emits one HELLO frame on every jack from the published atomic snapshot;
-     * touches no main-loop state and fires no callback.
+     * Emits one HELLO frame on every jack from the published atomic snapshot,
+     * each followed by the application frame queued for that jack, if any;
+     * touches no other main-loop state and fires no callback.
      */
     void emitHello();
 
@@ -299,6 +394,13 @@ private:
     void notifyChainChange();
     void recordJackContext(SerialIdentifier jack, DeviceType peerType, uint8_t chainRole,
                            uint16_t peerUserId, const uint8_t* profile, size_t len);
+    void onApplicationFrameReceived(SerialIdentifier jack, const ApplicationFrameHeader& header,
+                                    const uint8_t* payload);
+    void reportApplicationFrameOutcome(SerialIdentifier jack,
+                                       std::optional<SettledApplicationFrame> settled);
+    bool offerApplicationFrame(SerialIdentifier jack, ApplicationFrameKind kind,
+                               const uint8_t* payload, size_t length,
+                               const ApplicationFrameHandOff::WriteLease* lease);
 
     SerialManager* serialManager = nullptr;
     WirelessManager* wirelessManager = nullptr;
@@ -323,13 +425,39 @@ private:
         // stays opaque and reaches the game layer as raw bytes.
         uint16_t peerUserId = PEER_USER_ID_NONE;
         SimpleTimer contextResendThrottleTimer;
+        ApplicationFrameHandOff applicationFrameHandOff;
+        // The latest frame from a peer still Connecting, handed up on its
+        // Connected edge and wiped at link-down.
+        struct HeldApplicationFrame {
+            bool held = false;
+            ApplicationFrameHeader header{};
+            std::array<uint8_t, APPLICATION_PAYLOAD_MAX_LEN> payload{};
+            /** Wipes a frame still held. */
+            ~HeldApplicationFrame() { clear(); }
+            /** Lets go of the frame and wipes its bytes. */
+            void clear() {
+                held = false;
+                secureWipe(payload.data(), payload.size());
+            }
+        } heldApplicationFrame;
+        std::atomic<uint32_t> session{0};
+        HelloLiveness liveness{HELLO_SILENT_LINK_MS};
+        HeldApplicationFrame pendingDeskExit;
+        uint32_t deskExitSession = 0;
     };
     std::array<JackHelloLink, NUM_JACKS> helloByJack;
     bool externalConnectivityTask = false;
     ContextReceivedCallback contextReceivedCallback;
     SelfProfileProvider selfProfileProvider;
+    RegistrationTurnProvider registrationTurnProvider;
     std::array<uint8_t, 6> selfMac{};
     DeviceType selfDeviceType = DeviceType::UNKNOWN;
+
+    struct ApplicationFrameOwner {
+        ApplicationFrameCallback onFrame;
+        ApplicationFrameOutcomeCallback onOutcome;
+    };
+    std::array<ApplicationFrameOwner, APPLICATION_FRAME_KIND_COUNT> applicationFrameOwners;
 
     // Owned reliable transport + one context channel per device-type PktType.
     // Device-level, not per-jack: on receive the source MAC is matched back to a

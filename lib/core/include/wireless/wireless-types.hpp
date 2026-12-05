@@ -25,6 +25,12 @@ struct WirelessErrorInfo {
     int httpStatus = 0;
 };
 
+/** Preserves a parsed final status without allowing an oversized body to succeed. */
+inline WirelessErrorInfo httpResponseOverflow(int parsedStatus) {
+    return {WirelessError::INVALID_RESPONSE, "HTTP response too large",
+            parsedStatus >= 200 && parsedStatus <= 599 ? parsedStatus : 0};
+}
+
 /** Whether @p baseUrl is an https:// address, the only kind the FDN sends to. */
 inline bool isHttpsAddress(const std::string& baseUrl) { return baseUrl.rfind("https://", 0) == 0; }
 
@@ -76,6 +82,17 @@ struct HttpRequest {
     unsigned long lastAttemptTime;
     int retryCount;
     std::string responseData;
+    size_t maxResponseBytes = std::string::npos;
+    bool responseTooLarge = false;
+
+    /** Refuses an oversized stream before allocating or buffering its next chunk. */
+    void appendResponseData(const void* bytes, size_t length) {
+        if (responseTooLarge || length > maxResponseBytes - responseData.size()) {
+            responseTooLarge = true;
+            return;
+        }
+        responseData.append(static_cast<const char*>(bytes), length);
+    }
     std::vector<std::pair<std::string, std::string>> requestHeaders;
     size_t loggablePathLength = std::string::npos;
     std::function<bool()> authorizeDispatch;

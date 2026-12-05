@@ -1,14 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <cerrno>
-#include <cstring>
 
-#include <esp_crt_bundle.h>
 #include <esp_tls.h>
 #include <esp_transport.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
 
+#include "device/drivers/esp32-s3/https-connection-job.hpp"
 #include "wireless/http-write-authorization.hpp"
 
 /** ESP-IDF HTTP transport using verified ESP-TLS and a nonblocking application BIO. */
@@ -19,7 +19,10 @@ public:
         : authorization(authorization) {}
 
     /** Destroys the caller-owned custom transport after the HTTP handle. */
-    ~AuthorizedHttpsTransport() { destroy(); }
+    ~AuthorizedHttpsTransport() {
+        destroy();
+        if (job != nullptr) job->release();
+    }
 
     /** Builds the custom transport handle accepted by the SDK HTTP client. */
     esp_transport_handle_t initialize() {
@@ -61,62 +64,86 @@ public:
     /** TLS verification flags captured before the transport is reset. */
     int getCertificateFlags() const { return certificateFlags; }
 
-    /** Begins one SDK pump, whose close callback can invalidate an EAGAIN result. */
-    void beginPump() { closedDuringPump = false; }
+    /** Starts one SDK pump with bounded response reads, including the socket BIO. */
+    void beginPump() {
+        closedDuringPump = false;
+        stopResponse = false;
+        responseReadsLeft = RESPONSE_READS_PER_PUMP;
+        socketReadsLeft = SOCKET_READS_PER_PUMP;
+    }
+
+    /** Stops further SDK reads in this pump after the body overflow callback. */
+    void abortResponse() { stopResponse = true; }
 
     /** False if ESP-IDF closed the connection while reporting backpressure. */
     bool canContinuePump() const { return !closedDuringPump; }
 
 private:
+    static constexpr unsigned RESPONSE_READS_PER_PUMP = 2;
+    static constexpr unsigned SOCKET_READS_PER_PUMP = 4;
+    static constexpr int RESPONSE_READ_SIZE = 512;
+    static constexpr size_t SOCKET_READ_SIZE = 1024;
+
     static AuthorizedHttpsTransport& owner(esp_transport_handle_t handle) {
         return *static_cast<AuthorizedHttpsTransport*>(esp_transport_get_context_data(handle));
     }
 
     int connect(const char* host, int port, int timeout) {
-        if (tls == nullptr) {
-            tls = esp_tls_init();
-            if (tls == nullptr) return -1;
-            config = {};
-            config.non_block = true;
-            config.timeout_ms = timeout;
-            config.crt_bundle_attach = esp_crt_bundle_attach;
+        if (job != nullptr && discardConnection) {
+            // DNS cannot be interrupted. Do not start overlapping workers or
+            // reuse a connection from a cancelled HTTP attempt.
+            if (!job->isFinished()) return 0;
+            job->release();
+            job = nullptr;
+        }
+        if (job == nullptr) {
             certificateFlags = 0;
+            discardConnection = false;
+            job = HttpsConnectionJob::start(host, port, timeout);
+            return job == nullptr ? -1 : 0;
         }
-        const int result = esp_tls_conn_new_async(host, std::strlen(host), port, &config, tls);
-        if (result < 0) {
-            esp_tls_error_handle_t error = nullptr;
-            if (esp_tls_get_error_handle(tls, &error) == ESP_OK) {
-                esp_tls_get_and_clear_last_error(error, nullptr, &certificateFlags);
-            }
+        if (!job->isFinished()) return 0;
+        tls = job->takeConnection(certificateFlags);
+        job->release();
+        job = nullptr;
+        if (tls == nullptr) return -1;
+        if (esp_tls_get_conn_sockfd(tls, &socket.fd) != ESP_OK ||
+            mbedtls_net_set_nonblock(&socket) != 0) {
             close();
-        } else if (result == 1) {
-            if (esp_tls_get_conn_sockfd(tls, &socket.fd) != ESP_OK) {
-                close();
-                return -1;
-            }
-            mbedtls_ssl_context* ssl =
-            static_cast<mbedtls_ssl_context*>(esp_tls_get_ssl_context(tls));
-            // ESP-TLS completed the CA, hostname and date checks with its normal BIO.
-            // No application traffic can be written until this guarded BIO is installed.
-            mbedtls_ssl_set_bio(
-            ssl, this,
-            [](void* context, const unsigned char* bytes, size_t length) {
-                AuthorizedHttpsTransport& self = *static_cast<AuthorizedHttpsTransport*>(context);
-                return self.authorization.write(
-                [&]() { return mbedtls_net_send(&self.socket, bytes, length); },
-                MBEDTLS_ERR_NET_SEND_FAILED);
-            },
-            [](void* context, unsigned char* bytes, size_t length) {
-                AuthorizedHttpsTransport& self = *static_cast<AuthorizedHttpsTransport*>(context);
-                return mbedtls_net_recv(&self.socket, bytes, length);
-            },
-            nullptr);
+            return -1;
         }
-        return result;
+        mbedtls_ssl_context* ssl = static_cast<mbedtls_ssl_context*>(esp_tls_get_ssl_context(tls));
+        // The worker finished normal certificate verification. Install the
+        // main-loop authorization callback before allowing application writes.
+        mbedtls_ssl_set_bio(
+        ssl, this,
+        [](void* context, const unsigned char* bytes, size_t length) {
+            AuthorizedHttpsTransport& self = *static_cast<AuthorizedHttpsTransport*>(context);
+            return self.authorization.write(
+            [&]() { return mbedtls_net_send(&self.socket, bytes, length); },
+            MBEDTLS_ERR_NET_SEND_FAILED);
+        },
+        [](void* context, unsigned char* bytes, size_t length) {
+            AuthorizedHttpsTransport& self = *static_cast<AuthorizedHttpsTransport*>(context);
+            if (self.socketReadsLeft == 0) return ESP_TLS_ERR_SSL_WANT_READ;
+            --self.socketReadsLeft;
+            return mbedtls_net_recv(&self.socket, bytes, std::min(length, SOCKET_READ_SIZE));
+        },
+        nullptr);
+        return 1;
     }
 
     int read(char* bytes, int length) {
-        const int result = esp_tls_conn_read(tls, bytes, length);
+        if (stopResponse) {
+            errno = 0;
+            return -1;
+        }
+        if (responseReadsLeft == 0) {
+            errno = EAGAIN;
+            return ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT;
+        }
+        --responseReadsLeft;
+        const int result = esp_tls_conn_read(tls, bytes, std::min(length, RESPONSE_READ_SIZE));
         if (result == ESP_TLS_ERR_SSL_WANT_READ || result == ESP_TLS_ERR_SSL_WANT_WRITE ||
             result == ESP_TLS_ERR_SSL_TIMEOUT) {
             // HTTP checks the transport code for headers and errno for body continuations.
@@ -137,13 +164,19 @@ private:
         if (tls != nullptr) esp_tls_conn_destroy(tls);
         tls = nullptr;
         socket.fd = -1;
+        discardConnection = job != nullptr;
+        if (discardConnection) job->cancel();
     }
 
     HttpWriteAuthorization& authorization;
     esp_transport_handle_t handle = nullptr;
     esp_tls_t* tls = nullptr;
-    esp_tls_cfg_t config{};
+    HttpsConnectionJob* job = nullptr;
     mbedtls_net_context socket{-1};
     int certificateFlags = 0;
     bool closedDuringPump = false;
+    bool discardConnection = false;
+    bool stopResponse = false;
+    unsigned responseReadsLeft = 0;
+    unsigned socketReadsLeft = 0;
 };

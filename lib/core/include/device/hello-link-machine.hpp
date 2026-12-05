@@ -6,6 +6,7 @@
 #include <functional>
 #include <utility>
 
+#include "device/hello-liveness.hpp"
 #include "state/state-machine.hpp"
 #include "device/serial-manager.hpp"
 #include "device/serial-frame-parser.hpp"
@@ -14,11 +15,9 @@
 // RDC. Three states — Idle / Connecting / Connected — on the project's StateMachine
 // framework.
 //
-// Liveness (lastHelloMs) is inherently cross-state: every HELLO refreshes the
-// watchdog in Connecting and Connected alike, so it lives on this shared context,
-// not on any one State. The per-transition triggers stay where the framework wants
-// them — private flags on the state that owns the edge, set by the machine's event
-// inputs and read by the transition predicates.
+// The jack owns one liveness timestamp, shared across states and with its writer.
+// The per-transition triggers stay where the framework wants them — private
+// flags on the state that owns the edge, read by the transition predicates.
 
 enum HelloLinkStateId {
     HELLO_LINK_MACHINE = 89,
@@ -28,6 +27,11 @@ enum HelloLinkStateId {
 };
 
 struct HelloLinkContext {
+    /** Borrows the observation shared with this jack's writer. */
+    explicit HelloLinkContext(const HelloLiveness& liveness)
+        : liveness(liveness) {}
+
+    const HelloLiveness& liveness;
     SerialIdentifier jack{};
     std::function<unsigned long()> nowMs;
     std::function<void(SerialIdentifier)> onContextRequest;    // every jack, on entering Connecting
@@ -38,14 +42,12 @@ struct HelloLinkContext {
     // is folded into the owner's wiring, so there is no separate hook.
     std::function<void(SerialIdentifier, const std::array<uint8_t, 6>&)> onLinkDown;
 
-    unsigned long silentLinkMs = 100;
     unsigned long contextTimeoutMs = 500;
 
-    unsigned long lastHelloMs = 0;
     std::array<uint8_t, 6> peerMac{};  // source MAC last heard; the owner's per-jack peer identity
 
-    /** Milliseconds elapsed since the last HELLO on this jack. */
-    unsigned long sinceHello() const { return nowMs() - lastHelloMs; }
+    /** Whether the watchdog's observation is still within the silent-link window. */
+    bool isLive() const { return liveness.isLiveAt(nowMs()); }
 };
 
 class HelloIdleState : public TypedState<Device> {
@@ -109,7 +111,7 @@ public:
     // No HELLO within the silent-link window, or a context exchange that never
     // completes, drops the link back to Idle.
     bool transitionToIdle() {
-        return context->sinceHello() > context->silentLinkMs ||
+        return !context->isLive() ||
                context->nowMs() - connectingSinceMs > context->contextTimeoutMs;
     }
 
@@ -134,7 +136,8 @@ public:
         if (context->onJackChange) context->onJackChange(context->jack, false);
     }
 
-    bool transitionToIdle() { return context->sinceHello() > context->silentLinkMs; }
+    /** Leaves Connected once the shared HELLO observation expires. */
+    bool transitionToIdle() { return !context->isLive(); }
 
 private:
     HelloLinkContext* context = nullptr;
@@ -164,18 +167,14 @@ public:
         stateMap.push_back(connected);
     }
 
-    // A HELLO stamps liveness on every state; it only opens a new link while Idle.
-    // The self-echo / all-zero reject happens upstream in the RDC (it owns selfMac).
+    // The RDC validates and stamps the HELLO; here it opens a link or replaces the peer.
     void onHelloReceived(const HelloPayload& hello) {
-        // A live link hearing a different source MAC means the peer was swapped
-        // before the silent-link watchdog fired. Tear down to Idle first — its
-        // mount fires onLinkDown — so the old link's parser and chain state are
-        // gone before this same HELLO opens the fresh link below.
+        // A different source replaces the peer before the silent-link watchdog.
+        // Idle resets its parser and downstream state.
         if (currentState && currentState->getStateId() != HELLO_LINK_IDLE &&
             memcmp(context.peerMac.data(), hello.source, 6) != 0) {
             skipToState(nullptr, 0);
         }
-        context.lastHelloMs = context.nowMs();
         // A live link past the guard above already tracks this source, so the peer
         // identity only ever changes here: Idle takes it and publishes it as it
         // dismounts into Connecting.
@@ -194,6 +193,11 @@ public:
 
     int currentStateId() const {
         return currentState ? currentState->getStateId() : HELLO_LINK_IDLE;
+    }
+
+    /** Connected and not yet past the silence deadline, even before the next loop. */
+    bool isConnectedAndLive() const {
+        return currentStateId() == HELLO_LINK_CONNECTED && context.isLive();
     }
 
     /**

@@ -2187,6 +2187,8 @@ TEST(ServerTrust, isHttpsAddressAcceptsOnlyTheHttpsScheme) {
 }
 TEST(ServerTrust, httpStatusFailureRefusesRedirects) { httpStatusFailureRefusesRedirects(); }
 
+#include "desk-entry-test-cases.hpp"
+
 // ============================================
 // MAIN
 // ============================================
