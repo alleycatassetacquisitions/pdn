@@ -134,7 +134,7 @@ struct QuickdrawAppsForTest {
     /** Constructs and populates the five apps without mounting any of them. */
     QuickdrawAppsForTest() {
         GameContext context;
-        playerFetch = new PlayerFetchApp(nullptr, nullptr, nullptr, false);
+        playerFetch = new PlayerFetchApp(nullptr, nullptr, nullptr, nullptr, false);
         hub = new HubApp(context);
         match = new MatchApp(context);
         shootout = new ShootoutApp(context);

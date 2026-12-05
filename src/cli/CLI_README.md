@@ -86,6 +86,11 @@ The simulator includes a mock HTTP server that handles:
 
 Use `http offline` to simulate network failures.
 
+After `reboot`, tap primary to change a digit and secondary to submit each
+digit. Enter `0000` for Demo, or hold primary for the optional wristband
+screen. The simulator defaults to local time/HTTP fixtures rather than a live
+NDN or registration service; unknown ordinary PINs return to PIN entry.
+
 ## Example Session
 
 ```bash
