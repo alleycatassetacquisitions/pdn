@@ -32,6 +32,7 @@ struct LastMatchDisplay {
     unsigned long boostMs = 0;        // boost applied at own button press
     unsigned long penaltyMs = 0;      // early-press penalty applied at own button press
     bool hasData = false;
+    bool isPractice = false;
 };
 
 struct ActiveMatchState {
@@ -85,10 +86,10 @@ public:
     /** True once the match handshake has completed and countdown may begin. */
     bool isMatchReady() const;
 
-    /**
-     * Finalizes the active match and clears active match state. A standalone match
-     * is appended to the ring, unless 32 records already wait there.
-     */
+    /** True for a standalone match without two distinct non-nil player UUIDs. */
+    bool isPracticeMatch() const;
+
+    /** Clears the match and appends a standalone, non-practice result to the local ring. */
     bool finalizeMatch();
 
     bool setHunterDrawTime(unsigned long hunter_time_ms);

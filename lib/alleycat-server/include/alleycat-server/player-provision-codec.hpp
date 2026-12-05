@@ -7,7 +7,7 @@
 #include "game/player.hpp"
 #include "game/player-types.hpp"
 
-/** Encodes the PlayerProvisionPacket an FDN sends a cabled PDN. No platform dependencies. */
+/** Codec for the PlayerProvisionPacket an FDN sends a cabled PDN. No platform dependencies. */
 namespace PlayerProvisionCodec {
 
 /** Packs @p player's registration fields for serial delivery. */
@@ -31,6 +31,37 @@ inline PlayerProvisionPacket encode(const Player& player) {
                 sizeof(wire.affiliationName) - 1);
     }
     return pkt;
+}
+
+/**
+ * Applies the fixed cabled profile with bounded names and affiliation count.
+ *
+ * @return false for a nil player ID.
+ */
+inline bool decode(const PlayerProvisionPacket& pkt, Player& outPlayer) {
+    UUIDBytes playerId{};
+    memcpy(playerId.bytes, pkt.playerId, UUIDBytes::SIZE);
+    char playerName[PlayerLimits::NAME_BUFFER_SIZE] = {};
+    strncpy(playerName, pkt.playerName, PlayerLimits::NAME_BUFFER_SIZE - 1);
+    if (playerId.isZero()) return false;
+
+    Team team{};
+    memcpy(team.id.bytes, pkt.teamId, UUIDBytes::SIZE);
+    strncpy(team.name, pkt.teamName, PlayerLimits::NAME_BUFFER_SIZE - 1);
+
+    const size_t count = std::min<size_t>(pkt.affiliationCount, PlayerLimits::MAX_AFFILIATIONS);
+    std::vector<Affiliation> affiliations(count);
+    for (size_t i = 0; i < count; ++i) {
+        const WireAffiliation& wire = pkt.affiliations[i];
+        memcpy(affiliations[i].categoryId.bytes, wire.categoryId, UUIDBytes::SIZE);
+        strncpy(affiliations[i].categoryName, wire.categoryName,
+                PlayerLimits::NAME_BUFFER_SIZE - 1);
+        memcpy(affiliations[i].affiliationId.bytes, wire.affiliationId, UUIDBytes::SIZE);
+        strncpy(affiliations[i].affiliationName, wire.affiliationName,
+                PlayerLimits::NAME_BUFFER_SIZE - 1);
+    }
+    outPlayer.applyRegistrationProfile(playerId, playerName, team, affiliations);
+    return true;
 }
 
 }  // namespace PlayerProvisionCodec

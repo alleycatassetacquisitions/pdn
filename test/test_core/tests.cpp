@@ -662,12 +662,16 @@ TEST_F(SerialTestSuite, whenHeadIsEmptyReadStringStillReturnsNextString) {
 // PLAYER TESTS
 // ============================================
 
-TEST_F(PlayerTestSuite, roleChangeFiresOnlyOnFlip) {
-    playerRoleChangeFiresOnlyOnFlip(player);
+TEST_F(PlayerTestSuite, roleChangeFiresOnFlipAndProfileChange) {
+    playerRoleChangeFiresOnFlipAndProfileChange(player);
 }
 
 TEST_F(PlayerTestSuite, profileCarriesRoleAndIdentity) {
     playerProfileCarriesRoleAndIdentity(player);
+}
+
+TEST_F(PlayerTestSuite, profileMapsRoleAndAllegiance) {
+    playerProfileMapsRoleAndAllegiance(player);
 }
 
 TEST_F(PlayerTestSuite, testPlayerIdFromMacIsDistinctAndNeverV4) {
@@ -1066,34 +1070,6 @@ TEST(PlayerRegistrationShim, formatsServerIdAsUserId) { playerLegacyShimFormatsS
 // ============================================
 // PLAYER FETCH APP TESTS
 // ============================================
-
-TEST_F(PlayerFetchTestSuite, pinEntryRoutesNonDemoPinToFetch) {
-    pinEntryRoutesNonDemoPinToFetch(this);
-}
-
-TEST_F(PlayerFetchTestSuite, pinEntryRoutesDemoPinToChooseTeam) {
-    pinEntryRoutesDemoPinToChooseTeam(this);
-}
-
-TEST_F(PlayerFetchTestSuite, fetchUserQueuesDevicePlayerLookup) {
-    fetchUserQueuesDevicePlayerLookup(this);
-}
-
-TEST_F(PlayerFetchTestSuite, fetchUserStoresDevicePlayerOnSuccess) {
-    fetchUserStoresDevicePlayerOnSuccess(this);
-}
-
-TEST_F(PlayerFetchTestSuite, fetchUserFailureReturnsToPinAfterPageTimeout) {
-    fetchUserFailureReturnsToPinAfterPageTimeout(this);
-}
-
-TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersHub) {
-    chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(this);
-}
-
-TEST_F(PlayerFetchTestSuite, chooseTeamDemoKeepsNilPlayerId) {
-    chooseTeamDemoKeepsNilPlayerId(this);
-}
 
 // ============================================
 // QUICKDRAW MATCH UPLOAD (PROTOBUF) TESTS
@@ -2188,6 +2164,7 @@ TEST(ServerTrust, isHttpsAddressAcceptsOnlyTheHttpsScheme) {
 TEST(ServerTrust, httpStatusFailureRefusesRedirects) { httpStatusFailureRefusesRedirects(); }
 
 #include "desk-entry-test-cases.hpp"
+#include "pdn-desk-test-cases.hpp"
 
 // ============================================
 // MAIN

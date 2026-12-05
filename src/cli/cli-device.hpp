@@ -51,6 +51,8 @@ inline const char* getStateName(int stateId) {
     switch (stateId) {
         case PlayerFetchStateId::PIN_ENTRY: return "PinEntry";
         case PlayerFetchStateId::FETCH_USER: return "FetchUser";
+        case PlayerFetchStateId::FETCH_PIN: return "FetchPin";
+        case PlayerFetchStateId::AWAIT_BAND: return "AwaitBand";
         case PlayerFetchStateId::CHOOSE_TEAM: return "ChooseTeam";
         case PlayerFetchStateId::WELCOME: return "WelcomeMessage";
         case PlayerFetchStateId::FIRMWARE_UPDATE: return "FirmwareUpdate";
@@ -104,6 +106,7 @@ struct DeviceInstance {
     PlayerProvider* playerProvider = nullptr;
     Player* player = nullptr;
     GameSession* gameSession = nullptr;
+    BandRegistration* bandRegistration = nullptr;
     PlayerFetchApp* playerFetchApp = nullptr;
     HubApp* hubApp = nullptr;
     MatchApp* matchApp = nullptr;
@@ -218,7 +221,6 @@ public:
         instance.player->applyRegistrationProfile(
         Player::testPlayerIdFromMac(instance.peerCommsDriver->getMacAddress()), "Test", team, {});
         instance.player->setAllegiance(Allegiance::RESISTANCE);  // Default allegiance
-        instance.playerProvider->setRegistrationPin(instance.deviceId.c_str());
 
         instance.symbolWirelessManager = new SymbolWirelessManager(
             instance.pdn->getWirelessManager(),
@@ -231,9 +233,11 @@ public:
             instance.symbolWirelessManager);
 
         GameContext gameContext = instance.gameSession->getContext();
-        instance.playerFetchApp =
-        new PlayerFetchApp(instance.pdn->getWirelessManager(),
-                           instance.pdn->getFirmwareUpdateManager(), instance.playerProvider, true);
+        instance.bandRegistration =
+        new BandRegistration(instance.pdn->getRemoteDeviceCoordinator(), instance.playerProvider);
+        instance.playerFetchApp = new PlayerFetchApp(
+        instance.pdn->getFirmwareUpdateManager(), instance.playerProvider,
+        instance.bandRegistration, instance.pdn->getRemoteDeviceCoordinator(), true);
         instance.hubApp = new HubApp(gameContext);
         instance.matchApp = new MatchApp(gameContext);
         instance.shootoutApp = new ShootoutApp(gameContext);
@@ -271,6 +275,7 @@ public:
         // copies point at. No state destructor dereferences one today, so this is
         // ordering hygiene rather than a fix for a live use-after-free.
         delete device.playerFetchApp;
+        delete device.bandRegistration;
         delete device.hubApp;
         delete device.matchApp;
         delete device.shootoutApp;

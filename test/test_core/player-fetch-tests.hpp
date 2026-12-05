@@ -3,11 +3,12 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
-#include "alleycat-protobuf-test-helpers.hpp"
-#include "apps/player-fetch/player-fetch-states.hpp"
-#include "connect-state-callback-tests.hpp"
+#include "apps/player-fetch/player-fetch.hpp"
+#include "device/firmware-update-manager.hpp"
 #include "device/drivers/native/native-pin-time.hpp"
 #include "device-player-codec-tests.hpp"
+#include "fake-firmware-store.hpp"
+#include "connect-state-callback-tests.hpp"
 #include "utility-tests.hpp"
 #include "game/player-provider.hpp"
 
@@ -22,16 +23,11 @@ public:
         fakeClock = new FakePlatformClock();
         SimpleTimer::setPlatformClock(fakeClock);
         fakeClock->setTime(0);
-        device.wirelessManager->setPinTimeSource(&pinTime);
-
-        ON_CALL(*device.mockHttpClient, queueRequest(testing::_))
-        .WillByDefault(Invoke([this](HttpRequest&& request) {
-            queuedRequests.push_back(std::move(request));
-            return true;
-        }));
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawText(_, _, _)).WillByDefault(Return(device.mockDisplay));
+        // Lets a test expect one specific line of text among the others a screen draws.
+        EXPECT_CALL(*device.mockDisplay, drawText(_, _, _)).Times(testing::AnyNumber());
         ON_CALL(*device.mockDisplay, setGlyphMode(_)).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, renderGlyph(_, _, _))
         .WillByDefault(Return(device.mockDisplay));
@@ -39,130 +35,18 @@ public:
         ON_CALL(*device.mockDisplay, render()).WillByDefault(Return());
     }
 
-    /** Tears down heap fixtures and clears queued HTTP requests. */
+    /** Restores the platform clock. */
     void TearDown() override {
-        queuedRequests.clear();
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
     }
 
     FakePlatformClock* fakeClock = nullptr;
-    NativePinTime pinTime;
     PlayerProvider playerProvider;
     MockDevice device;
-    std::vector<HttpRequest> queuedRequests;
+    /** Declared after the device and provider it borrows. */
+    BandRegistration bandRegistration{device.getRemoteDeviceCoordinator(), &playerProvider};
 };
-
-inline void completePinOnEntry(PDN* pdn, PinEntryState* pinEntry,
-                               parameterizedCallbackFunction& primaryPress,
-                               parameterizedCallbackFunction& secondaryPress, void*& ctx,
-                               const int digits[4]) {
-    pinEntry->onStateMounted(pdn);
-    ASSERT_NE(primaryPress, nullptr);
-    ASSERT_NE(secondaryPress, nullptr);
-    for (int index = 0; index < 4; index++) {
-        for (int press = 0; press < digits[index]; press++) {
-            primaryPress(ctx);
-        }
-        secondaryPress(ctx);
-    }
-}
-
-inline void pinEntryRoutesNonDemoPinToFetch(PlayerFetchTestSuite* suite) {
-    parameterizedCallbackFunction primaryPress = nullptr;
-    parameterizedCallbackFunction secondaryPress = nullptr;
-    void* ctx = nullptr;
-    ON_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-    .WillByDefault(
-    Invoke([&](parameterizedCallbackFunction fn, void* buttonCtx, ButtonInteraction) {
-        primaryPress = fn;
-        ctx = buttonCtx;
-    }));
-    ON_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
-    .WillByDefault(
-    Invoke([&](parameterizedCallbackFunction fn, void* buttonCtx, ButtonInteraction) {
-        secondaryPress = fn;
-        ctx = buttonCtx;
-    }));
-
-    PinEntryState pinEntry(&suite->playerProvider);
-    const int digits[4] = {0, 0, 0, 7};
-    completePinOnEntry(&suite->device, &pinEntry, primaryPress, secondaryPress, ctx, digits);
-    EXPECT_STREQ(suite->playerProvider.getRegistrationPin(), "0007");
-    EXPECT_TRUE(pinEntry.transitionToFetchUser());
-    EXPECT_FALSE(pinEntry.transitionToChooseTeam());
-    pinEntry.onStateDismounted(&suite->device);
-}
-
-inline void pinEntryRoutesDemoPinToChooseTeam(PlayerFetchTestSuite* suite) {
-    parameterizedCallbackFunction primaryPress = nullptr;
-    parameterizedCallbackFunction secondaryPress = nullptr;
-    void* ctx = nullptr;
-    ON_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-    .WillByDefault(
-    Invoke([&](parameterizedCallbackFunction fn, void* buttonCtx, ButtonInteraction) {
-        primaryPress = fn;
-        ctx = buttonCtx;
-    }));
-    ON_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
-    .WillByDefault(
-    Invoke([&](parameterizedCallbackFunction fn, void* buttonCtx, ButtonInteraction) {
-        secondaryPress = fn;
-        ctx = buttonCtx;
-    }));
-
-    PinEntryState pinEntry(&suite->playerProvider);
-    const int digits[4] = {0, 0, 0, 0};
-    completePinOnEntry(&suite->device, &pinEntry, primaryPress, secondaryPress, ctx, digits);
-    EXPECT_STREQ(suite->playerProvider.getRegistrationPin(), DEMO_PIN);
-    EXPECT_TRUE(pinEntry.transitionToChooseTeam());
-    EXPECT_FALSE(pinEntry.transitionToFetchUser());
-    pinEntry.onStateDismounted(&suite->device);
-}
-
-inline void fetchUserQueuesDevicePlayerLookup(PlayerFetchTestSuite* suite) {
-    suite->playerProvider.setRegistrationPin("1234");
-    FetchUserState fetch(suite->device.wirelessManager, &suite->playerProvider);
-    fetch.onStateMounted(&suite->device);
-    ASSERT_EQ(suite->queuedRequests.size(), 1u);
-    EXPECT_EQ(suite->queuedRequests[0].path, "/device/players/by-pin/1234");
-    EXPECT_TRUE(suite->queuedRequests[0].payload.empty());
-    suite->queuedRequests.clear();
-    fetch.onStateDismounted(&suite->device);
-}
-
-inline void fetchUserStoresDevicePlayerOnSuccess(PlayerFetchTestSuite* suite) {
-    suite->playerProvider.setRegistrationPin("0007");
-    FetchUserState fetch(suite->device.wirelessManager, &suite->playerProvider);
-    fetch.onStateMounted(&suite->device);
-    ASSERT_EQ(suite->queuedRequests.size(), 1u);
-
-    suite->queuedRequests[0].onSuccess(
-        encodeTestPlayer(uuidWireBytes(TEST_PLAYER_ID), "Ada"));
-
-    fetch.onStateLoop(&suite->device);
-    EXPECT_TRUE(suite->playerProvider.hasPlayer());
-    EXPECT_STREQ(suite->playerProvider.getPlayer()->getServerPlayerName(), "Ada");
-    EXPECT_TRUE(fetch.transitionToWelcome());
-    suite->queuedRequests.clear();
-    fetch.onStateDismounted(&suite->device);
-}
-
-inline void fetchUserFailureReturnsToPinAfterPageTimeout(PlayerFetchTestSuite* suite) {
-    suite->playerProvider.setRegistrationPin("9999");
-    FetchUserState fetch(suite->device.wirelessManager, &suite->playerProvider);
-    fetch.onStateMounted(&suite->device);
-    suite->queuedRequests[0].onError({WirelessError::INVALID_RESPONSE, "HTTP Error: 404"});
-
-    fetch.onStateLoop(&suite->device);
-    EXPECT_FALSE(fetch.transitionToPinEntry());
-
-    suite->fakeClock->advance(FETCH_FAILURE_PAGE_TIMEOUT_MS + 1);
-    fetch.onStateLoop(&suite->device);
-    EXPECT_TRUE(fetch.transitionToPinEntry());
-    suite->queuedRequests.clear();
-    fetch.onStateDismounted(&suite->device);
-}
 
 // Returns with ChooseTeam still mounted so callers can check its flags before dismounting.
 inline void confirmChooseTeam(PlayerFetchTestSuite* suite, ChooseTeamState* chooseTeam,
@@ -192,7 +76,7 @@ inline void confirmChooseTeam(PlayerFetchTestSuite* suite, ChooseTeamState* choo
     secondaryPress(secondaryCtx);
 }
 
-inline void chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(PlayerFetchTestSuite* suite) {
+inline void chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome(PlayerFetchTestSuite* suite) {
     uint8_t mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x07};
     ChooseTeamState chooseTeam(&suite->playerProvider, true);
     confirmChooseTeam(suite, &chooseTeam, mac, true);
@@ -222,4 +106,62 @@ inline void chooseTeamDemoKeepsNilPlayerId(PlayerFetchTestSuite* suite) {
 
     dismountState(&chooseTeam, &suite->device);
     EXPECT_FALSE(chooseTeam.transitionToWelcome());
+}
+
+inline void pinEntryHoldStartsFirmwareUpdateAndReturnsToPinEntry(PlayerFetchTestSuite* suite) {
+    FakeFirmwareStore store;
+    FirmwareUpdateManager manager(suite->device.mockPeerComms, &store);
+    suite->device.firmwareUpdateManager = &manager;
+    PlayerFetchApp app(&manager, &suite->playerProvider, &suite->bandRegistration,
+                       suite->device.getRemoteDeviceCoordinator(), false);
+    suite->device.loadAppConfig({{StateId(PLAYER_FETCH_APP_ID), &app}},
+                                StateId(PLAYER_FETCH_APP_ID));
+    suite->fakeClock->advance(PLAYER_FETCH_FIRMWARE_HOLD_MS);
+    ON_CALL(*suite->device.mockSecondaryButton, longPressedMillis())
+    .WillByDefault(Return(PLAYER_FETCH_FIRMWARE_HOLD_MS));
+    suite->device.loop();
+    EXPECT_EQ(app.getCurrentState()->getStateId(), PlayerFetchStateId::FIRMWARE_UPDATE);
+
+    // With no readable running image, there is nothing to seed.
+    suite->device.loop();
+    EXPECT_EQ(app.getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+    suite->device.loadAppConfig({}, StateId(-1));
+    suite->device.firmwareUpdateManager = nullptr;
+}
+
+inline void welcomeShowsPlayerNameThenHandsOff(PlayerFetchTestSuite* suite) {
+    suite->playerProvider.getPlayer()->applyRegistrationProfile(UUIDBytes(), "Demo", Team(), {});
+    EXPECT_CALL(*suite->device.mockDisplay, drawText(testing::StrEq("Welcome"), _, _));
+    EXPECT_CALL(*suite->device.mockDisplay, drawText(testing::StrEq("Demo"), _, _));
+    PlayerFetchWelcome welcome(&suite->playerProvider);
+    mountState(&welcome, &suite->device);
+    suite->fakeClock->advance(WELCOME_MESSAGE_TIMEOUT_MS);
+    welcome.onStateLoop(&suite->device);
+    EXPECT_FALSE(welcome.transitionToAwaken());
+    suite->fakeClock->advance(1);
+    welcome.onStateLoop(&suite->device);
+    EXPECT_TRUE(welcome.transitionToAwaken());
+    dismountState(&welcome, &suite->device);
+    EXPECT_FALSE(welcome.transitionToAwaken());
+}
+
+TEST_F(PlayerFetchTestSuite, PinReplyAfterDeadlineDoesNotInstallDecodedIdentity) {
+    NativePinTime pinTime;
+    device.wirelessManager->setPinTimeSource(&pinTime);
+    HttpSuccessCallback answer;
+    ON_CALL(*device.mockHttpClient, queueRequest(_))
+    .WillByDefault(Invoke([&answer](HttpRequest&& request) {
+        answer = std::move(request.onSuccess);
+        return true;
+    }));
+    FetchPinState lookup(&playerProvider);
+    lookup.setPin("0010");
+    mountState(&lookup, &device);
+    ASSERT_TRUE(answer);
+    fakeClock->advance(25001);
+    answer(encodeTestPlayer(uuidWireBytes(TEST_PLAYER_ID), "Late name"));
+    lookup.onStateLoop(&device);
+    EXPECT_FALSE(lookup.transitionToWelcome());
+    EXPECT_FALSE(playerProvider.hasPlayer());
+    dismountState(&lookup, &device);
 }

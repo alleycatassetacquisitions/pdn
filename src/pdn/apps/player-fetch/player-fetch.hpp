@@ -1,19 +1,20 @@
 #pragma once
 
 #include "state/state-machine.hpp"
+#include "apps/player-fetch/band-registration.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
 #include "apps/pdn-app-ids.hpp"
-#include "device/wireless-manager.hpp"
 #include "game/player-provider.hpp"
 
 class FirmwareUpdateManager;
 
-/** Standalone registration app using the protobuf device player API. */
+/** Registration app: PIN lookup, optional wristband desk, Demo and firmware update. */
 class PlayerFetchApp : public StateMachine {
 public:
     /** @p firmwareUpdateManager may be null to skip the hold-to-update state. */
-    PlayerFetchApp(WirelessManager* wirelessManager, FirmwareUpdateManager* firmwareUpdateManager,
-                   PlayerProvider* playerProvider, bool testIdentity);
+    PlayerFetchApp(FirmwareUpdateManager* firmwareUpdateManager, PlayerProvider* playerProvider,
+                   BandRegistration* bandRegistration,
+                   RemoteDeviceCoordinator* remoteDeviceCoordinator, bool testIdentity);
     /** @copydoc StateMachine::~StateMachine */
     ~PlayerFetchApp() override;
 
@@ -21,8 +22,9 @@ public:
     void populateStateMap() override;
 
 private:
-    WirelessManager* wirelessManager = nullptr;
     FirmwareUpdateManager* firmwareUpdateManager = nullptr;
     PlayerProvider* playerProvider = nullptr;
+    BandRegistration* bandRegistration = nullptr;
+    RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
     bool testIdentity = false;
 };

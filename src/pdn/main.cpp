@@ -83,6 +83,7 @@ PlayerProvider* playerProvider = nullptr;
 
 // Shared game managers, and the apps the device swaps between
 GameSession* gameSession = nullptr;
+BandRegistration* bandRegistration = nullptr;
 PlayerFetchApp* playerFetchApp = nullptr;
 HubApp* hubApp = nullptr;
 MatchApp* matchApp = nullptr;
@@ -174,8 +175,10 @@ static void setup() {
     gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
 
     GameContext gameContext = gameSession->getContext();
-    playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(), pdn->getFirmwareUpdateManager(),
-                                        playerProvider, TEST_PLAYER_IDENTITY);
+    bandRegistration = new BandRegistration(pdn->getRemoteDeviceCoordinator(), playerProvider);
+    playerFetchApp =
+    new PlayerFetchApp(pdn->getFirmwareUpdateManager(), playerProvider, bandRegistration,
+                       pdn->getRemoteDeviceCoordinator(), TEST_PLAYER_IDENTITY);
     hubApp = new HubApp(gameContext);
     matchApp = new MatchApp(gameContext);
     shootoutApp = new ShootoutApp(gameContext);

@@ -118,8 +118,9 @@ private:
     bool matchInitialized = false;
     bool displayIsDirty = false;
     int statsIndex = 0;
-    int statsCount = 7;
+    static constexpr int LAST_SCREEN_INDEX = 8;
     size_t lastPosseCount = 0;
+    void renderPlayerName(PDN* pdn);
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
@@ -204,6 +205,10 @@ inline void renderLastMatchStats(Display* display, const LastMatchDisplay& stats
     }
     snprintf(line, sizeof(line), "Opp:%4ld", stats.opponentTimeMs);
     display->drawText(line, 2, (hasBoost && hasPenalty) ? 48 : 44);
+    // The card has room for one more line, not for "NOT SCORED" beside it.
+    if (stats.isPractice) {
+        display->drawText("PRACTICE", 2, 60);
+    }
 }
 
 class MatchCountdown : public ConnectState<PDN> {
@@ -254,6 +259,8 @@ private:
     };
 
     ImageType getImageIdForStep(CountdownStep step);
+    /** Draws one countdown step; a practice match blanks the art's left half for its label. */
+    void renderStep(PDN* pdn, CountdownStep step);
 
     Player* player;
     SimpleTimer countdownTimer;

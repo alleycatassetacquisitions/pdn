@@ -901,11 +901,16 @@ void cliCommandDisplayAlias(CliDisplayCommandTestSuite* suite) {
 // CLI COMMAND / REBOOT TEST SUITE
 // ============================================
 
-/** Pin entry clears the provider on mount; set PIN after PlayerFetch mounts. */
-inline void cliSkipQuickdrawToFetchUser(cli::DeviceInstance& device) {
-    device.playerProvider->setRegistrationPin(device.deviceId.c_str());
-    device.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID),
-                             StateId(PlayerFetchStateId::FETCH_USER));
+/** Enters the same PIN a player submits, after mounting the default registration screen. */
+inline void cliSubmitDevicePin(cli::DeviceInstance& device) {
+    device.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID));
+    for (char digit : device.deviceId) {
+        for (int press = 0; press < digit - '0'; ++press) {
+            device.primaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+        }
+        device.secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
+        device.pdn->loop();
+    }
 }
 
 class CliCommandTestSuite : public testing::Test {
@@ -921,7 +926,7 @@ public:
         // The CLI factory launches into the hub. These tests exercise the
         // registration flow (HTTP fetch transitions, reboot semantics), so swap
         // back to the registration app at its fetch state.
-        cliSkipQuickdrawToFetchUser(device);
+        cliSubmitDevicePin(device);
     }
 
     void TearDown() override {
@@ -942,7 +947,7 @@ void cliDeviceMockHttpFetchTransitions(CliCommandTestSuite* suite) {
     ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
     State* state = suite->device.getCurrentState();
     ASSERT_NE(state, nullptr);
-    ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_PIN);
 
     // Run a few loop cycles — mock HTTP responds immediately
     for (int i = 0; i < 10; i++) {
@@ -1088,6 +1093,8 @@ TEST_F(FreshPinTest, KnownPinReachesIdleWithDecodedIdentity) {
     EXPECT_EQ(device().getCurrentState()->getStateId(), IDLE);
     EXPECT_EQ(device().player->getServerPlayerId(), expected);
     EXPECT_STREQ(device().player->getServerPlayerName(), "Hunter0010");
+    EXPECT_FALSE(device().playerProvider->getRecordKey()->isHeld());
+    EXPECT_TRUE(device().pdn->getWirelessManager()->isEspNowReady());
 }
 
 TEST_F(FreshPinTest, UnknownPinReturnsToEntryWithoutProfile) {
@@ -1097,7 +1104,7 @@ TEST_F(FreshPinTest, UnknownPinReturnsToEntryWithoutProfile) {
     deliverTime(PinTimeVector::reply());
     for (int ticks = 0; ticks < 320; ++ticks) {
         if (device().getCurrentState()->getStateId() == PlayerFetchStateId::PIN_ENTRY) break;
-        ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+        ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_PIN);
         tick();
     }
     const std::deque<cli::HttpHistoryEntry>& history =
@@ -1109,6 +1116,8 @@ TEST_F(FreshPinTest, UnknownPinReturnsToEntryWithoutProfile) {
     EXPECT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
     EXPECT_FALSE(device().player->hasRegistrationProfile());
     EXPECT_TRUE(device().player->getServerPlayerId().isZero());
+    EXPECT_FALSE(device().playerProvider->getRecordKey()->isHeld());
+    EXPECT_TRUE(device().pdn->getWirelessManager()->isEspNowReady());
 }
 
 TEST_F(FreshPinTest, AbsentReplyDoesNotSendCredentials) {
@@ -1174,6 +1183,17 @@ TEST_F(FreshPinTest, QueuedPinRefusesChangedWallClockBeforeHttpDispatch) {
     ASSERT_EQ(device().httpClientDriver->getPendingRequestCount(), 1U);
     stepWallClock();
     expectRefusedPin();
+}
+
+TEST_F(FreshPinTest, DemoAndStaffedDeskAreExplicitChoicesWithoutTimeOrHttp) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    device().primaryButtonDriver->execCallback(ButtonInteraction::LONG_PRESS);
+    tick();
+    ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::AWAIT_BAND);
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0000");
+    EXPECT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::CHOOSE_TEAM);
+    EXPECT_TRUE(cli::MockHttpServer::getInstance().getHistory().empty());
 }
 
 // ============================================
