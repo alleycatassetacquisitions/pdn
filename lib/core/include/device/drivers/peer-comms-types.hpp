@@ -29,7 +29,7 @@ enum class PktType : uint8_t {
     // their kFoo spelling rather than splitting the enum across two conventions.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kChainJoin = 20,
-    // Packet number 21 was used by the retired crash broadcast.
+    // Packet 21 is retired; desk provisioning is cable-only.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFdnConnectionContext = 26,
     // NOLINTNEXTLINE(readability-identifier-naming)
@@ -49,6 +49,7 @@ struct PlayerProfile {
     uint8_t allegiance;
     char faction[8];
     char name[16];
+    uint8_t registered;  // 1 once a profile is applied, demo included
 } __attribute__((packed));
 
 // PDN-to-neighbour connection context. seqId is stamped by the ReliableChannel.
@@ -61,9 +62,13 @@ struct PdnConnectionContext {
     PlayerProfile player;
 } __attribute__((packed));
 
-// Keep the legacy profile width so ordinary peer links still recognize the frame.
+// A staffed desk opens a turn for only one cabled PDN.
+enum class RegistrationTurn : uint8_t { CLOSED = 0, OPEN = 1 };
+
+// The former clock bytes remain opaque. A desk adds only the addressed turn.
 struct FdnProfile {
     int64_t reservedTimeBytes;
+    RegistrationTurn registrationTurn;
 } __attribute__((packed));
 
 // FDN-to-neighbour connection context; same header as PdnConnectionContext, FDN body.

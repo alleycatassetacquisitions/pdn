@@ -5,6 +5,7 @@
 #include "wireless/mac-functions.hpp"
 #include "device/drivers/peer-comms-types.hpp"
 #include "device/hello-link-machine.hpp"
+#include "protocol-constants.hpp"
 
 RemoteDeviceCoordinator::RemoteDeviceCoordinator() = default;
 
@@ -63,9 +64,9 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     }
 
     // One device-level channel per device-type PktType. Claiming a channel makes
-    // its receive path live (the transport installs the driver rx handler). The
-    // abandon callback is a no-op: an unreachable peer's jack link self-heals to
-    // IDLE via the context-exchange timeout (HelloConnectingState, contextTimeoutMs).
+    // its receive path live (the transport installs the driver rx handler). A
+    // PDN context's abandon is a no-op: an unreachable peer's jack link self-heals
+    // to IDLE via the context-exchange timeout (HelloConnectingState, contextTimeoutMs).
     // The packet's PktType alone picks which channel decodes a context; the
     // HELLO deviceType is not consulted. RDC forwards the profile bytes opaquely.
     transport = new ReliableTransport(wirelessManager);
@@ -79,8 +80,20 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
                                   sizeof(ctx.player));
             });
     }
+    // An FDN context carries the registration turn, so one given up on would
+    // leave its PDN showing a turn the FDN has since moved: it goes again while
+    // that peer stays Connected.
     fdnContextChannel = transport->channel<FdnConnectionContext>(
-        PktType::kFdnConnectionContext);
+    PktType::kFdnConnectionContext, [this](uint8_t, const uint8_t* toMac) {
+        for (SerialIdentifier jack : HELLO_JACKS) {
+            const uint8_t* peer = getPeerMac(jack);
+            if (getJackStatus(jack) == JackStatus::CONNECTED && peer != nullptr &&
+                memcmp(peer, toMac, 6) == 0) {
+                sendSelfContext(toMac);
+                return;
+            }
+        }
+    });
     if (fdnContextChannel != nullptr) {
         fdnContextChannel->onReceive(
             [this](const uint8_t* fromMac, const FdnConnectionContext& ctx) {
@@ -157,8 +170,20 @@ void RemoteDeviceCoordinator::sync(Device* PDN) {
     if (transport != nullptr) transport->sync();
 
     for (SerialIdentifier jack : HELLO_JACKS) {
-        HelloLinkMachine* machine = helloByJack[jackIndex(jack)].machine;
-        if (machine) machine->onStateLoop(PDN);
+        JackHelloLink& link = helloByJack[jackIndex(jack)];
+        // Ahead of the link machine: a frame written since the last tick is
+        // reported while the link it went out on still stands, if it does.
+        reportApplicationFrameOutcome(jack, link.applicationFrameHandOff.takeWritten());
+        if (link.machine) link.machine->onStateLoop(PDN);
+        if (link.pendingDeskExit.held) {
+            const uint32_t session = getJackSession(jack);
+            if (session != link.deskExitSession ||
+                offerApplicationFrame(jack, ApplicationFrameKind::DESK_TRANSACTION,
+                                      link.pendingDeskExit.payload.data(),
+                                      link.pendingDeskExit.header.length, nullptr)) {
+                link.pendingDeskExit.clear();
+            }
+        }
     }
     // Three separate sites move the derived role: a link commits to CONNECTED in
     // the loop above, dies through the Idle mount inside it, or latches a ring
@@ -167,6 +192,16 @@ void RemoteDeviceCoordinator::sync(Device* PDN) {
     // coordinator claim point), so a ring closure and the RING role it implies
     // can be up to one tick apart.
     maybeFireChainRoleChange();
+}
+
+bool RemoteDeviceCoordinator::hasDeskWriteStarted(SerialIdentifier jack) const {
+    return helloByJack[jackIndex(jack)].applicationFrameHandOff.hasStarted(
+    ApplicationFrameKind::DESK_TRANSACTION);
+}
+
+uint32_t RemoteDeviceCoordinator::getJackSession(SerialIdentifier jack) const {
+    const JackHelloLink& link = helloByJack[jackIndex(jack)];
+    return link.machine != nullptr && link.machine->isConnectedAndLive() ? link.session.load() : 0;
 }
 
 size_t RemoteDeviceCoordinator::jackIndex(SerialIdentifier jack) const {
@@ -255,12 +290,16 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
         JackHelloLink& link = helloByJack[jackIndex(jack)];
         link.parser.setHelloFrameHandler(
             [this, jack](const HelloPayload& hello) { onHelloReceived(jack, hello); });
+        link.parser.setApplicationFrameHandler(
+        [this, jack](const ApplicationFrameHeader& header, const uint8_t* payload) {
+            onApplicationFrameReceived(jack, header, payload);
+        });
         // exec() runs on the main loop, so the parser is fed single-threaded.
         hw->setByteCallback([this, jack](uint8_t b) {
             helloByJack[jackIndex(jack)].parser.feed(&b, 1);
         });
 
-        HelloLinkContext context;
+        HelloLinkContext context(link.liveness);
         context.jack = jack;
         context.nowMs = [] { return RemoteDeviceCoordinator::nowMs(); };
         context.onContextRequest = [this](SerialIdentifier j) {
@@ -289,12 +328,32 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
             // and still reads CONNECTED, so the chain state a subscriber would
             // read is the one that just stopped being true. onLinkDown below
             // reports that edge instead, from Idle, where the accessors agree.
-            if (connected) notifyChainChange();
+            if (!connected) return;
+            std::atomic<uint32_t>& session = helloByJack[jackIndex(j)].session;
+            if (++session == 0) ++session;
+            notifyChainChange();
+            // After the connect, so a receiver already sees the peer Connected.
+            JackHelloLink::HeldApplicationFrame& held =
+            helloByJack[jackIndex(j)].heldApplicationFrame;
+            if (held.held) {
+                // The link now reads Connected, so this hands it straight up.
+                onApplicationFrameReceived(j, held.header, held.payload.data());
+                held.clear();
+            }
         };
         // Every link-death path mounts Idle; the initial mount fires this too, a
         // no-op on zero state.
         context.onLinkDown = [this, jack](SerialIdentifier j, const std::array<uint8_t, 6>& mac) {
             helloByJack[jackIndex(jack)].parser.requestReset();
+            // The peer a waiting frame was for is gone. Settled here, where the
+            // jack already reads Idle, so its outcome cannot outlive the link
+            // and a send from inside the outcome observer is refused.
+            JackHelloLink& link = helloByJack[jackIndex(jack)];
+            const std::optional<SettledApplicationFrame> settled =
+            link.applicationFrameHandOff.drop();
+            if (++link.session == 0) ++link.session;
+            reportApplicationFrameOutcome(j, settled);
+            link.heldApplicationFrame.clear();
             if (MacToUInt64(mac.data()) != 0) {
                 const bool wasFdn = getPeerDeviceType(j) == DeviceType::FDN;
                 releaseHelloPeer(j, mac.data());
@@ -314,7 +373,6 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
             // look unchanged to everyone downstream.
             notifyChainChange();
         };
-        context.silentLinkMs = HELLO_SILENT_LINK_MS;
         context.contextTimeoutMs = CONTEXT_EXCHANGE_TIMEOUT_MS;
         link.machine = new HelloLinkMachine(std::move(context));
         link.machine->initialize(nullptr);  // states ignore Device*; mounts Idle
@@ -344,7 +402,144 @@ void RemoteDeviceCoordinator::emitHello() {
         if (hw == nullptr) continue;
         for (uint8_t b : frame)
             hw->print(static_cast<char>(b));
+        // This task is the jack's only writer and has just finished its HELLO,
+        // so the frame cannot land inside one.
+        ApplicationFrameHandOff& handOff = helloByJack[jackIndex(jack)].applicationFrameHandOff;
+        size_t length = 0;
+        const uint8_t* applicationFrame = handOff.takeForWrite(length, nowMs);
+        if (applicationFrame == nullptr) continue;
+        for (size_t i = 0; i < length; ++i)
+            hw->print(static_cast<char>(applicationFrame[i]));
+        handOff.finish();
     }
+}
+
+// One application frame per jack per emit pass, after its HELLO: the peer's
+// HELLO gap is at most one cadence plus both frames' wire time (8N1, about
+// 30 ms at 19200) against the silent-link window.
+static_assert(RemoteDeviceCoordinator::HELLO_CADENCE_MS +
+              (HELLO_FRAME_LEN + APPLICATION_FRAME_MAX_LEN) * 10 * 1000 / BAUDRATE <
+              RemoteDeviceCoordinator::HELLO_SILENT_LINK_MS,
+              "an application frame between two HELLO frames must fit the silent-link window");
+
+bool RemoteDeviceCoordinator::sendApplicationFrame(SerialIdentifier jack, ApplicationFrameKind kind,
+                                                   const uint8_t* payload, size_t length) {
+    if (kind == ApplicationFrameKind::DESK_TRANSACTION &&
+        helloByJack[jackIndex(jack)].pendingDeskExit.held)
+        return false;
+    return offerApplicationFrame(jack, kind, payload, length, nullptr);
+}
+
+bool RemoteDeviceCoordinator::sendDeskData(SerialIdentifier jack, const uint8_t* payload,
+                                           size_t length, unsigned long deadline) {
+    JackHelloLink& link = helloByJack[jackIndex(jack)];
+    const uint32_t session = getJackSession(jack);
+    if (session == 0) return false;
+    const ApplicationFrameHandOff::WriteLease lease{&link.session, &link.liveness, session,
+                                                    deadline};
+    return offerApplicationFrame(jack, ApplicationFrameKind::DESK_TRANSACTION, payload, length,
+                                 &lease);
+}
+
+void RemoteDeviceCoordinator::cancelDeskWrite(SerialIdentifier jack) {
+    cancelDeskWriteIf(jack, [] { return true; });
+}
+
+void RemoteDeviceCoordinator::deferDeskExit(SerialIdentifier jack, const uint8_t* payload,
+                                            size_t length) {
+    JackHelloLink& link = helloByJack[jackIndex(jack)];
+    const uint32_t session = getJackSession(jack);
+    if (session == 0 || length > APPLICATION_PAYLOAD_MAX_LEN) return;
+    if (link.pendingDeskExit.held && link.deskExitSession == session) return;
+    cancelDeskWrite(jack);
+    link.deskExitSession = session;
+    link.pendingDeskExit.header.length = static_cast<uint8_t>(length);
+    memcpy(link.pendingDeskExit.payload.data(), payload, length);
+    link.pendingDeskExit.held = true;
+}
+
+bool RemoteDeviceCoordinator::offerApplicationFrame(
+SerialIdentifier jack, ApplicationFrameKind kind, const uint8_t* payload, size_t length,
+const ApplicationFrameHandOff::WriteLease* lease) {
+    if (length > APPLICATION_PAYLOAD_MAX_LEN || (payload == nullptr && length > 0)) {
+        LOG_E("RDC", "application frame refused: %u bytes", static_cast<unsigned>(length));
+        return false;
+    }
+    JackHelloLink& link = helloByJack[jackIndex(jack)];
+    if (link.machine == nullptr || link.machine->currentStateId() != HELLO_LINK_CONNECTED) {
+        LOG_E("RDC", "application frame refused: no peer Connected on the jack");
+        return false;
+    }
+    ApplicationFrameHeader header{};
+    header.kind = static_cast<uint8_t>(kind);
+    memcpy(header.source, selfMac.data(), sizeof(header.source));
+    header.length = static_cast<uint8_t>(length);
+    if (!link.applicationFrameHandOff.offer(header, payload, lease)) {
+        LOG_E("RDC", "application frame refused: the jack's last one is not finished");
+        return false;
+    }
+    return true;
+}
+
+void RemoteDeviceCoordinator::onApplicationFrameReceived(SerialIdentifier jack,
+                                                         const ApplicationFrameHeader& header,
+                                                         const uint8_t* payload) {
+    // Only the jack's HELLO peer counts. That drops this device's own frame,
+    // echoed as the plug leaves (no peer is ever this device), and a stranger's.
+    const uint8_t* peer = getPeerMac(jack);
+    if (peer == nullptr || memcmp(header.source, peer, sizeof(header.source)) != 0) {
+        LOG_W("RDC", "application frame dropped: not from the jack's HELLO peer");
+        return;
+    }
+    if (header.kind >= APPLICATION_FRAME_KIND_COUNT) {
+        LOG_W("RDC", "application frame of unknown kind %u dropped", header.kind);
+        return;
+    }
+    JackHelloLink& link = helloByJack[jackIndex(jack)];
+    if (header.kind == static_cast<uint8_t>(ApplicationFrameKind::DESK_TRANSACTION)) {
+        if (getJackSession(jack) == 0) return;
+        // Deliver desk controls on the parser's stack: a withdrawal can revoke
+        // DATA before the next acquisition and an earlier CONFIRM precedes a
+        // later replacement HELLO. The receiver only records deferred work.
+        reportApplicationFrameOutcome(jack, link.applicationFrameHandOff.takeWritten());
+        ApplicationFrameCallback receiver = applicationFrameOwners[header.kind].onFrame;
+        if (receiver) receiver(jack, payload, header.length);
+        return;
+    }
+    if (link.machine->currentStateId() == HELLO_LINK_CONNECTED) {
+        // Copied before the call: a receiver that removes itself would otherwise
+        // destroy the std::function whose operator() frame is still live.
+        ApplicationFrameCallback receiver = applicationFrameOwners[header.kind].onFrame;
+        if (receiver) receiver(jack, payload, header.length);
+        return;
+    }
+    // The sender connects on our context, which can be before we have its
+    // own; hold the frame for the Connected edge rather than lose it.
+    JackHelloLink::HeldApplicationFrame& held = link.heldApplicationFrame;
+    held.held = true;
+    held.header = header;
+    memcpy(held.payload.data(), payload, header.length);
+}
+
+void RemoteDeviceCoordinator::reportApplicationFrameOutcome(
+SerialIdentifier jack, std::optional<SettledApplicationFrame> settled) {
+    if (!settled) return;
+    ApplicationFrameOutcomeCallback observer =
+    applicationFrameOwners[static_cast<size_t>(settled->kind)].onOutcome;
+    if (observer) observer(jack, settled->outcome);
+}
+
+bool RemoteDeviceCoordinator::setOnApplicationFrame(ApplicationFrameKind kind,
+                                                    ApplicationFrameCallback onFrame,
+                                                    ApplicationFrameOutcomeCallback onOutcome) {
+    ApplicationFrameOwner& owner = applicationFrameOwners[static_cast<size_t>(kind)];
+    if ((onFrame || onOutcome) && (owner.onFrame || owner.onOutcome)) {
+        LOG_E("RDC", "application frame kind %u refused: already registered",
+              static_cast<unsigned>(kind));
+        return false;
+    }
+    owner = ApplicationFrameOwner{std::move(onFrame), std::move(onOutcome)};
+    return true;
 }
 
 void RemoteDeviceCoordinator::onHelloReceived(SerialIdentifier jack, const HelloPayload& hello) {
@@ -358,6 +553,20 @@ void RemoteDeviceCoordinator::onHelloReceived(SerialIdentifier jack, const Hello
     // The machine records the peer MAC and, for a first HELLO on any Idle jack,
     // fires onContextRequest -> initiateContextExchange as it enters Connecting.
     JackHelloLink& link = helloByJack[jackIndex(jack)];
+    if (link.machine != nullptr && link.machine->currentStateId() == HELLO_LINK_CONNECTED) {
+        bool wasSilent = false;
+        cancelDeskWriteIf(jack, [&] {
+            const unsigned long receivedAt = nowMs();
+            wasSilent = !link.liveness.isLiveAt(receivedAt);
+            link.liveness.observe(receivedAt);
+            return wasSilent || memcmp(link.machine->peer().data(), hello.source, 6) != 0;
+        });
+        // Replacement enters Idle and advances the generation there. A late
+        // HELLO from the same peer can recover gameplay without that edge.
+        if (wasSilent && ++link.session == 0) ++link.session;
+    } else {
+        link.liveness.observe(nowMs());
+    }
     if (link.machine) link.machine->onHelloReceived(hello);
 
     // INPUT-only so the head's MAC cascades downstream, and on a PDN only: an FDN
@@ -392,6 +601,9 @@ void RemoteDeviceCoordinator::sendSelfContext(const uint8_t* mac) {
         if (fdnContextChannel == nullptr) return;
         FdnConnectionContext ctx{};
         ctx.chainRole = role;
+        ctx.fdn.registrationTurn = registrationTurnProvider && registrationTurnProvider(mac)
+                                   ? RegistrationTurn::OPEN
+                                   : RegistrationTurn::CLOSED;
         fdnContextChannel->sendReliable(mac, ctx);
         return;
     }

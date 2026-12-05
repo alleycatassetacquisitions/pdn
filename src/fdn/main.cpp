@@ -17,6 +17,8 @@ constexpr unsigned long SPLASH_HOLD_MS = 2000;
 #include "device/drivers/esp32-s3/esp-now-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
+#include "alleycat-server/fdn-provisioning-manager.hpp"
+#include "device/driver-names.hpp"
 
 #include "fdn-constants.hpp"
 #include "utils/simple-timer.hpp"
@@ -75,6 +77,7 @@ RemotePlayerManager*      remotePlayerManager      = nullptr;
 FDNConnectWirelessManager* fdnConnectWirelessManager = nullptr;
 HackedPlayersManager*     hackedPlayersManager     = nullptr;
 SymbolWirelessManager*    symbolWirelessManager    = nullptr;
+FdnProvisioningManager* fdnProvisioningManager = nullptr;
 
 static constexpr unsigned long PLAYER_BROADCAST_INTERVAL_MS = 12000;
 
@@ -161,7 +164,18 @@ static void setup() {
 
     symbolWirelessManager = new SymbolWirelessManager(fdn->getWirelessManager(),
                                                       fdn->getRemoteDeviceCoordinator());
-    fdn->setTickCallback([]() { symbolWirelessManager->sync(); });
+    fdnProvisioningManager = new FdnProvisioningManager(
+    fdn->getWirelessManager(), fdn->getRemoteDeviceCoordinator(),
+    fdn->getPeripheral<BandReader>(BAND_READER_DRIVER_NAME), [](SerialIdentifier jack) {
+        if (jack == SerialIdentifier::INPUT_JACK)
+            serialInDriver->exec();
+        else
+            serialInSecondaryDriver->exec();
+    });
+    fdn->setTickCallback([]() {
+        symbolWirelessManager->sync();
+        fdnProvisioningManager->sync();
+    });
 
     setupEspNow(peerCommsDriver);
 
@@ -175,7 +189,7 @@ static void setup() {
         new IdleApp(remotePlayerManager, hackedPlayersManager, fdnConnectWirelessManager, rdc);
     auto* mainMenuApp = new MainMenuApp(rdc);
     auto* hackingApp = new HackingApp(fdnConnectWirelessManager, hackedPlayersManager, rdc);
-    auto* symbolMatchApp = new SymbolMatchApp(rdc, symbolWirelessManager);
+    auto* symbolMatchApp = new SymbolMatchApp(rdc, symbolWirelessManager, fdnProvisioningManager);
 
     // Splash screen
     fdn->getDisplay()

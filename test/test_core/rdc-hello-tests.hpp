@@ -174,7 +174,7 @@ inline void rdcHelloRejectsSelfAndZeroSource(RDCHelloTests* suite) {
 }
 
 inline void rdcHelloWatchdogFiresAcrossClockRollover(RDCHelloTests* suite) {
-    // Drive to CONNECTED so only sinceHello() (not contextTimeoutMs) can transition to IDLE.
+    // Reach Connected so HELLO silence, not the context exchange timeout, drops the link.
     suite->fakeClock->setTime(std::numeric_limits<unsigned long>::max() - 10);
     connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xA1));
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),

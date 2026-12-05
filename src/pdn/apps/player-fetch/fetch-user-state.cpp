@@ -86,8 +86,8 @@ void FetchUserState::fetchDevicePlayer() {
     fetchTimer.setTimer(USER_DATA_FETCH_TIMEOUT_MS);
     Player* player = playerProvider->getPlayer();
     PlayerApi::getDevicePlayerByPin(
-    wirelessManager, playerProvider->getRegistrationPin(), player,
-    [this, player](Player&) {
+    wirelessManager, playerProvider->getRegistrationPin(), *player,
+    [this, player]() {
         LOG_I(TAG, "Fetched device player: %s", player->getServerPlayerName());
         fetchTimer.invalidate();
         transitionToWelcomeState = true;

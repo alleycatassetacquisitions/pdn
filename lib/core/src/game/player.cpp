@@ -104,6 +104,8 @@ PlayerProfile Player::toProfile() const {
     // snprintf both truncates to the fixed wire width and NUL-terminates.
     std::snprintf(profile.faction, sizeof(profile.faction), "%s", faction.c_str());
     std::snprintf(profile.name, sizeof(profile.name), "%s", name.c_str());
+    // An FDN queues for registration only a PDN that reports no applied profile.
+    profile.registered = registrationProfileStored ? 1 : 0;
     return profile;
 }
 
@@ -250,14 +252,17 @@ void Player::applyRegistrationProfile(const UUIDBytes& serverId, const char* ser
     registrationAffiliations = affiliations;
     registrationProfileStored = true;
     syncLegacyFieldsFromRegistration();
+    if (roleChangedCallback) roleChangedCallback();
 }
 
 void Player::clearRegistrationProfile() {
+    const bool wasStored = registrationProfileStored;
     serverPlayerId = UUIDBytes();
     serverPlayerName[0] = '\0';
     registrationTeam = Team();
     registrationAffiliations.clear();
     registrationProfileStored = false;
+    if (wasStored && roleChangedCallback) roleChangedCallback();
 }
 
 UUIDBytes Player::testPlayerIdFromMac(const uint8_t* mac) {
@@ -279,11 +284,11 @@ void Player::syncLegacyFieldsFromRegistration() {
     }
 
     if (teamNameIsHunter(registrationTeam.name)) {
-        applyRole(true);
+        hunter = true;
     } else if (teamNameIsBounty(registrationTeam.name)) {
-        applyRole(false);
+        hunter = false;
     } else if (hasTeam()) {
-        applyRole(true);
+        hunter = true;
         LOG_W(TAG, "Unknown team name '%s'; defaulting to hunter", registrationTeam.name);
     }
 

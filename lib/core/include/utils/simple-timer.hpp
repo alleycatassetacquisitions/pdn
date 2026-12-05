@@ -56,6 +56,12 @@ public:
         start = now;
     }
 
+    /** Absolute monotonic deadline of a running timer, for an asynchronous writer. */
+    unsigned long getDeadline() const { return start + duration; }
+
+    /** Inclusive boundary check for a deadline shared with an asynchronous writer. */
+    bool hasReachedDeadline() { return running && getElapsedTime() >= duration; }
+
     unsigned long now = 0;
 
 private:
