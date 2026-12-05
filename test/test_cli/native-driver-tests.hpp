@@ -15,6 +15,7 @@
 #include "game/quickdraw-states.hpp"
 #include "apps/player-fetch/player-fetch.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
+#include "ndn-pin-time-vector.hpp"
 
 // ============================================
 // NATIVE SERIAL DRIVER TEST SUITE
@@ -961,29 +962,41 @@ public:
     /** Milliseconds since an arbitrary origin, moved only by the test. */
     unsigned long milliseconds() override { return now; }
     /** UTC milliseconds, moving with milliseconds(). */
-    int64_t unixMilliseconds() override { return 1763200000000LL + now; }
+    int64_t unixMilliseconds() override { return epoch + now; }
+    /** Establishes a wall-clock offset without changing the fixture's monotonic clock. */
+    void setUnixMilliseconds(int64_t value) override { epoch = value - now; }
+    int64_t epoch = 1763200000000LL;
     unsigned long now = 1000;
 };
 
 /** Drives the CLI's default registration graph after a simulated reboot. */
 class FreshPinTest : public testing::Test {
 public:
+    /** Installs a cold PDN consumer without any cabled or simulated FDN. */
     void SetUp() override {
         logger.setSuppressOutput(true);
         g_logger = &logger;
         SimpleTimer::setPlatformClock(&clock);
         devices.push_back(cli::DeviceFactory::createDevice(0, true));
         cli::MockHttpServer::getInstance().clearHistory();
+        clock.epoch = 0;
+        pinTime = new NdnPinTime(
+        *device().peerCommsDriver, clock,
+        [this](NdnPinTime::Challenge& bytes) { bytes.fill(++attempt); }, PinTimeVector::verifier());
+        device().pdn->getWirelessManager()->setPinTimeSource(pinTime);
     }
 
+    /** Releases the consumer before its radio and resets the HTTP fixture. */
     void TearDown() override {
         NativePeerBroker::getInstance().deliverPackets();
+        delete pinTime;
         cli::DeviceFactory::destroyDevice(devices.front());
         cli::MockHttpServer::getInstance().clearHistory();
         SimpleTimer::setPlatformClock(nullptr);
         g_logger = nullptr;
     }
 
+    /** Simulates returning to registration without using a preloaded profile. */
     void reboot() {
         int selected = 0;
         cli::CommandProcessor processor;
@@ -995,6 +1008,7 @@ public:
         ASSERT_TRUE(device().player->getServerPlayerId().isZero());
     }
 
+    /** Submits an ordinary PIN or the Demo code using the real state machine. */
     void enterPin(const char* digits) {
         for (; *digits != '\0'; ++digits) {
             for (int presses = 0; presses < *digits - '0'; ++presses) {
@@ -1005,22 +1019,53 @@ public:
         }
     }
 
+    /** Drives clocks and input once. */
     void tick() {
         clock.now += 50;
         cli::advanceSimulation(devices);
     }
 
+    /** Returns the only device; the fixture has no FDN. */
     cli::DeviceInstance& device() { return devices.front(); }
+
+    /** Delivers a proposed radio reply without creating a second device. */
+    void deliverTime(const std::array<uint8_t, NdnPinTime::REPLY_SIZE>& reply) {
+        const uint8_t source[6] = {2, 0, 0, 0, 0, 9};
+        device().peerCommsDriver->receivePacket(source, PktType::kNdnTimeReply, reply.data(),
+                                                reply.size());
+        tick();
+    }
+
+    /** Advances through the failure page and verifies no HTTP PIN or profile escaped. */
+    void expectRefusedPin() {
+        for (int ticks = 0; ticks < 150; ++ticks)
+            tick();
+        EXPECT_TRUE(cli::MockHttpServer::getInstance().getHistory().empty());
+        EXPECT_EQ(device().pdn->getActiveApp(), device().playerFetchApp);
+        EXPECT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+        EXPECT_FALSE(device().player->hasRegistrationProfile());
+    }
+
+    /** Advances beyond the receive window without progressing the app. */
+    void expireChallenge() { clock.now += 3100; }
+    /** Leaves the HTTP request queued past the original signed UTC deadline. */
+    void expireTrustedTime() { clock.now += 3600000; }
+    /** Simulates an unrelated wall clock step while HTTP waits to dispatch. */
+    void stepWallClock() { clock.epoch += 5000; }
 
 private:
     std::vector<cli::DeviceInstance> devices;
     SteppedClock clock;
+    NdnPinTime* pinTime = nullptr;
+    uint8_t attempt = 0;
     NativeLoggerDriver logger{"fresh-pin"};
 };
 
 TEST_F(FreshPinTest, KnownPinReachesIdleWithDecodedIdentity) {
     ASSERT_NO_FATAL_FAILURE(reboot());
     enterPin("0010");
+    ASSERT_TRUE(cli::MockHttpServer::getInstance().getHistory().empty());
+    deliverTime(PinTimeVector::reply());
     bool welcomed = false;
     for (int ticks = 0; ticks < 320; ++ticks) {
         tick();
@@ -1048,6 +1093,8 @@ TEST_F(FreshPinTest, KnownPinReachesIdleWithDecodedIdentity) {
 TEST_F(FreshPinTest, UnknownPinReturnsToEntryWithoutProfile) {
     ASSERT_NO_FATAL_FAILURE(reboot());
     enterPin("9753");
+    ASSERT_TRUE(cli::MockHttpServer::getInstance().getHistory().empty());
+    deliverTime(PinTimeVector::reply());
     for (int ticks = 0; ticks < 320; ++ticks) {
         if (device().getCurrentState()->getStateId() == PlayerFetchStateId::PIN_ENTRY) break;
         ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
@@ -1062,6 +1109,71 @@ TEST_F(FreshPinTest, UnknownPinReturnsToEntryWithoutProfile) {
     EXPECT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
     EXPECT_FALSE(device().player->hasRegistrationProfile());
     EXPECT_TRUE(device().player->getServerPlayerId().isZero());
+}
+
+TEST_F(FreshPinTest, AbsentReplyDoesNotSendCredentials) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    expectRefusedPin();
+}
+
+TEST_F(FreshPinTest, WrongSignerDoesNotSendCredentials) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    deliverTime(PinTimeVector::reply(true));
+    expectRefusedPin();
+}
+
+TEST_F(FreshPinTest, AlteredTimestampDoesNotSendCredentials) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    std::array<uint8_t, NdnPinTime::REPLY_SIZE> reply = PinTimeVector::reply();
+    reply[NdnPinTime::CHALLENGE_SIZE + NdnPinTime::UTC_SIZE - 1] ^= 1;
+    deliverTime(reply);
+    expectRefusedPin();
+}
+
+TEST_F(FreshPinTest, LateAndReplayedRepliesDoNotSendCredentials) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    expireChallenge();
+    deliverTime(PinTimeVector::reply());
+    ASSERT_NO_FATAL_FAILURE(expectRefusedPin());
+    enterPin("0010");
+    deliverTime(PinTimeVector::reply());
+    expectRefusedPin();
+}
+
+TEST_F(FreshPinTest, ReusesTrustedClockOnNextPinWithoutAnotherReply) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("9753");
+    deliverTime(PinTimeVector::reply());
+    for (int ticks = 0; ticks < 150; ++ticks)
+        tick();
+    ASSERT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+    enterPin("9753");
+    for (int ticks = 0; ticks < 150; ++ticks)
+        tick();
+    ASSERT_EQ(cli::MockHttpServer::getInstance().getHistory().size(), 2u);
+    EXPECT_EQ(device().getCurrentState()->getStateId(), PlayerFetchStateId::PIN_ENTRY);
+}
+
+TEST_F(FreshPinTest, QueuedPinExpiresBeforeHttpDispatch) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    deliverTime(PinTimeVector::reply());
+    ASSERT_EQ(device().httpClientDriver->getPendingRequestCount(), 1U);
+    expireTrustedTime();
+    expectRefusedPin();
+}
+
+TEST_F(FreshPinTest, QueuedPinRefusesChangedWallClockBeforeHttpDispatch) {
+    ASSERT_NO_FATAL_FAILURE(reboot());
+    enterPin("0010");
+    deliverTime(PinTimeVector::reply());
+    ASSERT_EQ(device().httpClientDriver->getPendingRequestCount(), 1U);
+    stepWallClock();
+    expectRefusedPin();
 }
 
 // ============================================

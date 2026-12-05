@@ -36,6 +36,8 @@
 #include "cli/cli-serial-broker.hpp"
 #include "cli/cli-http-server.hpp"
 
+#include "device/drivers/native/native-pin-time.hpp"
+
 namespace cli {
 
 /**
@@ -206,6 +208,8 @@ public:
         // Create PDN
         instance.pdn = PDN::createPDN(pdnConfig);
         instance.pdn->begin();
+        static NativePinTime pinTime;
+        instance.pdn->getWirelessManager()->setPinTimeSource(&pinTime);
 
         instance.playerProvider = new PlayerProvider();
         instance.player = instance.playerProvider->getPlayer();

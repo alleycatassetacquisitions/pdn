@@ -2,6 +2,7 @@
 #include <freertos/task.h>
 #include <esp_log.h>
 #include <nvs_flash.h>
+#include <esp_random.h>
 
 // How long the splash screen stays up before the first app mounts.
 constexpr unsigned long SPLASH_HOLD_MS = 3000;
@@ -13,6 +14,7 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #include "device/drivers/esp32-s3/esp32-s3-haptics-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-serial-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-http-client-driver.hpp"
+#include "device/drivers/esp32-s3/esp32-s3-ndn-time-verifier.hpp"
 #include "device/drivers/esp32-s3/esp-now-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1306-u8g2-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
@@ -155,6 +157,12 @@ static void setup() {
     playerProvider = new PlayerProvider();
     playerProvider->getPlayer()->setUserID(IdGenerator::getInstance().generateId());
     pdn->begin();
+    static Esp32S3NdnTimeVerifier timeVerifier(NDN_TIME_PUBLIC_POINT);
+    static NdnPinTime pinTime(
+    *peerCommsDriver, *clockDriver,
+    [](NdnPinTime::Challenge& challenge) { esp_fill_random(challenge.data(), challenge.size()); },
+    timeVerifier.getVerifier());
+    pdn->getWirelessManager()->setPinTimeSource(&pinTime);
     // Create wireless managers
     LOG_I("SETUP", "Creating SymbolWirelessManager...");
     symbolWirelessManager =

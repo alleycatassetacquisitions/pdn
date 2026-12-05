@@ -69,6 +69,10 @@ You can find the developer wiki [here](https://deepwiki.com/alleycatassetacquisi
    cp wifi_credentials.ini.example wifi_credentials.ini
    ```
    Then edit `wifi_credentials.ini` with your WiFi SSID, password, and API base URL, and for an FDN, its symbol-match codeword. This file is excluded from version control for security.
+   Ordinary PIN registration requires signed UTC on a fresh boot. Provision the
+   NDN time verifier independently in `[ndn_time]` as documented in the
+   configuration template. An unprovisioned build still supports `0000` Demo
+   and offline play; it won't send an ordinary PIN.
 
 5. Build the project using PlatformIO:
    ```bash

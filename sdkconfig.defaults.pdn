@@ -10,3 +10,7 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
 # An unsigned app aborts at startup under this, so scripts/sign_image.py signs every PDN build.
 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
+
+# Ordinary PIN always checks HTTPS certificate dates.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT=y

@@ -17,17 +17,21 @@ FetchUserState::~FetchUserState() {
 }
 
 void FetchUserState::onStateMounted(PDN* pdn) {
-    LOG_I(TAG, "State mounted - fetching device player for PIN %s",
-          playerProvider->getRegistrationPin());
     showingFailurePage = false;
     failurePagePending = false;
     transitionToWelcomeState = false;
     transitionToPinEntryState = false;
     showLoadingGlyphs(pdn);
-    fetchDevicePlayer();
+    pinTimeSource = wirelessManager->getPinTimeSource();
+    onTimeStatus(pdn, pinTimeSource != nullptr ? pinTimeSource->start()
+                                               : PinTimeSource::Status::UNAVAILABLE);
 }
 
 void FetchUserState::onStateLoop(PDN* pdn) {
+    if (pinTimeSource != nullptr) {
+        onTimeStatus(pdn, pinTimeSource->progress());
+        return;
+    }
     if (failurePagePending) {
         beginFailurePage(pdn);
         failurePagePending = false;
@@ -52,7 +56,22 @@ void FetchUserState::onStateLoop(PDN* pdn) {
     }
 }
 
+void FetchUserState::onTimeStatus(PDN* pdn, PinTimeSource::Status status) {
+    if (status == PinTimeSource::Status::WAITING) return;
+    pinTimeSource = nullptr;
+    if (status == PinTimeSource::Status::READY) {
+        fetchDevicePlayer();
+    } else {
+        LOG_E(TAG, "PIN lookup unavailable without authenticated UTC");
+        beginFailurePage(pdn);
+    }
+}
+
 void FetchUserState::onStateDismounted(PDN* pdn) {
+    if (pinTimeSource != nullptr) {
+        pinTimeSource->cancel();
+        pinTimeSource = nullptr;
+    }
     pdn->getWirelessManager()->enablePeerCommsMode();
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     showingFailurePage = false;

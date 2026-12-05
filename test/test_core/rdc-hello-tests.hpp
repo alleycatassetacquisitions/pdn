@@ -2510,7 +2510,7 @@ inline void rdcPeerUserIdAbsentForFdnContext(RDCHelloTests* suite) {
     FdnConnectionContext fdn{};
     fdn.seqId = 4;
     fdn.chainRole = 1;
-    fdn.fdn.utcUnixMs = 0x7F;
+    fdn.fdn.reservedTimeBytes = 0x7F;
     std::vector<uint8_t> ctx(sizeof(fdn));
     memcpy(ctx.data(), &fdn, sizeof(fdn));
     suite->transport()->deliverIncoming(
@@ -2709,15 +2709,14 @@ inline void rdcFdnNeverAdoptsItsPdnsChainHead() {
     MockFdnDevice fdnDevice;
     uint8_t fdnMac[6] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60};
     wireRadioDefaults(fdnDevice, fdnMac);
-    // The clock reads pre-2025, so the context must carry 0 rather than a bogus time.
-    clock.setUnixTimeMs(1000);
-    std::vector<int64_t> sentUtc;
+    clock.setUnixTimeMs(1792359000000LL);
+    std::vector<int64_t> reservedTimes;
     ON_CALL(*fdnDevice.mockPeerComms, sendData(_, PktType::kFdnConnectionContext, _, _))
     .WillByDefault(testing::DoAll(
-    testing::Invoke([&sentUtc](const uint8_t*, PktType, const uint8_t* data, size_t len) {
+    testing::Invoke([&reservedTimes](const uint8_t*, PktType, const uint8_t* data, size_t len) {
         FdnConnectionContext ctx{};
         memcpy(&ctx, data, len < sizeof(ctx) ? len : sizeof(ctx));
-        sentUtc.push_back(ctx.fdn.utcUnixMs);
+        reservedTimes.push_back(ctx.fdn.reservedTimeBytes);
     }),
     Return(1)));
     NativeSerialDriver inJack{"fdn-in"};
@@ -2738,9 +2737,9 @@ inline void rdcFdnNeverAdoptsItsPdnsChainHead() {
     EXPECT_EQ(fdnRdc.getHeadMac(), nullptr)
     << "the FDN adopted a chain head, so it announces itself into that head's roster";
     EXPECT_EQ(fdnRdc.getChainRole(), ChainRole::STANDALONE);
-    EXPECT_FALSE(sentUtc.empty());
-    for (int64_t utc : sentUtc)
-        EXPECT_EQ(utc, 0) << "an unsynchronized FDN sent its raw clock";
+    EXPECT_FALSE(reservedTimes.empty());
+    for (int64_t reserved : reservedTimes)
+        EXPECT_EQ(reserved, 0) << "the FDN must not advertise its private desk clock";
 
     SimpleTimer::setPlatformClock(nullptr);
 }
@@ -3115,51 +3114,23 @@ inline void rdcEmitHelloReadsPublishedSnapshotOnly(RDCHelloTests* suite) {
     EXPECT_EQ(0, memcmp(suite->rdc.getHeadMac(), realHead, 6));
 }
 
-// A PDN connected to an FDN on a serial jack syncs its UTC wall clock from the
-// FDN's context without disturbing its monotonic millisecond clock, while
-// ignoring unsynchronized (0) timestamps and senders never cabled.
-inline void rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(RDCHelloTests* suite) {
+// A legacy FDN context is still accepted as a peer, never as a clock source.
+inline void rdcFdnContextLeavesPdnWallClockAlone(RDCHelloTests* suite) {
     const uint8_t fdnMac[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
-    const uint8_t uncabledMac[6] = {0xEE, 0x02, 0x03, 0x04, 0x05, 0x06};
-    constexpr int64_t SYNCED_UTC_MS = 1792359000000LL;
-
     suite->fakeClock->setTime(5000);
     suite->fakeClock->setUnixTimeMs(0);
-
-    FdnConnectionContext uncabledCtx{};
-    uncabledCtx.seqId = 1;
-    uncabledCtx.chainRole = 0;
-    uncabledCtx.fdn.utcUnixMs = SYNCED_UTC_MS;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, uncabledMac,
-                                        reinterpret_cast<const uint8_t*>(&uncabledCtx),
-                                        sizeof(uncabledCtx));
-    suite->rdc.sync(&suite->device);
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0);
-
     suite->deliverHello(suite->outJack, suite->helloFrame(0xA1));
     suite->rdc.sync(&suite->device);
 
     FdnConnectionContext cabledCtx{};
     cabledCtx.seqId = 2;
-    cabledCtx.chainRole = 0;
-    cabledCtx.fdn.utcUnixMs = SYNCED_UTC_MS;
+    cabledCtx.fdn.reservedTimeBytes = 1792359000000LL;
     suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, fdnMac,
                                         reinterpret_cast<const uint8_t*>(&cabledCtx),
                                         sizeof(cabledCtx));
     suite->rdc.sync(&suite->device);
 
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::FDN);
+    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0);
     EXPECT_EQ(suite->fakeClock->milliseconds(), 5000UL);
-
-    // A 0 timestamp must not overwrite a valid clock.
-    FdnConnectionContext unsyncedCtx{};
-    unsyncedCtx.seqId = 3;
-    unsyncedCtx.chainRole = 0;
-    unsyncedCtx.fdn.utcUnixMs = 0;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, fdnMac,
-                                        reinterpret_cast<const uint8_t*>(&unsyncedCtx),
-                                        sizeof(unsyncedCtx));
-    suite->rdc.sync(&suite->device);
-
-    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
 }

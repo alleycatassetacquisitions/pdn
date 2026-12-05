@@ -32,6 +32,10 @@ enum class PktType : uint8_t {
     // Packet number 21 was used by the retired crash broadcast.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFdnConnectionContext = 26,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kNdnTimeRequest = 32,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kNdnTimeReply = 33,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
 
@@ -57,10 +61,9 @@ struct PdnConnectionContext {
     PlayerProfile player;
 } __attribute__((packed));
 
-// FDN self-description exchanged on cabled connection context. Carries the FDN's
-// synchronized UTC wall clock in epoch milliseconds (or 0 when unsynchronized).
+// Keep the legacy profile width so ordinary peer links still recognize the frame.
 struct FdnProfile {
-    int64_t utcUnixMs;
+    int64_t reservedTimeBytes;
 } __attribute__((packed));
 
 // FDN-to-neighbour connection context; same header as PdnConnectionContext, FDN body.

@@ -9,6 +9,13 @@ void NativeHttpClientDriver::processPendingRequests() {
         HttpRequest request = std::move(pendingRequests.front());
         pendingRequests.pop();
 
+        if (!request.isDispatchAuthorized()) {
+            if (request.onError) {
+                request.onError({WirelessError::TIMEOUT, "Authenticated UTC no longer valid"});
+            }
+            continue;
+        }
+
         if (!mockServerEnabled_) {
             // Mock server disabled - fail immediately (original behavior)
             if (request.onError) {
