@@ -140,10 +140,15 @@ inline void rdnStatusScreenShowsTheConfigAndWhatHasArrived() {
     RecordingDisplay display;
     StatusScreen screen(&display);
 
-    // No config yet, nothing arrived, the tree free.
+    // No config yet, nothing arrived, the tree free, the clock not set.
     StatusScreenValues values = valuesOf(1, 0);
     screen.update(values, 1000);
     EXPECT_EQ(display.font, FontMode::TEXT_SMALL);
+    const RecordingDisplay::Text* header = display.find("RDN 07");
+    const RecordingDisplay::Text* noTime = display.find("NO TIME");
+    ASSERT_NE(header, nullptr);
+    ASSERT_NE(noTime, nullptr);
+    EXPECT_EQ(noTime->baseline, header->baseline);
     EXPECT_NE(display.find("NONE"), nullptr);
     EXPECT_NE(display.find("0/0/0"), nullptr);
     EXPECT_NE(display.find("FREE"), nullptr);
@@ -159,8 +164,17 @@ inline void rdnStatusScreenShowsTheConfigAndWhatHasArrived() {
     EXPECT_NE(display.find("3/1/0"), nullptr);
     EXPECT_NE(display.find("FROZEN"), nullptr);
 
+    // The clock shows as a UTC time of day once it is set, and ticks.
+    values.timeSynced = true;
+    values.utcS = 1798147418;
+    screen.update(values, 2400);
+    EXPECT_NE(display.find("UTC 21:23:38"), nullptr);
+    values.utcS = 1798147419;
+    screen.update(values, 2800);
+    EXPECT_NE(display.find("UTC 21:23:39"), nullptr);
+
     values.pinnedParent = 5;
-    screen.update(values, 3000);
+    screen.update(values, 3200);
     EXPECT_NE(display.find("FROZEN PIN 05"), nullptr);
     values.frozen = false;
     screen.update(values, 4000);
@@ -169,7 +183,7 @@ inline void rdnStatusScreenShowsTheConfigAndWhatHasArrived() {
     // The same config arriving again still shows: the arrivals count moves.
     values.configReceived = 4;
     screen.update(values, 5000);
-    ASSERT_EQ(display.frames.size(), 5u);
+    ASSERT_EQ(display.frames.size(), 7u);
     EXPECT_NE(display.find("4/1/0"), nullptr);
 
     // Every row is on the panel and no two share a baseline.

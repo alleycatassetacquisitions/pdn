@@ -37,7 +37,8 @@ typedef struct _alleycat_rdn_RdnConfig {
     /* The event in progress, a 16-byte UUID. Empty or all zeroes: no event. */
     alleycat_rdn_RdnConfig_event_id_t event_id;
     /* Address of the NTP server, as an IPv4 address in text ("192.168.1.20").
- At most 64 characters. Empty: none. */
+ At most 64 characters. Empty: the node uses the address its firmware was
+ built with, if any. */
     char time_server[65];
     /* True holds the tree still: the node changes parent only on losing one. */
     bool frozen;

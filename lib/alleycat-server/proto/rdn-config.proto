@@ -48,7 +48,8 @@ message RdnConfig {
   bytes event_id = 10;
 
   // Address of the NTP server, as an IPv4 address in text ("192.168.1.20").
-  // At most 64 characters. Empty: none.
+  // At most 64 characters. Empty: the node uses the address its firmware was
+  // built with, if any.
   string time_server = 20;
 
   // True holds the tree still: the node changes parent only on losing one.

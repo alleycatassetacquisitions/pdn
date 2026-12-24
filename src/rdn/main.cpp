@@ -13,6 +13,7 @@
 #include "device/drivers/esp32-s3/w5500-ethernet-driver.hpp"
 #include "device/drivers/esp32-s3/esp-mqtt-client-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
+#include "device/drivers/esp32-s3/esp32-s3-sntp-driver.hpp"
 
 #include "rdn-constants.hpp"
 #include "utils/simple-timer.hpp"
@@ -30,6 +31,12 @@
 #endif
 #ifndef RDN_BROKER_URI
 #error "RDN_BROKER_URI not defined. Set [rdn_mesh] BROKER_URI in wifi_credentials.ini"
+#endif
+// The time server a node asks until its config names one. A build may set it
+// (-DRDN_TIME_SERVER='"192.168.1.20"'); with none, a node first syncs once its
+// config arrives, and from boot after that, since the config is kept.
+#ifndef RDN_TIME_SERVER
+#define RDN_TIME_SERVER ""
 #endif
 // 0 means "use the id this board already stored".
 #ifndef RDN_NODE_ID
@@ -56,6 +63,7 @@ Esp32S3TreeMeshDriver* meshDriver = nullptr;
 W5500EthernetDriver* uplinkDriver = nullptr;
 EspMqttClientDriver* mqttDriver = nullptr;
 SSD1309U8G2Driver* displayDriver = nullptr;
+Esp32S3SntpDriver* timeSyncDriver = nullptr;
 
 RDN* rdn = nullptr;
 
@@ -110,16 +118,20 @@ static void setup() {
     DISPLAY_DRIVER_NAME, RDN_DISPLAY_CHIP_SELECT_PIN, RDN_DISPLAY_DC_PIN, RDN_DISPLAY_RESET_PIN,
     U8g2DisplayBus{RDN_DISPLAY_CLOCK_PIN, RDN_DISPLAY_MOSI_PIN, SPI3_HOST});
 
+    timeSyncDriver = new Esp32S3SntpDriver(TIME_SYNC_DRIVER_NAME);
+
     DriverConfig rdnConfig = {
     {LOGGER_DRIVER_NAME, loggerDriver},    {PLATFORM_CLOCK_DRIVER_NAME, clockDriver},
     {STORAGE_DRIVER_NAME, storageDriver},  {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
     {MESH_DRIVER_NAME, meshDriver},        {UPLINK_DRIVER_NAME, uplinkDriver},
     {MQTT_CLIENT_DRIVER_NAME, mqttDriver}, {DISPLAY_DRIVER_NAME, displayDriver},
+    {TIME_SYNC_DRIVER_NAME, timeSyncDriver},
     };
 
     RdnSettings settings;
     settings.brokerUri = RDN_BROKER_URI;
     settings.commitHash = FIRMWARE_COMMIT_HASH;
+    settings.defaultTimeServer = RDN_TIME_SERVER;
     settings.freeHeap = []() { return static_cast<uint32_t>(esp_get_free_heap_size()); };
     settings.restart = []() { esp_restart(); };
 

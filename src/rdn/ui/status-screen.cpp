@@ -30,8 +30,15 @@ void StatusScreen::draw(const StatusScreenValues& values) {
     char header[8];
     std::snprintf(header, sizeof(header), "RDN %02u", static_cast<unsigned>(values.nodeId % 100));
 
-    display->invalidateScreen()->setGlyphMode(FontMode::TEXT_SMALL)->drawText(header, 0,
-                                                                              baselineOf(0));
+    char clock[16] = "NO TIME";
+    if (values.timeSynced) {
+        const uint32_t ofDay = values.utcS % 86400;
+        std::snprintf(clock, sizeof(clock), "UTC %02u:%02u:%02u", static_cast<unsigned>(ofDay / 3600),
+                      static_cast<unsigned>(ofDay / 60 % 60), static_cast<unsigned>(ofDay % 60));
+    }
+
+    display->invalidateScreen()->setGlyphMode(FontMode::TEXT_SMALL);
+    drawRow(header, clock, baselineOf(0));
     drawCount("STATUS", values.statusReportsSent, baselineOf(1));
     drawCount("FWD", values.recordsForwarded, baselineOf(2));
     drawCount("CHILDREN", values.children, baselineOf(3));

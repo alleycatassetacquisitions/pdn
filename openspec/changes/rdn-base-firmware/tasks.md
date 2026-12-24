@@ -70,6 +70,16 @@
 - [x] 8.3 Cut back the same day to five settings (version, event, time server, freeze, pin) and one rule: the message is the whole truth, nothing carries over. The child limit (4), depth limit (3) and status interval (5 s) are firmware constants. Removed from the config: game rules version, hello interval, status interval, child limit, depth limit, record rate limit, log level. Removed from `RdnStatus`: the load block and the time fields, which nothing filled
 - [x] 8.4 Depth limit of 3 hops enforced in parent choice (was only the beat's path length, 7 hops)
 - [ ] 8.5 A node already seated deeper than 3 hops stays where it is until it next chooses a parent
-- [ ] 8.6 `time_server` is held and not acted on until the time client is built
+- [x] 8.6 `time_server` drives the time client (section 9)
 - [ ] 8.7 Command topics differ from Mission Control's fabric: the firmware subscribes to `mc/rdn/cmd/{id}/#`, Mission Control publishes on `mc/rdn/cmd/device/{id}/…` (retained group membership). One side has to move
 - [ ] 8.8 A field goes into `RdnConfig` or `RdnStatus` only when both ends use it
+
+## 9. Time, 2026-12-24
+
+- [x] 9.1 SNTP client (`Esp32S3SntpDriver`, lwIP's) asking the config's `time_server`, or the build's `RDN_TIME_SERVER` when the config names none
+- [x] 9.2 `time_synced`, `time_sync_age_s` and `utc_ms` back in `RdnStatus` (80 to 82) and filled; UTC time of day on the screen
+- [x] 9.3 Bench: root 05 set its clock 3 s after its route came up; child 06, through 05's NAT, 5 s after joining
+- [ ] 9.4 Accuracy is not measured: how far apart two nodes' clocks are, and how far a node drifts in the 64 s between answers
+- [ ] 9.5 A node with no stored config and no built-in server has no clock until its first broker session
+- [ ] 9.6 The clock is not yet handed to PDNs and FDNs; that is the hello
+- [ ] 9.7 Sync at 3 hops is untried

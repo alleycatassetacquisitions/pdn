@@ -7,6 +7,7 @@
 #include "alleycat-server/rdn-config.pb.h"
 #include "apps/backhaul/backhaul-context.hpp"
 #include "device/drivers/storage-interface.hpp"
+#include "device/drivers/time-sync-interface.hpp"
 #include "records/pdn-registry.hpp"
 
 // The RDN's config: the alleycat.rdn.RdnConfig message of
@@ -21,7 +22,7 @@ struct RdnNodeConfig {
     uint32_t version = 0;
     bool hasEvent = false;
     std::array<uint8_t, 16> eventId{};
-    /** Held for the time client; nothing reads it yet. Empty: none named. */
+    /** The time server's address. Empty: none named, so the firmware's own is used. */
     std::string timeServer;
     bool frozen = false;
     /** 0: not pinned. */
@@ -39,7 +40,7 @@ RdnNodeConfig resolveRdnConfig(const alleycat_rdn_RdnConfig& message);
 
 /**
  * Holds the node's config and puts it into effect: the freeze and the pin on the
- * backhaul and the event on the registry. Keeps the last message applied in
+ * backhaul, the event on the registry and the server on the time client. Keeps the last message applied in
  * storage, so a node that restarts out of the broker's reach runs as it did
  * before. Called on the main loop only.
  */
@@ -51,6 +52,10 @@ public:
         PdnRegistry* registry = nullptr;
         /** Null: the config is not kept across restarts. */
         StorageInterface* storage = nullptr;
+        /** Null on a node with no time client. */
+        TimeSyncInterface* timeSync = nullptr;
+        /** The time server asked while the config names none. Empty: none is asked. */
+        std::string defaultTimeServer;
     };
 
     /** Sets what the config acts on. Before restore() or receive(). */

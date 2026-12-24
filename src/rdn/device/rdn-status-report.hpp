@@ -33,6 +33,12 @@ struct RdnStatusSource {
     uint32_t loopStallMs = 0;
     /** Version of the config the node runs; 0 with no config. */
     uint32_t configVersion = 0;
+    /** True once the time server has set the node's clock since boot. */
+    bool timeSynced = false;
+    /** Seconds since the time server last answered. */
+    uint32_t timeSyncAgeS = 0;
+    /** The node's clock, UTC milliseconds since 1970; 0 when never synced. */
+    uint64_t utcMs = 0;
 };
 
 /**

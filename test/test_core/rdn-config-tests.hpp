@@ -59,11 +59,40 @@ public:
     int writes = 0;
 };
 
+/** A time client that records what it was told and has a clock the test sets. */
+class FakeTimeSync : public TimeSyncInterface {
+public:
+    /** Records the server; counts only real changes, as a driver restarts only on those. */
+    bool setServer(const std::string& newServer) override {
+        if (newServer != server) ++changes;
+        server = newServer;
+        return true;
+    }
+    /** Counts the request. */
+    void syncNow() override { ++asks; }
+    /** As the test set it. */
+    bool isSynced() override { return synced; }
+    /** As the test set it. */
+    uint32_t millisSinceSync() override { return sinceSyncMs; }
+    /** As the test set it. */
+    uint64_t utcMs() override { return synced ? nowUtcMs : 0; }
+
+    std::string server;
+    int changes = 0;
+    int asks = 0;
+    bool synced = false;
+    uint32_t sinceSyncMs = 0;
+    uint64_t nowUtcMs = 0;
+};
+
 /** A keeper over the things a config acts on, all owned here. */
 struct Rig {
     BackhaulContext backhaul;
     PdnRegistry registry;
     CountingStorage storage;
+    FakeTimeSync timeSync;
+    /** The server the firmware was built with; a test sets it before restore(). */
+    std::string defaultTimeServer;
     RdnConfigKeeper keeper;
 
     /** Attaches the keeper; nothing is applied yet. */
@@ -75,6 +104,8 @@ struct Rig {
         targets.backhaul = &backhaul;
         targets.registry = &registry;
         targets.storage = &storage;
+        targets.timeSync = &timeSync;
+        targets.defaultTimeServer = defaultTimeServer;
         other.attach(targets);
     }
 
@@ -261,6 +292,74 @@ inline void rdnConfigRunsWithNoneWhenTheStoredOneDoesNotRead() {
     unkept.restore();
     ASSERT_TRUE(unkept.receive(encode(fullMessage())));
     EXPECT_TRUE(rig.backhaul.frozen);
+}
+
+inline void rdnConfigPointsTheTimeClientAtItsServer() {
+    using namespace RdnConfigTest;
+    Rig rig;
+    rig.keeper.restore();
+    EXPECT_TRUE(rig.timeSync.server.empty()) << "no config and no built-in server: nothing to ask";
+
+    ASSERT_TRUE(rig.keeper.receive(encode(fullMessage())));
+    EXPECT_EQ(rig.timeSync.server, "192.168.1.20");
+    EXPECT_EQ(rig.timeSync.changes, 1);
+
+    // Another setting changes; the server does not, so the client is left running.
+    alleycat_rdn_RdnConfig thawed = fullMessage();
+    thawed.version = 13;
+    thawed.frozen = false;
+    ASSERT_TRUE(rig.keeper.receive(encode(thawed)));
+    EXPECT_EQ(rig.timeSync.changes, 1);
+
+    thawed.version = 14;
+    std::strcpy(thawed.time_server, "192.168.1.21");
+    ASSERT_TRUE(rig.keeper.receive(encode(thawed)));
+    EXPECT_EQ(rig.timeSync.server, "192.168.1.21");
+
+    // After a restart the stored config names the server before any broker session.
+    rig.timeSync.server.clear();
+    RdnConfigKeeper restarted;
+    rig.attach(restarted);
+    restarted.restore();
+    EXPECT_EQ(rig.timeSync.server, "192.168.1.21");
+
+    // A node built with a server asks it until a config names another, and
+    // goes back to it when the config names none.
+    Rig built;
+    built.defaultTimeServer = "10.0.0.5";
+    built.attach(built.keeper);
+    built.keeper.restore();
+    EXPECT_EQ(built.timeSync.server, "10.0.0.5");
+    ASSERT_TRUE(built.keeper.receive(encode(fullMessage())));
+    EXPECT_EQ(built.timeSync.server, "192.168.1.20");
+    ASSERT_TRUE(built.keeper.receive(""));
+    EXPECT_EQ(built.timeSync.server, "10.0.0.5");
+}
+
+inline void rdnStatusReportCarriesTheClockOnceSynced() {
+    using namespace RdnStatusReportTest;
+    RdnSim::Bench bench;
+    bench.add(2, /*wired=*/true);
+    bench.powerOnAll();
+    bench.run(3000);
+    UplinkContext uplink;
+    RdnStatusSource source = sourceFor(bench.at(2), uplink);
+
+    // Never synced: no time is claimed, whatever the clock reads.
+    source.utcMs = 1234;
+    source.timeSyncAgeS = 9;
+    alleycat_rdn_RdnStatus status = decode(encodeRdnStatus(fillRdnStatus(source)));
+    EXPECT_FALSE(status.time_synced);
+    EXPECT_EQ(status.time_sync_age_s, 0u);
+    EXPECT_EQ(status.utc_ms, 0u);
+
+    source.timeSynced = true;
+    source.timeSyncAgeS = 40;
+    source.utcMs = 1798147418123ULL;
+    status = decode(encodeRdnStatus(fillRdnStatus(source)));
+    EXPECT_TRUE(status.time_synced);
+    EXPECT_EQ(status.time_sync_age_s, 40u);
+    EXPECT_EQ(status.utc_ms, 1798147418123ULL);
 }
 
 inline void rdnConfigVersionIsReportedInTheStatus() {

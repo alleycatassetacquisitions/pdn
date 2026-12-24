@@ -59,7 +59,7 @@ An RDN SHALL subscribe to `mc/rdn/desired/registry/#` on every broker connection
 ### Requirement: Node config
 An RDN SHALL subscribe to `mc/rdn/desired/device/{id}/config` on every broker connection. The payload is a retained `alleycat.rdn.RdnConfig` protobuf message (`lib/alleycat-server/proto/rdn-config.proto`) carrying the config version, the active event, the time server, the freeze and the pinned parent. The message is the whole truth: the RDN SHALL run exactly what the newest message says and SHALL carry nothing over from an earlier one, so a setting at its zero value is off whether or not it was sent. The RDN SHALL apply a message when it arrives, without a restart and without comparing versions. An empty payload SHALL mean no config. An event id that is not 16 bytes or is all zeroes SHALL be no event, and a pinned parent that is not a valid node id SHALL be no pin. A payload that does not decode SHALL leave the running config unchanged. Fields the firmware does not know SHALL be ignored. The RDN SHALL keep the last message it applied across restarts and run on it until the broker delivers one, and SHALL NOT rewrite storage when the same message arrives again.
 
-The child limit (4), the depth limit (3 hops below a root) and the status interval (5 s) are firmware constants, not settings. The time server is held and not yet acted on.
+The child limit (4), the depth limit (3 hops below a root) and the status interval (5 s) are firmware constants, not settings.
 
 #### Scenario: A setting the next message leaves out is off
 - **WHEN** an RDN frozen by its config receives a config that does not set `frozen`
@@ -72,3 +72,14 @@ The child limit (4), the depth limit (3 hops below a root) and the status interv
 #### Scenario: A malformed config
 - **WHEN** a payload that is not an `RdnConfig` arrives on the config topic
 - **THEN** the RDN keeps its running config and stores nothing
+
+### Requirement: Time from the time server
+An RDN SHALL keep a UTC clock by asking one time server over SNTP, through the tree like any other traffic. The server is the `time_server` of its config, or the address the firmware was built with when the config names none; with neither, the RDN SHALL ask no one. Because the config is kept across restarts, an RDN that has had a config SHALL start asking at boot, before it has a broker session. The RDN SHALL step its clock to each answer, ask again about every 64 s, and ask at once when its route changes. A change of `time_server` SHALL take effect without a restart; a config change that leaves the server the same SHALL NOT restart the client. The RDN SHALL report in its status whether the clock has been set since boot, the seconds since the last answer and the clock itself, and SHALL report no time until the first answer. Nothing handles a server whose time jumps: the server is taken to be right for the whole event.
+
+#### Scenario: A child syncs through its parent
+- **WHEN** an RDN two hops from the wired network has a route and a time server
+- **THEN** its clock is set and its status reports `time_synced`
+
+#### Scenario: No answer yet
+- **WHEN** an RDN has not had an answer from the time server since boot
+- **THEN** its status reports `time_synced` false and `utc_ms` 0

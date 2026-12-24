@@ -147,7 +147,9 @@ inline void rdnStatusReportFitsItsBoundAtEveryFieldsLimit() {
     for (uint32_t& hop : status.path)
         hop = UINT32_MAX;
     status.has_loss_causes = status.has_records = true;
-    status.config_version = UINT32_MAX;
+    status.config_version = status.time_sync_age_s = UINT32_MAX;
+    status.time_synced = true;
+    status.utc_ms = UINT64_MAX;
 
     const std::string bytes = encodeRdnStatus(status);
     ASSERT_FALSE(bytes.empty());

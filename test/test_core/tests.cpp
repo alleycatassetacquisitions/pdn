@@ -2290,6 +2290,8 @@ TEST(RdnConfig, survivesARestart) { rdnConfigSurvivesARestart(); }
 TEST(RdnConfig, runsWithNoneWhenTheStoredOneDoesNotRead) {
     rdnConfigRunsWithNoneWhenTheStoredOneDoesNotRead();
 }
+TEST(RdnConfig, pointsTheTimeClientAtItsServer) { rdnConfigPointsTheTimeClientAtItsServer(); }
+TEST(RdnStatusReport, carriesTheClockOnceSynced) { rdnStatusReportCarriesTheClockOnceSynced(); }
 TEST(RdnConfig, versionIsReportedInTheStatus) { rdnConfigVersionIsReportedInTheStatus(); }
 
 TEST(RdnStatusScreen, showsTheNodeAndBothCounts) { rdnStatusScreenShowsTheNodeAndBothCounts(); }

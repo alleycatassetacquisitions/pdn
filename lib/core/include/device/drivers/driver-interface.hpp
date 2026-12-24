@@ -14,6 +14,7 @@
 #include "mesh-interface.hpp"
 #include "uplink-interface.hpp"
 #include "mqtt-client-interface.hpp"
+#include "time-sync-interface.hpp"
 
 enum class DriverType {
     SCREEN = 0,
@@ -30,6 +31,7 @@ enum class DriverType {
     MESH = 11,
     UPLINK = 12,
     MQTT_CLIENT = 13,
+    TIME_SYNC = 14,
 };
 
 class DriverInterface {
@@ -159,4 +161,15 @@ public:
     ~MqttClientDriverInterface() override = default;
     /** The MqttClientInterface side, for Device::getPeripheral. */
     void* abstractSelf() override { return static_cast<MqttClientInterface*>(this); }
+};
+
+class TimeSyncDriverInterface : public DriverInterface, public TimeSyncInterface {
+public:
+    /** Registers under `name`, as every driver does. */
+    explicit TimeSyncDriverInterface(const std::string& name)
+        : DriverInterface(DriverType::TIME_SYNC, name) {}
+    /** Lets a derived driver clean up through this base pointer. */
+    ~TimeSyncDriverInterface() override = default;
+    /** The TimeSyncInterface side, for Device::getPeripheral. */
+    void* abstractSelf() override { return static_cast<TimeSyncInterface*>(this); }
 };

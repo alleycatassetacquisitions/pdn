@@ -20,3 +20,4 @@ inline const std::string FIRMWARE_STORE_DRIVER_NAME = "firmware_store";
 inline const std::string MESH_DRIVER_NAME = "mesh";
 inline const std::string UPLINK_DRIVER_NAME = "uplink";
 inline const std::string MQTT_CLIENT_DRIVER_NAME = "mqtt_client";
+inline const std::string TIME_SYNC_DRIVER_NAME = "time_sync";

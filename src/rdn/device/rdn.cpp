@@ -80,6 +80,8 @@ int RDN::begin() {
     configTargets.backhaul = &backhaul;
     configTargets.registry = &registry;
     configTargets.storage = getStorage();
+    configTargets.timeSync = getTimeSync();
+    configTargets.defaultTimeServer = settings.defaultTimeServer;
     configKeeper.attach(configTargets);
     configKeeper.restore();
     uplink.mqtt->setMessageHandler(
@@ -108,6 +110,19 @@ void RDN::loop() {
     lastPassAtMs = now;
     uplinkApp->onStateLoop(this);
 
+    // A new route is a new path to the time server: ask over it now, not at
+    // the client's next interval.
+    TimeSyncInterface* timeSync = getTimeSync();
+    if (timeSync != nullptr && backhaul.hasRoute() && backhaul.routeEpoch != timeAskedOnEpoch) {
+        timeAskedOnEpoch = backhaul.routeEpoch;
+        timeSync->syncNow();
+    }
+    if (timeSync != nullptr && !timeSyncLogged && timeSync->isSynced()) {
+        timeSyncLogged = true;
+        LOG_I(TAG, "clock set from the time server: %llu ms UTC",
+              static_cast<unsigned long long>(timeSync->utcMs()));
+    }
+
     StatusScreenValues values;
     values.nodeId = nodeId;
     values.statusReportsSent = uplink.statusReportsSent;
@@ -120,6 +135,8 @@ void RDN::loop() {
     values.configRefused = configKeeper.getStats().refused;
     values.frozen = config.frozen;
     values.pinnedParent = config.pinnedParent;
+    values.timeSynced = timeSync != nullptr && timeSync->isSynced();
+    values.utcS = values.timeSynced ? static_cast<uint32_t>(timeSync->utcMs() / 1000) : 0;
     statusScreen.update(values, now);
 }
 
@@ -147,6 +164,11 @@ std::string RDN::buildStatusReport() {
     source.loopStallMs = longestPassMs;
     longestPassMs = 0;
     source.configVersion = configKeeper.current().version;
+    if (TimeSyncInterface* timeSync = getTimeSync()) {
+        source.timeSynced = timeSync->isSynced();
+        source.timeSyncAgeS = timeSync->millisSinceSync() / 1000;
+        source.utcMs = timeSync->utcMs();
+    }
     return encodeRdnStatus(fillRdnStatus(source));
 }
 

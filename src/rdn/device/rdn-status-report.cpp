@@ -86,6 +86,10 @@ alleycat_rdn_RdnStatus fillRdnStatus(const RdnStatusSource& source) {
     }
 
     status.config_version = source.configVersion;
+
+    status.time_synced = source.timeSynced;
+    status.time_sync_age_s = source.timeSynced ? source.timeSyncAgeS : 0;
+    status.utc_ms = source.timeSynced ? source.utcMs : 0;
     return status;
 }
 

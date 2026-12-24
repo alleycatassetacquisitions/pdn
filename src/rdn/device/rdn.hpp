@@ -18,6 +18,8 @@ struct RdnSettings {
     std::string commitHash;
     /** Boots this board has counted, for the status report; platform-supplied. */
     uint32_t bootCount = 0;
+    /** The time server asked while the config names none; empty for none. */
+    std::string defaultTimeServer;
     /** Free heap in bytes, for the status report; platform-supplied. */
     std::function<uint32_t()> freeHeap;
     /** Restarts the node; platform-supplied. */
@@ -78,6 +80,11 @@ public:
         return getPeripheral<MqttClientInterface>(MQTT_CLIENT_DRIVER_NAME);
     }
 
+    /** The time client; null on a build with none. */
+    TimeSyncInterface* getTimeSync() {
+        return getPeripheral<TimeSyncInterface>(TIME_SYNC_DRIVER_NAME);
+    }
+
     /** Shared backhaul state: what the app reads and writes, what the status report carries. */
     BackhaulContext* getBackhaul() { return &backhaul; }
 
@@ -105,4 +112,8 @@ private:
     /** Longest gap between two main-loop passes since the status report last read it. */
     uint32_t longestPassMs = 0;
     uint32_t lastPassAtMs = 0;
+    /** The route the time client last asked over. */
+    uint32_t timeAskedOnEpoch = 0;
+    /** True once the first sync has been logged. */
+    bool timeSyncLogged = false;
 };
