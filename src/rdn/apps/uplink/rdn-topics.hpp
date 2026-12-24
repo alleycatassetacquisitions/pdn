@@ -18,8 +18,8 @@ std::string idSegment(uint8_t nodeId);
 /** Retained presence: `online`, and `offline` as the session's Last Will. */
 std::string status(uint8_t nodeId);
 
-/** Retained telemetry JSON beside the presence topic. */
-std::string statusJson(uint8_t nodeId);
+/** Retained status report beside the presence topic: an encoded alleycat.rdn.RdnStatus. */
+std::string statusReport(uint8_t nodeId);
 
 /** Subscription for commands addressed to this node. */
 std::string commandsForNode(uint8_t nodeId);

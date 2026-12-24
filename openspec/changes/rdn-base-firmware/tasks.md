@@ -49,3 +49,16 @@
 - [ ] TLS and credentials on the broker session
 - [ ] Mission Control side of `mc/rdn`
 - [ ] Crash logger and firmware distribution for RDNs
+
+## 7. Found on the bench, 2026-12-24 (three nodes: 05 wired root, 06 and 07 children)
+
+- [ ] Two siblings that lose the same parent at once join each other. Each still holds the other's last beat, which claims a route, so both pass the selector; the loop rule misses it because neither path names the other yet. Seen when node 05 restarted: 06 and 07 joined each other within the same few milliseconds, sat with no route for the 3 s route grace, then went back to seeking. About 11 s without a route, of which the root's own restart is about 5 s. Wanted: a node that has just lost its parent does not join a neighbour whose path ran through that same parent, or whose route claim is older than the loss
+- [ ] After that, both children took about 7.5 s more to rejoin the root. Find out how much is the root still booting and how much is avoid time or the reconsider interval
+- [ ] `MAX_CHILDREN` in `Esp32S3TreeMeshDriver` is 8; the design says a node takes up to 4 children. Pick one
+- [ ] Fill the status report's load block (`RdnStatus.load`). Nothing counts field traffic yet, so the block is left out
+- [ ] Relayed-traffic counters (`relay_bytes_up`, `relay_bytes_down`). The stack has no exact one: NAPT statistics hold only connection counts, and the per-interface byte counters are off in Espressif's lwIP build and never updated by their Wi-Fi glue. `esp_netif_tx_rx_event_enable()` on the access-point interface gives length and direction per packet with the current sdkconfig, at the cost of one event per packet on the 32-entry system event queue and silent undercounting when it is full. Good enough for a bench; not a number to budget against
+- [ ] The status report's topic, `mc/rdn/status/{id}/pb`, has not been agreed with Mission Control
+- [ ] Broker login is carried inside `BROKER_URI`. A password with `@ : / # ? % ; $`, a quote or a space will not survive the URI or the ini file. Separate user and password settings would
+- [ ] The status screen's layout (four rows in the repo's text font) has been checked by eye on one panel only; counts past five digits may crowd their labels
+- [ ] The W5500 driver logs three IDF error lines at boot on a board with no Ethernet chip, before its own "no wired uplink" warning. Harmless, noisy
+- [ ] Bench note: opening the USB serial port of a DevKitC-1 resets it, so reading a node's log restarts that node

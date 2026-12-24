@@ -51,7 +51,7 @@ Mission Control's `mc/{kind}/…` scheme (`Docs/MQTT Communication Principles.md
 | Topic | Direction | Retained | Payload |
 | --- | --- | --- | --- |
 | `mc/rdn/status/{id}` | RDN → broker | yes | `online`; Last Will `offline` |
-| `mc/rdn/status/{id}/json` | RDN → broker | yes | Telemetry: role, parent, depth, children, signal, loss causes, uptime, heap, commit, MAC, registry size, record forwarding counters |
+| `mc/rdn/status/{id}/pb` | RDN → broker | yes | Status report, an `alleycat.rdn.RdnStatus` protobuf message: role, parent, depth, children, signal, loss causes, uptime, boot count, heap, commit, MAC, registry size, record forwarding counters |
 | `mc/rdn/cmd/{id}/#`, `mc/rdn/cmd/all/#` | broker → RDN | must not be | Commands: `freeze`, `pin`, `reboot` |
 | `mc/rdn/desired/event` | broker → RDN | yes | Active event UUID |
 | `mc/rdn/desired/registry/{pdn_mac}` | broker → RDN | yes | One PDN's registry entry: inventory UUID, label, public key. Empty payload removes it |

@@ -1,3 +1,6 @@
+#include <cstdlib>
+#include <string>
+
 #include <esp_log.h>
 #include <esp_system.h>
 #include <nvs_flash.h>
@@ -9,6 +12,7 @@
 #include "device/drivers/esp32-s3/esp32-s3-tree-mesh-driver.hpp"
 #include "device/drivers/esp32-s3/w5500-ethernet-driver.hpp"
 #include "device/drivers/esp32-s3/esp-mqtt-client-driver.hpp"
+#include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
 
 #include "rdn-constants.hpp"
 #include "utils/simple-timer.hpp"
@@ -51,6 +55,7 @@ EspNowDriver* peerCommsDriver = nullptr;
 Esp32S3TreeMeshDriver* meshDriver = nullptr;
 W5500EthernetDriver* uplinkDriver = nullptr;
 EspMqttClientDriver* mqttDriver = nullptr;
+SSD1309U8G2Driver* displayDriver = nullptr;
 
 RDN* rdn = nullptr;
 
@@ -66,6 +71,15 @@ static uint8_t resolveNodeId(StorageInterface& storage) {
         nodeId = storage.readUChar(RDN_PREF_NAMESPACE, RDN_NODE_ID_KEY, 0);
     }
     return nodeId;
+}
+
+// Counts this boot and returns the new total, so a status report can tell a
+// reboot from a reconnect. A board with no count yet starts at 1.
+static uint32_t countBoot(StorageInterface& storage) {
+    const std::string stored = storage.read(RDN_PREF_NAMESPACE, RDN_BOOT_COUNT_KEY, "0");
+    const uint32_t boots = static_cast<uint32_t>(std::strtoul(stored.c_str(), nullptr, 10)) + 1;
+    storage.write(RDN_PREF_NAMESPACE, RDN_BOOT_COUNT_KEY, std::to_string(boots));
+    return boots;
 }
 
 static void setup() {
@@ -90,12 +104,17 @@ static void setup() {
     UPLINK_DRIVER_NAME, W5500Pins{RDN_ETH_RESET_PIN, RDN_ETH_INTERRUPT_PIN, RDN_ETH_MOSI_PIN,
                                   RDN_ETH_MISO_PIN, RDN_ETH_CLOCK_PIN, RDN_ETH_CHIP_SELECT_PIN});
     mqttDriver = new EspMqttClientDriver(MQTT_CLIENT_DRIVER_NAME);
+    // The W5500 holds SPI2, so the panel gets SPI3. It is write-only: a node
+    // with no panel wired starts and runs the same.
+    displayDriver = new SSD1309U8G2Driver(
+    DISPLAY_DRIVER_NAME, RDN_DISPLAY_CHIP_SELECT_PIN, RDN_DISPLAY_DC_PIN, RDN_DISPLAY_RESET_PIN,
+    U8g2DisplayBus{RDN_DISPLAY_CLOCK_PIN, RDN_DISPLAY_MOSI_PIN, SPI3_HOST});
 
     DriverConfig rdnConfig = {
     {LOGGER_DRIVER_NAME, loggerDriver},    {PLATFORM_CLOCK_DRIVER_NAME, clockDriver},
     {STORAGE_DRIVER_NAME, storageDriver},  {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
     {MESH_DRIVER_NAME, meshDriver},        {UPLINK_DRIVER_NAME, uplinkDriver},
-    {MQTT_CLIENT_DRIVER_NAME, mqttDriver},
+    {MQTT_CLIENT_DRIVER_NAME, mqttDriver}, {DISPLAY_DRIVER_NAME, displayDriver},
     };
 
     RdnSettings settings;
@@ -107,6 +126,7 @@ static void setup() {
     // The drivers initialize inside the Device constructor, so the stored id can
     // only be read once the device exists; begin() is what uses it.
     rdn = RDN::createRDN(rdnConfig, settings);
+    rdn->setBootCount(countBoot(*storageDriver));
     const uint8_t nodeId = resolveNodeId(*storageDriver);
     rdn->setNodeId(nodeId);
     if (rdn->begin() == 0) {

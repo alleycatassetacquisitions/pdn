@@ -24,8 +24,9 @@ struct UplinkContext {
     uint8_t nodeId = 0;
     std::string brokerUri;
     std::function<uint32_t()> nowMs;
-    /** Builds the telemetry JSON published beside the presence topic. */
-    std::function<std::string()> buildTelemetry;
+    /** Builds the status report published beside the presence topic: protobuf bytes, or empty
+     * when there is nothing to send. */
+    std::function<std::string()> buildStatusReport;
 
     /** True from the driver accepting a session until Offline closes it. */
     bool sessionOpen = false;
@@ -33,6 +34,9 @@ struct UplinkContext {
     uint32_t sessionEpoch = 0;
     /** Sessions the driver accepted since boot, for telemetry. */
     uint32_t sessionsOpened = 0;
+    /** Status reports the session took for publishing since boot. Taken, not delivered: they go
+     * out at QoS 0, so the broker never confirms one. */
+    uint32_t statusReportsSent = 0;
 
     /** True when the route the session was opened on is still the node's route. */
     bool routeHolds() const { return backhaul->hasRoute() && backhaul->routeEpoch == sessionEpoch; }

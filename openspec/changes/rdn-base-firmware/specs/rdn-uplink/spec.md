@@ -28,13 +28,13 @@ On every broker connection an RDN SHALL publish `online`, retained, to `mc/rdn/s
 - **WHEN** a connected RDN loses power
 - **THEN** the broker publishes `offline` on its status topic
 
-### Requirement: Telemetry
+### Requirement: Status report
 
-While connected an RDN SHALL publish a JSON object, retained, to `mc/rdn/status/{id}/json` at a fixed interval. It SHALL carry the node's role, parent, depth, child count, parent signal, path, freeze and pin state, wired state, uptime, firmware commit, MAC, registry size and record forwarding counters (see `rdn-record-forwarding`).
+While connected an RDN SHALL publish an `alleycat.rdn.RdnStatus` protobuf message (`lib/alleycat-server/proto/rdn-status.proto`), retained, to `mc/rdn/status/{id}/pb` at a fixed interval. It SHALL carry the node's role, parent, depth, child count, parent signal, path from the root down, freeze and pin state, wired state, uptime, boot count, firmware commit, MAC, registry size and record forwarding counters (see `rdn-record-forwarding`). The message's load block is defined but not yet filled. A report that fails to encode SHALL NOT be published.
 
 #### Scenario: Staff can see where a node sits in the tree
 - **WHEN** a connected RDN is joined to a parent
-- **THEN** its telemetry names that parent, its depth and its path to the root
+- **THEN** its status report names that parent, its depth and its path from the root
 
 ### Requirement: Commands
 

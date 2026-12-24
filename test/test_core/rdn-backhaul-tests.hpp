@@ -994,6 +994,8 @@ struct RdnUplinkFixture {
     UplinkContext context;
     UplinkApp* session = nullptr;
     uint32_t nowMs = 1000;
+    /** What the node would report; a test empties it to stand for a report that did not encode. */
+    std::string statusReport = "report";
 
     /** Node 7 with no route, its uplink app mounted. */
     RdnUplinkFixture() {
@@ -1004,7 +1006,7 @@ struct RdnUplinkFixture {
         context.nodeId = 7;
         context.brokerUri = "mqtt://10.0.0.1:1883";
         context.nowMs = [this]() { return nowMs; };
-        context.buildTelemetry = []() { return std::string("{\"node\":7}"); };
+        context.buildStatusReport = [this]() { return statusReport; };
         session = new UplinkApp(&context);
         session->onStateMounted(nullptr);
     }
@@ -1063,7 +1065,7 @@ inline void rdnUplinkAnnouncesAndSubscribesOnEveryConnect() {
 
     fixture.tick();
     ASSERT_EQ(fixture.mqtt.published.size(), 2u);
-    EXPECT_EQ(fixture.mqtt.published[1].topic, "mc/rdn/status/07/json");
+    EXPECT_EQ(fixture.mqtt.published[1].topic, "mc/rdn/status/07/pb");
 
     // The broker drops us and the driver gets back in on its own.
     fixture.mqtt.connected = false;
@@ -1099,9 +1101,44 @@ inline void rdnUplinkReopensOnANewRoute() {
     EXPECT_EQ(fixture.mqtt.starts, 2) << "no session without a route";
 }
 
+inline void rdnUplinkCountsTheStatusReportsTheSessionTakes() {
+    RdnUplinkFixture fixture;
+    fixture.gainRoute();
+    fixture.tick();
+    EXPECT_EQ(fixture.context.statusReportsSent, 0u) << "counted before the broker was reached";
+    fixture.mqtt.connect();
+    fixture.tick();
+    ASSERT_TRUE(fixture.session->isOnline());
+
+    // The first pass online publishes one report; the next is due 5 s later.
+    fixture.tick();
+    EXPECT_EQ(fixture.context.statusReportsSent, 1u);
+    fixture.tick(4000);
+    EXPECT_EQ(fixture.context.statusReportsSent, 1u);
+    fixture.tick(1000);
+    EXPECT_EQ(fixture.context.statusReportsSent, 2u);
+
+    EXPECT_EQ(fixture.mqtt.published.back().topic, "mc/rdn/status/07/pb");
+    EXPECT_EQ(fixture.mqtt.published.back().payload, "report");
+    EXPECT_TRUE(fixture.mqtt.published.back().retain);
+
+    // A report that did not encode is not published.
+    const size_t publishedSoFar = fixture.mqtt.published.size();
+    fixture.statusReport.clear();
+    fixture.tick(5000);
+    EXPECT_EQ(fixture.mqtt.published.size(), publishedSoFar) << "published an empty report";
+    EXPECT_EQ(fixture.context.statusReportsSent, 2u);
+    fixture.statusReport = "report";
+
+    // A report the session refuses was not sent.
+    fixture.mqtt.refusePublishes = true;
+    fixture.tick(5000);
+    EXPECT_EQ(fixture.context.statusReportsSent, 2u) << "counted a refused publish";
+}
+
 inline void rdnTopicsFollowTheMissionControlScheme() {
     EXPECT_EQ(RdnTopics::status(7), "mc/rdn/status/07");
-    EXPECT_EQ(RdnTopics::statusJson(42), "mc/rdn/status/42/json");
+    EXPECT_EQ(RdnTopics::statusReport(42), "mc/rdn/status/42/pb");
     EXPECT_EQ(RdnTopics::commandsForNode(7), "mc/rdn/cmd/07/#");
     EXPECT_EQ(RdnTopics::commandsForAll(), "mc/rdn/cmd/all/#");
     EXPECT_EQ(RdnTopics::record(7, "match"), "mc/rdn/record/07/match");

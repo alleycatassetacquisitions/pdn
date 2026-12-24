@@ -4,6 +4,17 @@
 #include "device/drivers/esp32-s3/u8g2-esp32-spi-hal.hpp"
 
 /**
+ * Which SPI bus a panel sits on. The defaults are the PDN's and FDN's wiring. A
+ * board that uses those pins or that bus for something else passes its own: the
+ * RDN's Ethernet chip holds GPIO11 and 12 and SPI2.
+ */
+struct U8g2DisplayBus {
+    uint8_t sclkPin = 12;
+    uint8_t mosiPin = 11;
+    spi_host_device_t host = SPI2_HOST;
+};
+
+/**
  * A 128x64 monochrome panel driven through u8g2 over 4-wire SPI.
  *
  * The SSD1306 and SSD1309 subclasses, in their own headers, differ only in which u8g2 setup
@@ -15,16 +26,17 @@ class U8g2DisplayDriver : public DisplayDriverInterface {
 public:
     using SetupFunction = void (*)(u8g2_t*, const u8g2_cb_t*, u8x8_msg_cb, u8x8_msg_cb);
 
-    /** Records the panel and its pins; the bus is opened in initialize(). */
+    /** Records the panel, its pins and its bus; the bus is opened in initialize(). */
     U8g2DisplayDriver(const std::string& name, SetupFunction setup,
-                      uint8_t csPin, uint8_t dcPin, uint8_t rstPin)
+                      uint8_t csPin, uint8_t dcPin, uint8_t rstPin,
+                      const U8g2DisplayBus& bus = {})
         : DisplayDriverInterface(name), setup(setup) {
-        context.pins.sclk = static_cast<gpio_num_t>(DISPLAY_SCLK_PIN);
-        context.pins.mosi = static_cast<gpio_num_t>(DISPLAY_MOSI_PIN);
+        context.pins.sclk = static_cast<gpio_num_t>(bus.sclkPin);
+        context.pins.mosi = static_cast<gpio_num_t>(bus.mosiPin);
         context.pins.cs = static_cast<gpio_num_t>(csPin);
         context.pins.dc = static_cast<gpio_num_t>(dcPin);
         context.pins.reset = static_cast<gpio_num_t>(rstPin);
-        context.host = DISPLAY_SPI_HOST;
+        context.host = bus.host;
         context.device = nullptr;
         context.dmaScratch = nullptr;
     }
@@ -170,11 +182,6 @@ public:
     }
 
 private:
-    // Board wiring. Only cs/dc/reset vary per panel, so those are constructor
-    // arguments and these are not.
-    static constexpr uint8_t DISPLAY_SCLK_PIN = 12;
-    static constexpr uint8_t DISPLAY_MOSI_PIN = 11;
-    static constexpr spi_host_device_t DISPLAY_SPI_HOST = SPI2_HOST;
     static constexpr uint8_t DEFAULT_CONTRAST = 175;
 
     SetupFunction setup;

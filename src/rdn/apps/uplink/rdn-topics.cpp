@@ -12,7 +12,7 @@ std::string idSegment(uint8_t nodeId) {
 
 std::string status(uint8_t nodeId) { return std::string(ROOT) + "/status/" + idSegment(nodeId); }
 
-std::string statusJson(uint8_t nodeId) { return status(nodeId) + "/json"; }
+std::string statusReport(uint8_t nodeId) { return status(nodeId) + "/pb"; }
 
 std::string commandsForNode(uint8_t nodeId) {
     return std::string(ROOT) + "/cmd/" + idSegment(nodeId) + "/#";

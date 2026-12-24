@@ -39,6 +39,8 @@
 #include "uuid-bytes-tests.hpp"
 #include "rdn-backhaul-tests.hpp"
 #include "rdn-record-tests.hpp"
+#include "rdn-status-report-tests.hpp"
+#include "rdn-status-screen-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -2242,6 +2244,9 @@ TEST(RdnUplink, announcesAndSubscribesOnEveryConnect) {
     rdnUplinkAnnouncesAndSubscribesOnEveryConnect();
 }
 TEST(RdnUplink, reopensOnANewRoute) { rdnUplinkReopensOnANewRoute(); }
+TEST(RdnUplink, countsTheStatusReportsTheSessionTakes) {
+    rdnUplinkCountsTheStatusReportsTheSessionTakes();
+}
 TEST(RdnTopics, followTheMissionControlScheme) { rdnTopicsFollowTheMissionControlScheme(); }
 
 // ============================================
@@ -2257,6 +2262,33 @@ TEST(RdnForwarder, publishesARegisteredSendersFrameUnchanged) {
 TEST(RdnForwarder, dropsAndCountsWhileOffline) { rdnForwarderDropsAndCountsWhileOffline(); }
 TEST(RdnForwarder, stopsHearingWhenItGoes) { rdnForwarderStopsHearingWhenItGoes(); }
 TEST(RdnRegistry, appliesAndRemovesEntries) { rdnRegistryAppliesAndRemovesEntries(); }
+
+// ============================================
+// RDN STATUS REPORT TESTS
+// ============================================
+
+TEST(RdnStatusReport, carriesALeafsPlaceInTheTree) { rdnStatusReportCarriesALeafsPlaceInTheTree(); }
+TEST(RdnStatusReport, carriesARootAndItsChild) { rdnStatusReportCarriesARootAndItsChild(); }
+TEST(RdnStatusReport, cutsAnOverlongFirmwareName) { rdnStatusReportCutsAnOverlongFirmwareName(); }
+TEST(RdnStatusReport, fitsItsBoundAtEveryFieldsLimit) {
+    rdnStatusReportFitsItsBoundAtEveryFieldsLimit();
+}
+
+// ============================================
+// RDN STATUS SCREEN TESTS
+// ============================================
+
+TEST(RdnStatusScreen, showsTheNodeAndBothCounts) { rdnStatusScreenShowsTheNodeAndBothCounts(); }
+TEST(RdnStatusScreen, redrawsOnlyOnAChangeAndNoFasterThanItsInterval) {
+    rdnStatusScreenRedrawsOnlyOnAChangeAndNoFasterThanItsInterval();
+}
+TEST(RdnStatusScreen, redrawsWhenAChildJoinsOrLeaves) {
+    rdnStatusScreenRedrawsWhenAChildJoinsOrLeaves();
+}
+TEST(RdnStatusScreen, redrawsAcrossTheClockWrapping) {
+    rdnStatusScreenRedrawsAcrossTheClockWrapping();
+}
+TEST(RdnStatusScreen, doesNothingWithoutADisplay) { rdnStatusScreenDoesNothingWithoutADisplay(); }
 
 // ============================================
 // MAIN

@@ -5,12 +5,9 @@
 #include <string>
 #include <utility>
 
-#include <ArduinoJson.h>
-
-#include "apps/backhaul/backhaul-states.hpp"
 #include "apps/uplink/rdn-topics.hpp"
 #include "device/drivers/logger.hpp"
-#include "utils/hex.hpp"
+#include "device/rdn-status-report.hpp"
 #include "utils/simple-timer.hpp"
 
 #define TAG "RDN"
@@ -32,7 +29,8 @@ RDN* RDN::createRDN(DriverConfig& driverConfig, const RdnSettings& settings) {
 RDN::RDN(DriverConfig& driverConfig, const RdnSettings& settings)
     : Device(driverConfig)
     , settings(settings)
-    , uplinkApp(new UplinkApp(&uplink)) {
+    , uplinkApp(new UplinkApp(&uplink))
+    , statusScreen(getDisplay()) {
     backhaul.mesh = getMesh();
     backhaul.uplink = getUplink();
     backhaul.peerComms = getPeerComms();
@@ -42,7 +40,7 @@ RDN::RDN(DriverConfig& driverConfig, const RdnSettings& settings)
     uplink.backhaul = &backhaul;
     uplink.brokerUri = settings.brokerUri;
     uplink.nowMs = clockMs;
-    uplink.buildTelemetry = [this]() { return buildTelemetry(); };
+    uplink.buildStatusReport = [this]() { return buildStatusReport(); };
 }
 
 RDN::~RDN() {
@@ -102,6 +100,13 @@ void RDN::loop() {
     if (now - lastPassAtMs > longestPassMs) longestPassMs = now - lastPassAtMs;
     lastPassAtMs = now;
     uplinkApp->onStateLoop(this);
+
+    StatusScreenValues values;
+    values.nodeId = nodeId;
+    values.statusReportsSent = uplink.statusReportsSent;
+    values.recordsForwarded = recordForwarder->getStats().forwarded;
+    values.children = backhaul.mesh->getChildCount();
+    statusScreen.update(values, now);
 }
 
 void RDN::setDeviceId(const std::string&) {
@@ -112,54 +117,22 @@ std::string RDN::getDeviceId() { return RdnTopics::idSegment(nodeId); }
 
 DeviceType RDN::getDeviceType() { return DeviceType::RDN; }
 
-std::string RDN::buildTelemetry() {
-    JsonDocument document;
-    document["node"] = nodeId;
-    document["role"] = backhaulStateName(backhaul.stateId);
-    document["route"] = backhaul.hasRoute();
-    document["depth"] = backhaul.advert.depth;
-    document["parent"] = backhaul.parentId;
-    // The parent's signal as its beats arrive, not the Wi-Fi stack's own figure:
-    // asking the stack can block this loop.
-    const MeshNeighbor* parent = backhaul.neighbors.find(backhaul.parentId);
-    document["parent_rssi"] = parent != nullptr ? parent->rssi : 0;
-    document["children"] = backhaul.mesh->getChildCount();
-    document["frozen"] = backhaul.frozen;
-    document["pinned"] = backhaul.pinnedParent;
-    document["wired"] = backhaul.isWired();
-    document["route_epoch"] = backhaul.routeEpoch;
-    document["parent_losses"] = backhaul.parentLosses;
-    document["join_failures"] = backhaul.joinFailures;
-    JsonObject losses = document["loss_cause"].to<JsonObject>();
-    for (size_t cause = 1; cause < LOSS_CAUSE_COUNT; ++cause) {
-        losses[LOSS_CAUSE_NAMES[cause]] = backhaul.lossesBy[cause];
-    }
+std::string RDN::buildStatusReport() {
+    RdnStatusSource source;
+    source.nodeId = nodeId;
+    source.backhaul = &backhaul;
+    source.uplink = &uplink;
+    source.records = recordForwarder != nullptr ? &recordForwarder->getStats() : nullptr;
+    source.registrySize = static_cast<uint32_t>(registry.size());
+    source.firmware = settings.commitHash;
+    source.uptimeS = clockMs() / 1000;
+    source.bootCount = settings.bootCount;
+    source.freeHeap = settings.freeHeap ? settings.freeHeap() : 0;
     // Read-and-reset, so each report covers the interval since the last one.
-    document["parent_gap_ms"] = backhaul.takeParentGapMs();
-    document["loop_stall_ms"] = longestPassMs;
+    source.parentGapMs = backhaul.takeParentGapMs();
+    source.loopStallMs = longestPassMs;
     longestPassMs = 0;
-    document["beats_sent"] = backhaul.beatsSent;
-    document["beats_refused"] = backhaul.beatsRefused;
-    document["sessions"] = uplink.sessionsOpened;
-    document["uptime_s"] = clockMs() / 1000;
-    if (settings.freeHeap) document["heap"] = settings.freeHeap();
-    document["commit"] = settings.commitHash;
-    document["mac"] = Hex::encode(backhaul.peerComms->getMacAddress(), 6);
-    document["registry"] = registry.size();
-    if (recordForwarder != nullptr) {
-        const ForwarderStats& stats = recordForwarder->getStats();
-        JsonObject records = document["records"].to<JsonObject>();
-        records["forwarded"] = stats.forwarded;
-        records["dropped_unknown_sender"] = stats.droppedUnknownSender;
-        records["dropped_offline"] = stats.droppedOffline;
-    }
-    JsonArray path = document["path"].to<JsonArray>();
-    for (uint8_t index = 0; index < backhaul.advert.pathLength; ++index) {
-        path.add(backhaul.advert.path[index]);
-    }
-    std::string text;
-    serializeJson(document, text);
-    return text;
+    return encodeRdnStatus(fillRdnStatus(source));
 }
 
 void RDN::onBrokerMessage(const std::string& topic, const std::string& payload, bool retained) {

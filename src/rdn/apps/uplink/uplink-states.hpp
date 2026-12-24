@@ -53,7 +53,7 @@ private:
     bool refused = false;
 };
 
-/** Broker reached: presence published, subscriptions made, telemetry flowing. */
+/** Broker reached: presence published, subscriptions made, status reports flowing. */
 class UplinkOnlineState : public TypedState<RDN> {
 public:
     /** Borrows the uplink's context. */
@@ -65,12 +65,12 @@ public:
      */
     void onStateMounted(RDN* rdn) override;
 
-    /** Publishes telemetry when it is due. */
+    /** Publishes a status report when one is due, and counts each the session takes. */
     void onStateLoop(RDN* rdn) override;
 
 private:
-    static constexpr uint32_t TELEMETRY_INTERVAL_MS = 5000;
+    static constexpr uint32_t REPORT_INTERVAL_MS = 5000;
 
     UplinkContext* context;
-    uint32_t telemetryAtMs = 0;
+    uint32_t reportAtMs = 0;
 };

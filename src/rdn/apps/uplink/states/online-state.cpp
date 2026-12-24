@@ -18,13 +18,17 @@ void UplinkOnlineState::onStateMounted(RDN*) {
     mqtt->subscribe(RdnTopics::desiredEvent(), 1);
     mqtt->subscribe(RdnTopics::registryAll(), 1);
     // Far enough back that the first pass publishes.
-    telemetryAtMs = context->nowMs() - TELEMETRY_INTERVAL_MS;
+    reportAtMs = context->nowMs() - REPORT_INTERVAL_MS;
 }
 
 void UplinkOnlineState::onStateLoop(RDN*) {
     const uint32_t now = context->nowMs();
-    if (now - telemetryAtMs < TELEMETRY_INTERVAL_MS || !context->buildTelemetry) return;
-    telemetryAtMs = now;
-    context->mqtt->publish(RdnTopics::statusJson(context->nodeId), context->buildTelemetry(), 0,
-                           true);
+    if (now - reportAtMs < REPORT_INTERVAL_MS || !context->buildStatusReport) return;
+    reportAtMs = now;
+    const std::string report = context->buildStatusReport();
+    // An empty report is one that failed to encode, not a report of nothing.
+    if (report.empty()) return;
+    if (context->mqtt->publish(RdnTopics::statusReport(context->nodeId), report, 0, true) != 0) {
+        ++context->statusReportsSent;
+    }
 }

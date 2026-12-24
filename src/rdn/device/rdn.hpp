@@ -8,22 +8,26 @@
 #include "apps/uplink/uplink.hpp"
 #include "records/pdn-registry.hpp"
 #include "records/record-forwarder.hpp"
+#include "ui/status-screen.hpp"
 
 struct RdnSettings {
     /** `mqtt://host:port` of Mission Control's broker. */
     std::string brokerUri;
-    /** Firmware commit, for telemetry. */
+    /** Firmware commit, for the status report. */
     std::string commitHash;
-    /** Free heap in bytes, for telemetry; platform-supplied. */
+    /** Boots this board has counted, for the status report; platform-supplied. */
+    uint32_t bootCount = 0;
+    /** Free heap in bytes, for the status report; platform-supplied. */
     std::function<uint32_t()> freeHeap;
     /** Restarts the node; platform-supplied. */
     std::function<void()> restart;
 };
 
 /**
- * A relay data node: backhaul tree, broker session and record forwarding, with no
- * screen, lights or cable jacks. Those Device accessors return null; see the
- * follow-up in openspec/changes/rdn-base-firmware/tasks.md.
+ * A relay data node: backhaul tree, broker session and record forwarding, with a
+ * status screen when a display driver is registered and no lights or cable jacks.
+ * Those Device accessors return null; see the follow-up in
+ * openspec/changes/rdn-base-firmware/tasks.md.
  */
 class RDN : public Device {
 public:
@@ -37,13 +41,16 @@ public:
     /** Starts the backhaul radio and ESP-NOW; 0 when the radio or the node id refuses. */
     int begin() override;
 
-    /** Drivers and the backhaul app, then the uplink app. Record frames arrive from the drivers'
-     * pass. */
+    /** Drivers and the backhaul app, then the uplink app, then the status screen. Record frames
+     * arrive from the drivers' pass. */
     void loop() override;
 
     /** Sets the node id (2 to 99). Only before begin(); the tree and the broker name the node by
      * it. */
     void setNodeId(uint8_t nodeId);
+    /** Sets the boot count the status report carries. The storage it comes from is only readable
+     * once the device exists, so it cannot arrive with the settings. */
+    void setBootCount(uint32_t bootCount) { settings.bootCount = bootCount; }
     /** The device id is the node id; use setNodeId. */
     void setDeviceId(const std::string& deviceId) override;
     /** The node id as two digits. */
@@ -69,11 +76,12 @@ public:
         return getPeripheral<MqttClientInterface>(MQTT_CLIENT_DRIVER_NAME);
     }
 
-    /** Shared backhaul state: what the app reads and writes, what telemetry reports. */
+    /** Shared backhaul state: what the app reads and writes, what the status report carries. */
     BackhaulContext* getBackhaul() { return &backhaul; }
 
-    /** Telemetry JSON for `mc/rdn/status/{id}/json`. */
-    std::string buildTelemetry();
+    /** The status report for `mc/rdn/status/{id}/pb`: an encoded alleycat.rdn.RdnStatus. Reads
+     * and resets the two since-the-last-report figures. */
+    std::string buildStatusReport();
 
 private:
     /** Wires the contexts to the drivers; nothing is started until begin(). */
@@ -89,8 +97,9 @@ private:
     UplinkApp* uplinkApp;
     PdnRegistry registry;
     RecordForwarder* recordForwarder = nullptr;
+    StatusScreen statusScreen;
     bool begun = false;
-    /** Longest gap between two main-loop passes since telemetry last read it. */
+    /** Longest gap between two main-loop passes since the status report last read it. */
     uint32_t longestPassMs = 0;
     uint32_t lastPassAtMs = 0;
 };
