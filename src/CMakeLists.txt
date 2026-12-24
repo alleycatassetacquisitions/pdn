@@ -16,6 +16,11 @@ if(PDN_DEVICE STREQUAL "pdn")
     set(checkin_requirements mbedtls)
 endif()
 
+# The RDN's wired uplink and broker session.
+if(PDN_DEVICE STREQUAL "rdn")
+    set(rdn_requirements esp_eth mqtt)
+endif()
+
 # "." is src/; ${PDN_DEVICE} is src/pdn or
 # src/fdn, whose headers sit beside their own sources and are included by paths
 # relative to it. lib/core and lib/esp32-drivers are not listed: PlatformIO
@@ -44,4 +49,5 @@ idf_component_register(
         espcoredump
         nvs_flash
         ${checkin_requirements}
+        ${rdn_requirements}
 )

@@ -11,6 +11,9 @@
 #include "platform-clock.hpp"
 #include "storage-interface.hpp"
 #include "firmware-store-interface.hpp"
+#include "mesh-interface.hpp"
+#include "uplink-interface.hpp"
+#include "mqtt-client-interface.hpp"
 
 enum class DriverType {
     SCREEN = 0,
@@ -24,6 +27,9 @@ enum class DriverType {
     LOGGER = 8,
     STORAGE = 9,
     FIRMWARE_STORE = 10,
+    MESH = 11,
+    UPLINK = 12,
+    MQTT_CLIENT = 13,
 };
 
 class DriverInterface {
@@ -120,4 +126,37 @@ public:
     ~FirmwareStoreDriverInterface() override = default;
     /** The FirmwareStoreInterface side, for Device::getPeripheral. */
     void* abstractSelf() override { return static_cast<FirmwareStoreInterface*>(this); }
+};
+
+class MeshDriverInterface : public DriverInterface, public MeshInterface {
+public:
+    /** Registers under `name`, as every driver does. */
+    explicit MeshDriverInterface(const std::string& name)
+        : DriverInterface(DriverType::MESH, name) {}
+    /** Lets a derived driver clean up through this base pointer. */
+    ~MeshDriverInterface() override = default;
+    /** The MeshInterface side, for Device::getPeripheral. */
+    void* abstractSelf() override { return static_cast<MeshInterface*>(this); }
+};
+
+class UplinkDriverInterface : public DriverInterface, public UplinkInterface {
+public:
+    /** Registers under `name`, as every driver does. */
+    explicit UplinkDriverInterface(const std::string& name)
+        : DriverInterface(DriverType::UPLINK, name) {}
+    /** Lets a derived driver clean up through this base pointer. */
+    ~UplinkDriverInterface() override = default;
+    /** The UplinkInterface side, for Device::getPeripheral. */
+    void* abstractSelf() override { return static_cast<UplinkInterface*>(this); }
+};
+
+class MqttClientDriverInterface : public DriverInterface, public MqttClientInterface {
+public:
+    /** Registers under `name`, as every driver does. */
+    explicit MqttClientDriverInterface(const std::string& name)
+        : DriverInterface(DriverType::MQTT_CLIENT, name) {}
+    /** Lets a derived driver clean up through this base pointer. */
+    ~MqttClientDriverInterface() override = default;
+    /** The MqttClientInterface side, for Device::getPeripheral. */
+    void* abstractSelf() override { return static_cast<MqttClientInterface*>(this); }
 };

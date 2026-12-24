@@ -37,6 +37,8 @@
 #include "player-provider-tests.hpp"
 #include "quickdraw-match-codec-tests.hpp"
 #include "uuid-bytes-tests.hpp"
+#include "rdn-backhaul-tests.hpp"
+#include "rdn-record-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -2189,6 +2191,72 @@ TEST_F(ShootoutManagerTests, matchIndexAdvancesMonotonicallyAcrossRounds) {
 TEST_F(ShootoutManagerTests, resultRetryIsReturnedByTournamentReset) {
     resultRetryIsReturnedByTournamentReset(this);
 }
+
+// ============================================
+// RDN BACKHAUL AND UPLINK TESTS
+// ============================================
+
+TEST(RdnAdvert, roundTrips) { rdnAdvertRoundTrips(); }
+TEST(RdnAdvert, rejectsMalformedFrames) { rdnAdvertRejectsMalformedFrames(); }
+TEST(RdnParentSelector, prefersShallowAmongGoodSignals) {
+    rdnSelectorPrefersShallowAmongGoodSignals();
+}
+TEST(RdnParentSelector, refusesUnusableParents) { rdnSelectorRefusesUnusableParents(); }
+TEST(RdnParentSelector, avoidTimeDoublesWithEachFailedJoin) {
+    rdnAvoidTimeDoublesWithEachFailedJoin();
+}
+TEST(RdnParentSelector, leavesAWorkingParentOnlyForAClearGain) {
+    rdnSelectorLeavesAWorkingParentOnlyForAClearGain();
+}
+TEST(RdnBackhaul, chainFormsThroughARelay) { rdnChainFormsThroughARelay(); }
+TEST(RdnBackhaul, orphanFindsAnotherParent) { rdnOrphanFindsAnotherParent(); }
+TEST(RdnBackhaul, noNodeClaimsARouteAfterTheOnlyRootDies) {
+    rdnNoNodeClaimsARouteAfterTheOnlyRootDies();
+}
+TEST(RdnBackhaul, treeReformsWhenASecondRootAppears) { rdnTreeReformsWhenASecondRootAppears(); }
+TEST(RdnBackhaul, frozenTopologyHoldsAWorkingParent) { rdnFrozenTopologyHoldsAWorkingParent(); }
+TEST(RdnBackhaul, pinnedParentOutranksTheSelectorButNotADeadParent) {
+    rdnPinnedParentOutranksTheSelectorButNotADeadParent();
+}
+TEST(RdnBackhaul, forgedBeatCannotRewriteALiveNeighbour) {
+    rdnForgedBeatCannotRewriteALiveNeighbour();
+}
+TEST(RdnBackhaul, strangerBeatingFirstCannotHoldAnId) { rdnStrangerBeatingFirstCannotHoldAnId(); }
+TEST(RdnBackhaul, oneRadioHoldsOneNodeId) { rdnOneRadioHoldsOneNodeId(); }
+TEST(RdnBackhaul, fakeRootsCostABoundedOutage) { rdnFakeRootsCostABoundedOutage(); }
+TEST(RdnBackhaul, strangerCannotInheritAParentTheNodeHasJoined) {
+    rdnStrangerCannotInheritAParentTheNodeHasJoined();
+}
+TEST(RdnBackhaul, loopNeedsConsecutiveBeatsAndIsNotHeldAgainstTheParent) {
+    rdnLoopNeedsConsecutiveBeatsAndIsNotHeldAgainstTheParent();
+}
+TEST(RdnBackhaul, unjoinablePinnedParentDoesNotStrandANode) {
+    rdnUnjoinablePinnedParentDoesNotStrandANode();
+}
+TEST(RdnBackhaul, treeSurvivesTheMillisecondClockWrapping) {
+    rdnTreeSurvivesTheMillisecondClockWrapping();
+}
+TEST(RdnBackhaul, beatsAreSentAtTheBeatInterval) { rdnBeatsAreSentAtTheBeatInterval(); }
+TEST(RdnUplink, waitsForARoute) { rdnUplinkWaitsForARoute(); }
+TEST(RdnUplink, announcesAndSubscribesOnEveryConnect) {
+    rdnUplinkAnnouncesAndSubscribesOnEveryConnect();
+}
+TEST(RdnUplink, reopensOnANewRoute) { rdnUplinkReopensOnANewRoute(); }
+TEST(RdnTopics, followTheMissionControlScheme) { rdnTopicsFollowTheMissionControlScheme(); }
+
+// ============================================
+// RDN RECORD FORWARDING TESTS
+// ============================================
+
+TEST(RdnForwarder, dropsAFrameFromAnUnregisteredSender) {
+    rdnForwarderDropsAFrameFromAnUnregisteredSender();
+}
+TEST(RdnForwarder, publishesARegisteredSendersFrameUnchanged) {
+    rdnForwarderPublishesARegisteredSendersFrameUnchanged();
+}
+TEST(RdnForwarder, dropsAndCountsWhileOffline) { rdnForwarderDropsAndCountsWhileOffline(); }
+TEST(RdnForwarder, stopsHearingWhenItGoes) { rdnForwarderStopsHearingWhenItGoes(); }
+TEST(RdnRegistry, appliesAndRemovesEntries) { rdnRegistryAppliesAndRemovesEntries(); }
 
 // ============================================
 // MAIN

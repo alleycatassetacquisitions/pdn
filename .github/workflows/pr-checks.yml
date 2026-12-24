@@ -83,6 +83,8 @@ jobs:
         sed -i 's/YourWiFiSSID/CI_SSID/' wifi_credentials.ini
         sed -i 's/YourWiFiPassword/CI_PASSWORD/' wifi_credentials.ini
         sed -i 's|https://your-api-endpoint.com/api/v1|http://localhost:3000|' wifi_credentials.ini
+        # The RDN build refuses the example's placeholder mesh passphrase at compile time.
+        sed -i 's/change-this-passphrase/ci-only-rdn-mesh-passphrase/' wifi_credentials.ini
 
     - name: Build ESP32-S3 Release
       run: pio run -e esp32-s3_pdn_release
@@ -91,6 +93,11 @@ jobs:
     # -Og changes which warnings GCC reports, so either can fail on its own.
     - name: Build FDN Release
       run: pio run -e esp32-s3_fdn_release
+
+    # The RDN's entry point and its ESP32 drivers build in no other env. RDN_NODE_ID
+    # is unset here, so the image stamps no node id on a board.
+    - name: Build RDN Release
+      run: pio run -e esp32-s3_rdn_release
 
     - name: Build ESP32-S3 Debug
       run: pio run -e esp32-s3_pdn_debug

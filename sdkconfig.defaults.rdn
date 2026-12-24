@@ -1,0 +1,15 @@
+# RDN-only, layered over sdkconfig.defaults by CMakeLists.txt.
+
+# The node serves an access point for its children and forwards their traffic,
+# translating addresses at each hop.
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_LWIP_IP_FORWARD=y
+CONFIG_LWIP_IPV4_NAPT=y
+
+# The PoE flavour's wired uplink.
+CONFIG_ETH_USE_SPI_ETHERNET=y
+CONFIG_ETH_SPI_ETHERNET_W5500=y
+
+# Message ids count up, so two unacknowledged publishes never share one and a
+# broker acknowledgement names exactly one publish.
+CONFIG_MQTT_MSG_ID_INCREMENTAL=y

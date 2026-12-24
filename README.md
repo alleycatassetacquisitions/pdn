@@ -68,7 +68,7 @@ You can find the developer wiki [here](https://deepwiki.com/alleycatassetacquisi
    ```bash
    cp wifi_credentials.ini.example wifi_credentials.ini
    ```
-   Then edit `wifi_credentials.ini` with your WiFi SSID, password, and API base URL, and for an FDN, its symbol-match codeword. This file is excluded from version control for security.
+   Then edit `wifi_credentials.ini` with your WiFi SSID, password, and API base URL, and for an FDN, its symbol-match codeword. An RDN also needs the `[rdn_mesh]` passphrase and broker address. This file is excluded from version control for security.
 
 5. Build the project using PlatformIO:
    ```bash
@@ -77,6 +77,8 @@ You can find the developer wiki [here](https://deepwiki.com/alleycatassetacquisi
    Depending on your use case, there are a number of build targets:
    - `esp32-s3_pdn_release` - Release build (NO LOGS)
    - `esp32-s3_pdn_debug` - Standard Development build
+   - `esp32-s3_rdn_release` - Relay Data Node release build. Set `RDN_NODE_ID` (2-99) in the environment to stamp the board's node id; leave it unset to keep the id the board already has
+   - `esp32-s3_rdn_debug` - Relay Data Node development build
    - `native_cli` - Build the native CLI tool for simulated development (Unix/WSL only)
 
 6. Flash the PDN firmware to your device:
@@ -165,6 +167,7 @@ If you want to contribute to the PDN Project, follow these steps to set up your 
 - `cli`: `core/` + `native-drivers` TUI app for simulating up to 16 pdn's.
 - `fdn`: `core/` + `esp32-drivers` Game & Application Logic for the Alleycat Fixed Data Node.
 - `pdn`: `core/` + `esp32-drivers` Game & Application Logic for the Alleycat Portable Data Node.
+- `rdn`: `core/` + `esp32-drivers` Network firmware for the Alleycat Relay Data Node. RDNs form a self-healing Wi-Fi tree back to Mission Control's MQTT broker, with any RDN on Ethernet as a root, and forward the records PDNs send them over ESP-NOW. Bench firmware for now; see `openspec/changes/rdn-base-firmware/`.
 
 #### other
 - `test/`: Unit testing files for ensuring code stability.

@@ -38,6 +38,9 @@ enum class PktType : uint8_t {
     kMatchRecord = 24,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kRecordAck = 25,
+    // An RDN's place in the backhaul tree, broadcast as its parent heartbeat.
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kRdnBeat = 26,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
 

@@ -67,6 +67,14 @@ public:
     /** Supplies the main-loop dispatch policy, including driver retries. */
     void setSendGate(bool (*gate)(PktType)) { sendGate = gate; }
 
+    /**
+     * For a device whose Wi-Fi interface another driver owns (the RDN's mesh
+     * driver, which holds a parent association on the peer channel). enable()
+     * then starts ESP-NOW on the interface as it finds it: it neither sets the
+     * mode, nor drops the association, nor pins the channel. Set before enable().
+     */
+    void setSharedRadio(bool shared) { sharedRadio = shared; }
+
     /** Drops blocked queued sends without releasing a slot still owed a callback. */
     void discardBlockedSends() {
         discardSendsIf([this](const PeerSendFrame& frame) { return !canSend(frame); });
@@ -101,6 +109,17 @@ public:
             }
         }
 
+        const unsigned long reportNow = nowMs();
+        if (reportNow - lastUnknownReportMs >= UNKNOWN_TYPE_REPORT_MS) {
+            lastUnknownReportMs = reportNow;
+            const uint32_t unknown = unknownTypePackets.exchange(0, std::memory_order_relaxed);
+            if (unknown > 0) {
+                LOG_W("ENC", "Ignored %lu packets of unknown type (last: %u)",
+                      static_cast<unsigned long>(unknown),
+                      static_cast<unsigned>(lastUnknownType.load(std::memory_order_relaxed)));
+            }
+        }
+
         std::queue<DeferredPacket> pending;
         xSemaphoreTake(recvMutex, portMAX_DELAY);
         std::swap(pending, recvQueue);
@@ -131,9 +150,22 @@ public:
     /**
      * Brings the radio into ESP-NOW mode: the station stack up, the association
      * dropped, PS_NONE, channel pinned (with exec() retry when a STA scan
-     * blocks the pin).
+     * blocks the pin). In shared-radio mode it does none of that: see
+     * setSharedRadio().
      */
     void enable() override {
+        if (sharedRadio) {
+            // The owning driver has already started Wi-Fi on ESPNOW_CHANNEL and
+            // keeps it there; touching the mode or the association here would
+            // cut the backhaul.
+            if (initializeEspNow() != 0) {
+                LOG_E("ENC", "ESPNOW init failed; staying disabled");
+                peerCommsState = PeerCommsState::DISABLED;
+                return;
+            }
+            peerCommsState = PeerCommsState::ENABLED;
+            return;
+        }
         // The STA netif must exist before esp_wifi_start(): esp_netif_start() runs
         // only off WIFI_EVENT_STA_START, so a netif created after that event has
         // been posted never starts, never gets an MTU, and DHCP refuses it.
@@ -489,10 +521,26 @@ private:
 #endif
 
         // Shares recvMutex: the main loop reads this through getRssiForPeer.
-        if (esp_now_info->rx_ctrl != nullptr) {
+        // Only for a type this build knows, and bounded: anyone on the channel can
+        // send from as many source addresses as they like, and each new one
+        // would otherwise cost an allocation that is never freed.
+        if (esp_now_info->rx_ctrl != nullptr &&
+            static_cast<int>(pktHdr->packetType) < static_cast<int>(PktType::kNumPacketTypes)) {
             const uint64_t srcMac64 = MacToUInt64(esp_now_info->src_addr);
+            const int rssi = esp_now_info->rx_ctrl->rssi;
             xSemaphoreTake(manager->recvMutex, portMAX_DELAY);
-            manager->rssiTracker[srcMac64] = esp_now_info->rx_ctrl->rssi;
+            const auto known = manager->rssiTracker.find(srcMac64);
+            if (known != manager->rssiTracker.end()) {
+                known->second = rssi;
+            } else {
+                // Full means someone is sending from a stream of addresses. Start
+                // again: every live peer is back within its next frame, where
+                // refusing new entries would leave a late arrival unreadable.
+                if (manager->rssiTracker.size() >= RSSI_TRACKER_MAX_PEERS) {
+                    manager->rssiTracker.clear();
+                }
+                manager->rssiTracker.emplace(srcMac64, rssi);
+            }
             xSemaphoreGive(manager->recvMutex);
         }
 
@@ -732,7 +780,11 @@ private:
     void HandlePktCallback(const PktType packetType, const uint8_t* srcMacAddr, const uint8_t* pktData, const size_t pktLen) {
         if((int)packetType >= (int)PktType::kNumPacketTypes)
         {
-            LOG_E("ENC", "Recv invalid packet type: %u\n", (int)packetType);
+            // Counted here and reported from exec(). This runs on the WiFi task,
+            // and a log line per frame there blocks the radio on the console for
+            // as long as a stranger on the channel keeps sending.
+            unknownTypePackets.fetch_add(1, std::memory_order_relaxed);
+            lastUnknownType.store(static_cast<uint8_t>(packetType), std::memory_order_relaxed);
             return;
         }
 
@@ -778,6 +830,17 @@ private:
         return static_cast<unsigned long>(esp_timer_get_time() / 1000);
     }
 
+    bool sharedRadio = false;
+
+    // Signal readings kept at once. The table is cleared when it fills.
+    static constexpr size_t RSSI_TRACKER_MAX_PEERS = 2048;
+
+    // Frames whose type byte this build does not know, since the last report.
+    static constexpr unsigned long UNKNOWN_TYPE_REPORT_MS = 1000;
+    std::atomic<uint32_t> unknownTypePackets{0};
+    std::atomic<uint8_t> lastUnknownType{0};
+    unsigned long lastUnknownReportMs = 0;
+
     static constexpr unsigned long CHANNEL_PIN_RETRY_MS = 100;
     bool channelPinPending = false;
     unsigned long lastChannelPinMs = 0;
@@ -802,10 +865,8 @@ private:
 
     // Storage for rssi, filled from each ESP-NOW receive callback (rx_ctrl).
     // Written on the WiFi task and read from the main loop, so it shares
-    // recvMutex with the receive queue that the same callback feeds. Uncapped: an
-    // entry costs ~40 bytes of internal DRAM — allocations this small do not reach
-    // PSRAM — and a cap would have to evict a live
-    // peer at the device count a real event reaches, leaving it reading
-    // RSSI_UNKNOWN — which the proximity tiers treat as the weakest signal.
+    // recvMutex with the receive queue that the same callback feeds. Holds at
+    // most RSSI_TRACKER_MAX_PEERS entries of about 40 bytes of internal DRAM
+    // each (allocations this small do not reach PSRAM).
     std::unordered_map<uint64_t, int> rssiTracker;
 };
