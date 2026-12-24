@@ -6,9 +6,7 @@
 #error Regenerate this file with the current version of nanopb generator.
 #endif
 
-PB_BIND(alleycat_rdn_RdnConfig, alleycat_rdn_RdnConfig, 2)
-
-
+PB_BIND(alleycat_rdn_RdnConfig, alleycat_rdn_RdnConfig, AUTO)
 
 
 

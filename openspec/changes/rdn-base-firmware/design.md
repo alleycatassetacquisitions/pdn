@@ -53,7 +53,7 @@ Mission Control's `mc/{kind}/…` scheme (`Docs/MQTT Communication Principles.md
 | `mc/rdn/status/{id}` | RDN → broker | yes | `online`; Last Will `offline` |
 | `mc/rdn/status/{id}/pb` | RDN → broker | yes | Status report, an `alleycat.rdn.RdnStatus` protobuf message: role, parent, depth, children, signal, loss causes, uptime, boot count, heap, commit, MAC, registry size, record forwarding counters |
 | `mc/rdn/cmd/{id}/#`, `mc/rdn/cmd/all/#` | broker → RDN | must not be | Commands: `reboot` |
-| `mc/rdn/desired/device/{id}/config` | broker → RDN | yes | Node config, an `alleycat.rdn.RdnConfig` protobuf message, complete per node: event, freeze, pin, child and depth limits, status interval, and settings held for later (time server, hello interval, record rate limit, log level). Applied live, kept in NVS |
+| `mc/rdn/desired/device/{id}/config` | broker → RDN | yes | Node config, an `alleycat.rdn.RdnConfig` protobuf message: version, event, time server, freeze, pin. The whole truth each time; nothing carries over. Applied live, kept in NVS |
 | `mc/rdn/desired/registry/{pdn_mac}` | broker → RDN | yes | One PDN's registry entry: inventory UUID, label, public key. Empty payload removes it |
 | `mc/rdn/record/{id}/{kind}` | RDN → broker | no, QoS 1 | Provisional. One record frame as received, `kind` `match` or `crash` by packet type: JSON with `node`, the sender `mac`, the packet `type` and the `frame` bytes in hex |
 

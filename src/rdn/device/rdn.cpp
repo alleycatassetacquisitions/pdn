@@ -74,11 +74,10 @@ int RDN::begin() {
         LOG_E(TAG, "ESP-NOW did not enable");
         return 0;
     }
-    // Before anything runs, so the tree starts out frozen, pinned and limited
-    // the way the node last was.
+    // Before anything runs, so the tree starts out frozen and pinned the way
+    // the node last was.
     RdnConfigKeeper::Targets configTargets;
     configTargets.backhaul = &backhaul;
-    configTargets.uplink = &uplink;
     configTargets.registry = &registry;
     configTargets.storage = getStorage();
     configKeeper.attach(configTargets);
@@ -121,9 +120,6 @@ void RDN::loop() {
     values.configRefused = configKeeper.getStats().refused;
     values.frozen = config.frozen;
     values.pinnedParent = config.pinnedParent;
-    values.maxChildren = config.maxChildren;
-    values.maxDepth = config.maxDepth;
-    values.statusIntervalS = config.statusIntervalS;
     statusScreen.update(values, now);
 }
 

@@ -4,7 +4,10 @@
 
 #include "apps/backhaul/neighbor-table.hpp"
 
-/** The numbers parent choice turns on. Defaults are the design values; tests vary them. */
+/**
+ * The numbers parent choice turns on. Defaults are the design values, the same on
+ * every node; tests vary them.
+ */
 struct ParentRules {
     /** Below this a parent is not usable at all. */
     int signalFloor = -82;
@@ -36,18 +39,9 @@ struct ParentRules {
  */
 class ParentSelector {
 public:
-    /** Keeps the rules it is given. Only the two limits can change afterwards. */
+    /** Keeps the rules it is given; they never change after construction. */
     explicit ParentSelector(const ParentRules& rules = {})
         : rules(rules) {}
-
-    /** Replaces the child and depth limits, as the node's config sets them. */
-    void setLimits(uint8_t maxChildren, uint8_t maxDepth) {
-        rules.maxChildren = maxChildren;
-        rules.maxDepth = maxDepth;
-    }
-
-    /** The rules in force. */
-    const ParentRules& getRules() const { return rules; }
 
     /**
      * True when `neighbor` could carry this node's traffic to a root now: heard
@@ -121,5 +115,5 @@ private:
         return left.advert.nodeId < right.advert.nodeId;
     }
 
-    ParentRules rules;
+    const ParentRules rules;
 };

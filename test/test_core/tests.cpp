@@ -2279,20 +2279,18 @@ TEST(RdnStatusReport, fitsItsBoundAtEveryFieldsLimit) {
 // RDN STATUS SCREEN TESTS
 // ============================================
 
-TEST(RdnConfig, anEmptyMessageIsTheFirmwareDefaults) {
-    rdnConfigAnEmptyMessageIsTheFirmwareDefaults();
-}
+TEST(RdnConfig, anEmptyMessageIsNoConfig) { rdnConfigAnEmptyMessageIsNoConfig(); }
 TEST(RdnConfig, carriesEverySetting) { rdnConfigCarriesEverySetting(); }
-TEST(RdnConfig, clampsValuesOutOfRange) { rdnConfigClampsValuesOutOfRange(); }
+TEST(RdnConfig, readsABadEventOrPinAsNone) { rdnConfigReadsABadEventOrPinAsNone(); }
 TEST(RdnConfig, takesEffectOnTheNode) { rdnConfigTakesEffectOnTheNode(); }
-TEST(RdnConfig, aSettingLeftOutKeepsItsValue) { rdnConfigASettingLeftOutKeepsItsValue(); }
+TEST(RdnConfig, eachMessageReplacesTheLast) { rdnConfigEachMessageReplacesTheLast(); }
+TEST(RdnConfig, ignoresSettingsItNoLongerHas) { rdnConfigIgnoresSettingsItNoLongerHas(); }
 TEST(RdnConfig, aMalformedMessageChangesNothing) { rdnConfigAMalformedMessageChangesNothing(); }
 TEST(RdnConfig, survivesARestart) { rdnConfigSurvivesARestart(); }
-TEST(RdnConfig, runsOnDefaultsWhenTheStoredOneDoesNotRead) {
-    rdnConfigRunsOnDefaultsWhenTheStoredOneDoesNotRead();
+TEST(RdnConfig, runsWithNoneWhenTheStoredOneDoesNotRead) {
+    rdnConfigRunsWithNoneWhenTheStoredOneDoesNotRead();
 }
 TEST(RdnConfig, versionIsReportedInTheStatus) { rdnConfigVersionIsReportedInTheStatus(); }
-TEST(RdnConfig, setsTheStatusInterval) { rdnConfigSetsTheStatusInterval(); }
 
 TEST(RdnStatusScreen, showsTheNodeAndBothCounts) { rdnStatusScreenShowsTheNodeAndBothCounts(); }
 TEST(RdnStatusScreen, showsTheConfigAndWhatHasArrived) {

@@ -48,35 +48,8 @@ typedef struct _alleycat_rdn_RdnStatus_RecordCounters {
     uint32_t dropped_offline;
 } alleycat_rdn_RdnStatus_RecordCounters;
 
-/* How much field traffic this node carries and whether it is keeping up.
- The node only counts. Comparing nodes and deciding what is unusual belongs
- to the consumer. */
-typedef struct _alleycat_rdn_RdnStatus_Load { /* --- Right now --- */
-    /* Distinct PDNs and FDNs heard in the last 60 s. */
-    uint32_t devices_heard;
-    /* Those devices by signal, exactly three counts: strong, fair, weak. */
-    pb_size_t devices_by_signal_count;
-    uint32_t devices_by_signal[3];
-    /* ESP-NOW frames received from PDNs and FDNs, and sent to them. */
-    uint32_t field_frames_rx;
-    uint32_t field_frames_tx;
-    /* The same traffic in payload bytes. */
-    uint64_t field_bytes_rx;
-    uint64_t field_bytes_tx;
-    /* Unicast frames to a device that were not acknowledged. */
-    uint32_t field_tx_failed;
-    /* Bytes relayed for the RDNs below this node: toward the root, and away
- from it. */
-    uint64_t relay_bytes_up;
-    uint64_t relay_bytes_down;
-    /* Publishes dropped because the outbound queue was full. */
-    uint32_t uplink_dropped;
-    /* Deepest the outbound publish queue got. */
-    uint32_t uplink_queue_peak;
-} alleycat_rdn_RdnStatus_Load;
-
 /* One RDN's periodic report: who it is, where it sits in the tree, how the tree
- has behaved, how the node is coping and how much field traffic it carries.
+ has behaved and how the node is coping.
 
  Each RDN publishes one, retained, about every 5 s while its broker session is
  up. Presence is not part of it: that stays the plain "online" / "offline"
@@ -84,8 +57,11 @@ typedef struct _alleycat_rdn_RdnStatus_Load { /* --- Right now --- */
 
  Counters run from boot and wrap at their type's limit. A consumer works out
  rates from the difference between two reports and treats a change of
- boot_count, or an uptime_s that went backwards, as a reset. The consumer
- stamps arrival; utc_ms is the node's own clock, there to show drift.
+ boot_count, or an uptime_s that went backwards, as a reset. The report holds
+ no wall-clock time; the consumer stamps arrival.
+
+ A field belongs here only when the firmware fills it. A block that nothing
+ fills yet is added when its feature is built, not before.
 
  Every field has a fixed upper size (see rdn-status.options), so the encoded report
  never exceeds alleycat_rdn_RdnStatus_size bytes. */
@@ -148,18 +124,9 @@ typedef struct _alleycat_rdn_RdnStatus { /* --- Identity (1-9) --- */
     uint32_t registry_size;
     bool has_records;
     alleycat_rdn_RdnStatus_RecordCounters records;
-    bool has_load;
-    alleycat_rdn_RdnStatus_Load load;
     /* RdnConfig.version of the config the node is running. 0 when it runs on
  firmware defaults alone. */
     uint32_t config_version;
-    /* True once the node has set its clock from the NTP server since boot. */
-    bool time_synced;
-    /* Seconds since the last answer from the NTP server. 0 when never synced. */
-    uint32_t time_sync_age_s;
-    /* The node's clock when it built this report: UTC, in milliseconds since
- 1970. 0 when never synced. */
-    uint64_t utc_ms;
 } alleycat_rdn_RdnStatus;
 
 
@@ -177,16 +144,13 @@ extern "C" {
 
 
 
-
 /* Initializer values for message structs */
-#define alleycat_rdn_RdnStatus_init_default      {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_default, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_default, false, alleycat_rdn_RdnStatus_Load_init_default, 0, 0, 0, 0}
+#define alleycat_rdn_RdnStatus_init_default      {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_default, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_default, 0}
 #define alleycat_rdn_RdnStatus_LossCauses_init_default {0, 0, 0, 0}
 #define alleycat_rdn_RdnStatus_RecordCounters_init_default {0, 0, 0}
-#define alleycat_rdn_RdnStatus_Load_init_default {0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-#define alleycat_rdn_RdnStatus_init_zero         {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_zero, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_zero, false, alleycat_rdn_RdnStatus_Load_init_zero, 0, 0, 0, 0}
+#define alleycat_rdn_RdnStatus_init_zero         {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_zero, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_zero, 0}
 #define alleycat_rdn_RdnStatus_LossCauses_init_zero {0, 0, 0, 0}
 #define alleycat_rdn_RdnStatus_RecordCounters_init_zero {0, 0, 0}
-#define alleycat_rdn_RdnStatus_Load_init_zero    {0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
 /* Field tags (for use in manual encoding/decoding) */
 #define alleycat_rdn_RdnStatus_LossCauses_link_tag 1
@@ -196,17 +160,6 @@ extern "C" {
 #define alleycat_rdn_RdnStatus_RecordCounters_forwarded_tag 1
 #define alleycat_rdn_RdnStatus_RecordCounters_dropped_unknown_sender_tag 2
 #define alleycat_rdn_RdnStatus_RecordCounters_dropped_offline_tag 3
-#define alleycat_rdn_RdnStatus_Load_devices_heard_tag 1
-#define alleycat_rdn_RdnStatus_Load_devices_by_signal_tag 2
-#define alleycat_rdn_RdnStatus_Load_field_frames_rx_tag 10
-#define alleycat_rdn_RdnStatus_Load_field_frames_tx_tag 11
-#define alleycat_rdn_RdnStatus_Load_field_bytes_rx_tag 12
-#define alleycat_rdn_RdnStatus_Load_field_bytes_tx_tag 13
-#define alleycat_rdn_RdnStatus_Load_field_tx_failed_tag 14
-#define alleycat_rdn_RdnStatus_Load_relay_bytes_up_tag 15
-#define alleycat_rdn_RdnStatus_Load_relay_bytes_down_tag 16
-#define alleycat_rdn_RdnStatus_Load_uplink_dropped_tag 17
-#define alleycat_rdn_RdnStatus_Load_uplink_queue_peak_tag 20
 #define alleycat_rdn_RdnStatus_node_id_tag       1
 #define alleycat_rdn_RdnStatus_mac_tag           2
 #define alleycat_rdn_RdnStatus_firmware_tag      3
@@ -234,11 +187,7 @@ extern "C" {
 #define alleycat_rdn_RdnStatus_loop_stall_ms_tag 42
 #define alleycat_rdn_RdnStatus_registry_size_tag 50
 #define alleycat_rdn_RdnStatus_records_tag       51
-#define alleycat_rdn_RdnStatus_load_tag          60
 #define alleycat_rdn_RdnStatus_config_version_tag 70
-#define alleycat_rdn_RdnStatus_time_synced_tag   80
-#define alleycat_rdn_RdnStatus_time_sync_age_s_tag 81
-#define alleycat_rdn_RdnStatus_utc_ms_tag        82
 
 /* Struct field encoding specification for nanopb */
 #define alleycat_rdn_RdnStatus_FIELDLIST(X, a) \
@@ -269,16 +218,11 @@ X(a, STATIC,   SINGULAR, UINT32,   parent_gap_ms,    41) \
 X(a, STATIC,   SINGULAR, UINT32,   loop_stall_ms,    42) \
 X(a, STATIC,   SINGULAR, UINT32,   registry_size,    50) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  records,          51) \
-X(a, STATIC,   OPTIONAL, MESSAGE,  load,             60) \
-X(a, STATIC,   SINGULAR, UINT32,   config_version,   70) \
-X(a, STATIC,   SINGULAR, BOOL,     time_synced,      80) \
-X(a, STATIC,   SINGULAR, UINT32,   time_sync_age_s,  81) \
-X(a, STATIC,   SINGULAR, UINT64,   utc_ms,           82)
+X(a, STATIC,   SINGULAR, UINT32,   config_version,   70)
 #define alleycat_rdn_RdnStatus_CALLBACK NULL
 #define alleycat_rdn_RdnStatus_DEFAULT NULL
 #define alleycat_rdn_RdnStatus_loss_causes_MSGTYPE alleycat_rdn_RdnStatus_LossCauses
 #define alleycat_rdn_RdnStatus_records_MSGTYPE alleycat_rdn_RdnStatus_RecordCounters
-#define alleycat_rdn_RdnStatus_load_MSGTYPE alleycat_rdn_RdnStatus_Load
 
 #define alleycat_rdn_RdnStatus_LossCauses_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   link,              1) \
@@ -295,38 +239,20 @@ X(a, STATIC,   SINGULAR, UINT32,   dropped_offline,   3)
 #define alleycat_rdn_RdnStatus_RecordCounters_CALLBACK NULL
 #define alleycat_rdn_RdnStatus_RecordCounters_DEFAULT NULL
 
-#define alleycat_rdn_RdnStatus_Load_FIELDLIST(X, a) \
-X(a, STATIC,   SINGULAR, UINT32,   devices_heard,     1) \
-X(a, STATIC,   REPEATED, UINT32,   devices_by_signal,   2) \
-X(a, STATIC,   SINGULAR, UINT32,   field_frames_rx,  10) \
-X(a, STATIC,   SINGULAR, UINT32,   field_frames_tx,  11) \
-X(a, STATIC,   SINGULAR, UINT64,   field_bytes_rx,   12) \
-X(a, STATIC,   SINGULAR, UINT64,   field_bytes_tx,   13) \
-X(a, STATIC,   SINGULAR, UINT32,   field_tx_failed,  14) \
-X(a, STATIC,   SINGULAR, UINT64,   relay_bytes_up,   15) \
-X(a, STATIC,   SINGULAR, UINT64,   relay_bytes_down,  16) \
-X(a, STATIC,   SINGULAR, UINT32,   uplink_dropped,   17) \
-X(a, STATIC,   SINGULAR, UINT32,   uplink_queue_peak,  20)
-#define alleycat_rdn_RdnStatus_Load_CALLBACK NULL
-#define alleycat_rdn_RdnStatus_Load_DEFAULT NULL
-
 extern const pb_msgdesc_t alleycat_rdn_RdnStatus_msg;
 extern const pb_msgdesc_t alleycat_rdn_RdnStatus_LossCauses_msg;
 extern const pb_msgdesc_t alleycat_rdn_RdnStatus_RecordCounters_msg;
-extern const pb_msgdesc_t alleycat_rdn_RdnStatus_Load_msg;
 
 /* Defines for backwards compatibility with code written before nanopb-0.4.0 */
 #define alleycat_rdn_RdnStatus_fields &alleycat_rdn_RdnStatus_msg
 #define alleycat_rdn_RdnStatus_LossCauses_fields &alleycat_rdn_RdnStatus_LossCauses_msg
 #define alleycat_rdn_RdnStatus_RecordCounters_fields &alleycat_rdn_RdnStatus_RecordCounters_msg
-#define alleycat_rdn_RdnStatus_Load_fields &alleycat_rdn_RdnStatus_Load_msg
 
 /* Maximum encoded size of messages (where known) */
 #define ALLEYCAT_RDN_RDN_STATUS_PB_H_MAX_SIZE    alleycat_rdn_RdnStatus_size
-#define alleycat_rdn_RdnStatus_Load_size         101
 #define alleycat_rdn_RdnStatus_LossCauses_size   24
 #define alleycat_rdn_RdnStatus_RecordCounters_size 18
-#define alleycat_rdn_RdnStatus_size              391
+#define alleycat_rdn_RdnStatus_size              265
 
 #ifdef __cplusplus
 } /* extern "C" */

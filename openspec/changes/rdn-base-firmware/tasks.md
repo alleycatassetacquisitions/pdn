@@ -55,7 +55,7 @@
 - [ ] Two siblings that lose the same parent at once join each other. Each still holds the other's last beat, which claims a route, so both pass the selector; the loop rule misses it because neither path names the other yet. Seen when node 05 restarted: 06 and 07 joined each other within the same few milliseconds, sat with no route for the 3 s route grace, then went back to seeking. About 11 s without a route, of which the root's own restart is about 5 s. Wanted: a node that has just lost its parent does not join a neighbour whose path ran through that same parent, or whose route claim is older than the loss
 - [ ] After that, both children took about 7.5 s more to rejoin the root. Find out how much is the root still booting and how much is avoid time or the reconsider interval
 - [x] `MAX_CHILDREN` in `Esp32S3TreeMeshDriver` is 8; the design says a node takes up to 4 children. Settled 12-24: the selector default is 4 (was 6) and settable by config; 8 stays as the access point cap
-- [ ] Fill the status report's load block (`RdnStatus.load`). Nothing counts field traffic yet, so the block is left out
+- [ ] Traffic load figures for physical rebalancing (devices heard, field and relay bytes). The `RdnStatus.load` block drafted for them was removed 12-24 because nothing counts field traffic yet; add it back with the counters
 - [ ] Relayed-traffic counters (`relay_bytes_up`, `relay_bytes_down`). The stack has no exact one: NAPT statistics hold only connection counts, and the per-interface byte counters are off in Espressif's lwIP build and never updated by their Wi-Fi glue. `esp_netif_tx_rx_event_enable()` on the access-point interface gives length and direction per packet with the current sdkconfig, at the cost of one event per packet on the 32-entry system event queue and silent undercounting when it is full. Good enough for a bench; not a number to budget against
 - [ ] The status report's topic, `mc/rdn/status/{id}/pb`, has not been agreed with Mission Control
 - [ ] Broker login is carried inside `BROKER_URI`. A password with `@ : / # ? % ; $`, a quote or a space will not survive the URI or the ini file. Separate user and password settings would
@@ -67,10 +67,9 @@
 
 - [x] 8.1 `RdnConfig` received on `mc/rdn/desired/device/{id}/config`, applied live, kept in NVS, version reported in `RdnStatus.config_version`
 - [x] 8.2 The event topic and the `freeze` and `pin` commands removed; the config is their only source
-- [x] 8.3 Depth limit (`max_depth`) in parent choice. Firmware defaults set to the design's: 4 children, 3 hops deep (were 6 and unlimited). The access point still admits 8 stations, as headroom for a child mid-switch
-- [ ] 8.4 `max_children` is judged by the joining node against the parent's advertised child count, so it only works as a fleet-wide value. A per-node limit needs the parent to advertise "full" (a spare flag bit in the beat)
-- [ ] 8.5 A node already seated deeper than a new `max_depth` stays where it is until it next chooses a parent
-- [ ] 8.6 A clamped value is only logged; `RdnStatus` has no field for it
-- [ ] 8.9 A setting a message leaves out keeps its value, so two nodes sent the same message can differ if their histories differ. Mission Control should keep publishing every setting, and undo one by naming it
-- [ ] 8.7 Held and not acted on: `time_server`, `hello_interval_ms`, `record_rate_limit`, `log_level`, `game_rules_version`
-- [ ] 8.8 Not yet tried on a board against a real retained config
+- [x] 8.3 Cut back the same day to five settings (version, event, time server, freeze, pin) and one rule: the message is the whole truth, nothing carries over. The child limit (4), depth limit (3) and status interval (5 s) are firmware constants. Removed from the config: game rules version, hello interval, status interval, child limit, depth limit, record rate limit, log level. Removed from `RdnStatus`: the load block and the time fields, which nothing filled
+- [x] 8.4 Depth limit of 3 hops enforced in parent choice (was only the beat's path length, 7 hops)
+- [ ] 8.5 A node already seated deeper than 3 hops stays where it is until it next chooses a parent
+- [ ] 8.6 `time_server` is held and not acted on until the time client is built
+- [ ] 8.7 Command topics differ from Mission Control's fabric: the firmware subscribes to `mc/rdn/cmd/{id}/#`, Mission Control publishes on `mc/rdn/cmd/device/{id}/…` (retained group membership). One side has to move
+- [ ] 8.8 A field goes into `RdnConfig` or `RdnStatus` only when both ends use it

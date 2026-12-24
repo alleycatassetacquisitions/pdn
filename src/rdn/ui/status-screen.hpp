@@ -23,12 +23,10 @@ struct StatusScreenValues {
     uint32_t configChanged = 0;
     /** Of those, the ones that did not decode. */
     uint32_t configRefused = 0;
-    /** The settings in force that the config acts on. */
+    /** True while the config holds the tree still. */
     bool frozen = false;
+    /** The parent the config pins this node to; 0 for none. */
     uint8_t pinnedParent = 0;
-    uint8_t maxChildren = 0;
-    uint8_t maxDepth = 0;
-    uint32_t statusIntervalS = 0;
 
     /** True when everything shown matches. */
     bool operator==(const StatusScreenValues& other) const {
@@ -36,9 +34,7 @@ struct StatusScreenValues {
                recordsForwarded == other.recordsForwarded && children == other.children &&
                configVersion == other.configVersion && configReceived == other.configReceived &&
                configChanged == other.configChanged && configRefused == other.configRefused &&
-               frozen == other.frozen && pinnedParent == other.pinnedParent &&
-               maxChildren == other.maxChildren && maxDepth == other.maxDepth &&
-               statusIntervalS == other.statusIntervalS;
+               frozen == other.frozen && pinnedParent == other.pinnedParent;
     }
 };
 
@@ -46,8 +42,8 @@ struct StatusScreenValues {
  * The RDN's one screen, seven rows of small text. The top four are the node id,
  * the status reports sent to Mission Control, the records forwarded and the RDNs
  * joined to it. The bottom three are its config: the version in force, how many
- * config messages have arrived, changed something or been refused, and the
- * settings it runs.
+ * config messages have arrived, changed something or been refused, and whether
+ * the tree is free, frozen or pinned.
  *
  * It redraws only when something shown has changed, and no more often than
  * MIN_REDRAW_MS, so the panel's SPI transfer stays out of most main-loop passes.

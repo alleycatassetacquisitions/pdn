@@ -15,9 +15,6 @@ PB_BIND(alleycat_rdn_RdnStatus_LossCauses, alleycat_rdn_RdnStatus_LossCauses, AU
 PB_BIND(alleycat_rdn_RdnStatus_RecordCounters, alleycat_rdn_RdnStatus_RecordCounters, AUTO)
 
 
-PB_BIND(alleycat_rdn_RdnStatus_Load, alleycat_rdn_RdnStatus_Load, AUTO)
-
-
 
 
 

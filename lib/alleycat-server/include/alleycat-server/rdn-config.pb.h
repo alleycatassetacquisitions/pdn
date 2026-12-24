@@ -9,79 +9,40 @@
 #error Regenerate this file with the current version of nanopb generator.
 #endif
 
-/* Enum definitions */
-/* How much the node writes to its log. */
-typedef enum _alleycat_rdn_RdnConfig_LogLevel {
-    alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_UNSPECIFIED = 0,
-    alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_ERROR = 1,
-    alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_WARN = 2,
-    alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_INFO = 3,
-    alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_DEBUG = 4
-} alleycat_rdn_RdnConfig_LogLevel;
-
 /* Struct definitions */
+typedef PB_BYTES_ARRAY_T(16) alleycat_rdn_RdnConfig_event_id_t;
 /* How one RDN should currently behave.
 
  The backend publishes one per node, retained, on
  mc/rdn/desired/device/{node}/config, where {node} is the node id as two
- digits. Fleet-wide and per-node settings are merged by the backend before
- publishing.
+ digits.
 
- How a node applies it:
-   - It applies whatever is retained, when it arrives, without a restart. It
-     does not compare versions.
-   - A setting that is not present keeps the value the node already runs.
-     One the node has never been given is the firmware's built-in default.
-   - A setting is undone by naming it: false, 0, or an all-zero event_id.
-   - An empty payload puts every setting back to its default, reported as
-     version 0.
-   - A value outside what the firmware allows is clamped to the nearest
-     allowed value.
-   - It keeps the settings it runs across restarts, and runs on them until
-     the broker delivers a message.
+ The message is the whole truth. The backend sends every setting every time,
+ and the node runs exactly what the message says:
+   - Nothing carries over from an earlier message. A setting at its zero value
+     (false, 0, empty) means "off" or "none", whether it was sent or not.
+   - The node applies whatever is retained, when it arrives, without a
+     restart. It does not compare versions.
+   - An empty payload is a message with every setting at zero and version 0.
+   - The node keeps the last message it applied across restarts, and runs on
+     it until the broker delivers one.
    - It reports the version it runs in RdnStatus.config_version.
 
  Every field has a fixed upper size (see rdn-config.options), so the encoded
  message never exceeds alleycat_rdn_RdnConfig_size bytes. */
 typedef struct _alleycat_rdn_RdnConfig {
-    /* A label the writer changes on every edit. The node only echoes it back.
- 0 is reserved for "no config". */
+    /* A label the writer changes whenever a setting changes. The node only
+ echoes it back. 0 is reserved for "no config". */
     uint32_t version;
-    /* The event in progress, a 16-byte UUID. All zeroes: no event. */
-    bool has_event_id;
-    pb_byte_t event_id[16];
-    /* Reserved until the game engine exists. */
-    bool has_game_rules_version;
-    uint32_t game_rules_version;
+    /* The event in progress, a 16-byte UUID. Empty or all zeroes: no event. */
+    alleycat_rdn_RdnConfig_event_id_t event_id;
     /* Address of the NTP server, as an IPv4 address in text ("192.168.1.20").
- At most 64 characters. */
-    bool has_time_server;
+ At most 64 characters. Empty: none. */
     char time_server[65];
-    /* Milliseconds between hellos, the ESP-NOW broadcast to PDNs and FDNs.
- Has no effect on the beat RDNs send each other. */
-    bool has_hello_interval_ms;
-    uint32_t hello_interval_ms;
-    /* Seconds between status reports. */
-    bool has_status_interval_s;
-    uint32_t status_interval_s;
     /* True holds the tree still: the node changes parent only on losing one. */
-    bool has_frozen;
     bool frozen;
-    /* Most RDNs this node accepts as children. */
-    bool has_max_children;
-    uint32_t max_children;
     /* Node id of the parent this node must use. 0: not pinned. */
-    bool has_pinned_parent;
     uint32_t pinned_parent;
-    /* Deepest this node may sit, in wireless hops below a root. */
-    bool has_max_depth;
-    uint32_t max_depth;
-    /* Most record frames per second the node forwards for any one sender.
- 0: no limit. */
-    bool has_record_rate_limit;
-    uint32_t record_rate_limit;
-    bool has_log_level;
-    alleycat_rdn_RdnConfig_LogLevel log_level;
 } alleycat_rdn_RdnConfig;
 
 
@@ -89,46 +50,24 @@ typedef struct _alleycat_rdn_RdnConfig {
 extern "C" {
 #endif
 
-/* Helper constants for enums */
-#define _alleycat_rdn_RdnConfig_LogLevel_MIN alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_UNSPECIFIED
-#define _alleycat_rdn_RdnConfig_LogLevel_MAX alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_DEBUG
-#define _alleycat_rdn_RdnConfig_LogLevel_ARRAYSIZE ((alleycat_rdn_RdnConfig_LogLevel)(alleycat_rdn_RdnConfig_LogLevel_LOG_LEVEL_DEBUG+1))
-
-#define alleycat_rdn_RdnConfig_log_level_ENUMTYPE alleycat_rdn_RdnConfig_LogLevel
-
-
 /* Initializer values for message structs */
-#define alleycat_rdn_RdnConfig_init_default      {0, false, {0}, false, 0, false, "", false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, _alleycat_rdn_RdnConfig_LogLevel_MIN}
-#define alleycat_rdn_RdnConfig_init_zero         {0, false, {0}, false, 0, false, "", false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, _alleycat_rdn_RdnConfig_LogLevel_MIN}
+#define alleycat_rdn_RdnConfig_init_default      {0, {0, {0}}, "", 0, 0}
+#define alleycat_rdn_RdnConfig_init_zero         {0, {0, {0}}, "", 0, 0}
 
 /* Field tags (for use in manual encoding/decoding) */
 #define alleycat_rdn_RdnConfig_version_tag       1
 #define alleycat_rdn_RdnConfig_event_id_tag      10
-#define alleycat_rdn_RdnConfig_game_rules_version_tag 11
 #define alleycat_rdn_RdnConfig_time_server_tag   20
-#define alleycat_rdn_RdnConfig_hello_interval_ms_tag 30
-#define alleycat_rdn_RdnConfig_status_interval_s_tag 31
 #define alleycat_rdn_RdnConfig_frozen_tag        40
-#define alleycat_rdn_RdnConfig_max_children_tag  41
 #define alleycat_rdn_RdnConfig_pinned_parent_tag 42
-#define alleycat_rdn_RdnConfig_max_depth_tag     43
-#define alleycat_rdn_RdnConfig_record_rate_limit_tag 50
-#define alleycat_rdn_RdnConfig_log_level_tag     70
 
 /* Struct field encoding specification for nanopb */
 #define alleycat_rdn_RdnConfig_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   version,           1) \
-X(a, STATIC,   OPTIONAL, FIXED_LENGTH_BYTES, event_id,         10) \
-X(a, STATIC,   OPTIONAL, UINT32,   game_rules_version,  11) \
-X(a, STATIC,   OPTIONAL, STRING,   time_server,      20) \
-X(a, STATIC,   OPTIONAL, UINT32,   hello_interval_ms,  30) \
-X(a, STATIC,   OPTIONAL, UINT32,   status_interval_s,  31) \
-X(a, STATIC,   OPTIONAL, BOOL,     frozen,           40) \
-X(a, STATIC,   OPTIONAL, UINT32,   max_children,     41) \
-X(a, STATIC,   OPTIONAL, UINT32,   pinned_parent,    42) \
-X(a, STATIC,   OPTIONAL, UINT32,   max_depth,        43) \
-X(a, STATIC,   OPTIONAL, UINT32,   record_rate_limit,  50) \
-X(a, STATIC,   OPTIONAL, UENUM,    log_level,        70)
+X(a, STATIC,   SINGULAR, BYTES,    event_id,         10) \
+X(a, STATIC,   SINGULAR, STRING,   time_server,      20) \
+X(a, STATIC,   SINGULAR, BOOL,     frozen,           40) \
+X(a, STATIC,   SINGULAR, UINT32,   pinned_parent,    42)
 #define alleycat_rdn_RdnConfig_CALLBACK NULL
 #define alleycat_rdn_RdnConfig_DEFAULT NULL
 
@@ -139,7 +78,7 @@ extern const pb_msgdesc_t alleycat_rdn_RdnConfig_msg;
 
 /* Maximum encoded size of messages (where known) */
 #define ALLEYCAT_RDN_RDN_CONFIG_PB_H_MAX_SIZE    alleycat_rdn_RdnConfig_size
-#define alleycat_rdn_RdnConfig_size              145
+#define alleycat_rdn_RdnConfig_size              101
 
 #ifdef __cplusplus
 } /* extern "C" */

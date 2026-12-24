@@ -31,14 +31,12 @@ struct RdnStatusSource {
     uint32_t parentGapMs = 0;
     /** Longest main-loop pass since the previous report; the caller reads and resets it. */
     uint32_t loopStallMs = 0;
-    /** Version of the config the node runs; 0 on firmware defaults alone. */
+    /** Version of the config the node runs; 0 with no config. */
     uint32_t configVersion = 0;
 };
 
 /**
- * Fills a status message from the node's state. The load block is left out:
- * nothing counts field traffic yet. So are the time fields: the node has no
- * clock to report yet.
+ * Fills a status message from the node's state.
  */
 alleycat_rdn_RdnStatus fillRdnStatus(const RdnStatusSource& source);
 

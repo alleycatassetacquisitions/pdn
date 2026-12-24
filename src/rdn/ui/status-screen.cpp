@@ -37,7 +37,7 @@ void StatusScreen::draw(const StatusScreenValues& values) {
     drawCount("CHILDREN", values.children, baselineOf(3));
 
     if (values.configVersion == 0) {
-        drawRow("CONFIG", "DEFAULTS", baselineOf(4));
+        drawRow("CONFIG", "NONE", baselineOf(4));
     } else {
         drawCount("CONFIG", values.configVersion, baselineOf(4));
     }
@@ -48,20 +48,16 @@ void StatusScreen::draw(const StatusScreenValues& values) {
                   static_cast<unsigned long>(values.configReceived),
                   static_cast<unsigned long>(values.configChanged),
                   static_cast<unsigned long>(values.configRefused));
-    drawRow("RX/NEW/BAD", arrivals, baselineOf(5));
+    drawRow("CFG RX/NEW/BAD", arrivals, baselineOf(5));
 
     char tree[20];
     if (values.pinnedParent != 0) {
-        std::snprintf(tree, sizeof(tree), "%s PIN %02u", values.frozen ? "FROZEN" : "FREE",
+        std::snprintf(tree, sizeof(tree), "%sPIN %02u", values.frozen ? "FROZEN " : "",
                       static_cast<unsigned>(values.pinnedParent % 100));
     } else {
         std::snprintf(tree, sizeof(tree), "%s", values.frozen ? "FROZEN" : "FREE");
     }
-    char limits[28];
-    std::snprintf(limits, sizeof(limits), "C%u D%u %lus", static_cast<unsigned>(values.maxChildren),
-                  static_cast<unsigned>(values.maxDepth),
-                  static_cast<unsigned long>(values.statusIntervalS));
-    drawRow(tree, limits, baselineOf(6));
+    drawRow("TREE", tree, baselineOf(6));
     display->render();
 }
 

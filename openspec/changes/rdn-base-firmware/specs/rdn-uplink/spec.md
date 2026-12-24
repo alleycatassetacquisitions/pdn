@@ -30,7 +30,7 @@ On every broker connection an RDN SHALL publish `online`, retained, to `mc/rdn/s
 
 ### Requirement: Status report
 
-While connected an RDN SHALL publish an `alleycat.rdn.RdnStatus` protobuf message (`lib/alleycat-server/proto/rdn-status.proto`), retained, to `mc/rdn/status/{id}/pb` at the interval its config sets (5 s by default). It SHALL carry the node's role, parent, depth, child count, parent signal, path from the root down, freeze and pin state, wired state, uptime, boot count, firmware commit, MAC, registry size, record forwarding counters and the version of the config it runs (see `rdn-record-forwarding`). The message's load block is defined but not yet filled. A report that fails to encode SHALL NOT be published.
+While connected an RDN SHALL publish an `alleycat.rdn.RdnStatus` protobuf message (`lib/alleycat-server/proto/rdn-status.proto`), retained, to `mc/rdn/status/{id}/pb` every 5 s. It SHALL carry the node's role, parent, depth, child count, parent signal, path from the root down, freeze and pin state, wired state, uptime, boot count, firmware commit, MAC, registry size, record forwarding counters and the version of the config it runs (see `rdn-record-forwarding`). A report that fails to encode SHALL NOT be published.
 
 #### Scenario: Staff can see where a node sits in the tree
 - **WHEN** a connected RDN is joined to a parent
@@ -57,13 +57,13 @@ An RDN SHALL subscribe to `mc/rdn/desired/registry/#` on every broker connection
 - **THEN** each connected RDN holds that entry without restarting
 
 ### Requirement: Node config
-An RDN SHALL subscribe to `mc/rdn/desired/device/{id}/config` on every broker connection. The payload is a retained `alleycat.rdn.RdnConfig` protobuf message (`lib/alleycat-server/proto/rdn-config.proto`). The RDN SHALL apply whatever arrives without a restart and without comparing versions. A setting the message leaves out SHALL keep the value the node runs; a setting never given SHALL be the firmware default (4 children, 3 hops deep, a status report every 5 s, not frozen, not pinned, no event). A setting is undone by naming it with `false`, `0` or an all-zero event id. An empty payload SHALL put every setting back to its default. A value out of range SHALL be clamped to the nearest allowed value; a pinned parent that is not a valid node id SHALL be no pin. A payload that does not decode SHALL leave the running config unchanged. The RDN SHALL keep the settings it runs across restarts and run on them until the broker delivers a message, and SHALL NOT rewrite storage for a message that changes nothing.
+An RDN SHALL subscribe to `mc/rdn/desired/device/{id}/config` on every broker connection. The payload is a retained `alleycat.rdn.RdnConfig` protobuf message (`lib/alleycat-server/proto/rdn-config.proto`) carrying the config version, the active event, the time server, the freeze and the pinned parent. The message is the whole truth: the RDN SHALL run exactly what the newest message says and SHALL carry nothing over from an earlier one, so a setting at its zero value is off whether or not it was sent. The RDN SHALL apply a message when it arrives, without a restart and without comparing versions. An empty payload SHALL mean no config. An event id that is not 16 bytes or is all zeroes SHALL be no event, and a pinned parent that is not a valid node id SHALL be no pin. A payload that does not decode SHALL leave the running config unchanged. Fields the firmware does not know SHALL be ignored. The RDN SHALL keep the last message it applied across restarts and run on it until the broker delivers one, and SHALL NOT rewrite storage when the same message arrives again.
 
-The config currently takes effect on: the freeze, the pinned parent, the child limit and depth limit used in choosing a parent, the status report interval and the active event. The time server, hello interval, record rate limit, log level and game rules version are held and not yet acted on.
+The child limit (4), the depth limit (3 hops below a root) and the status interval (5 s) are firmware constants, not settings. The time server is held and not yet acted on.
 
-#### Scenario: A setting left out keeps its value
-- **WHEN** an RDN frozen by its config receives a config that does not name `frozen`
-- **THEN** the RDN stays frozen
+#### Scenario: A setting the next message leaves out is off
+- **WHEN** an RDN frozen by its config receives a config that does not set `frozen`
+- **THEN** the RDN releases the freeze
 
 #### Scenario: A node restarts out of the broker's reach
 - **WHEN** an RDN that applied a config restarts with no broker session

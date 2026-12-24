@@ -403,13 +403,14 @@ inline void rdnSelectorRefusesUnusableParents() {
     full.childCount = ParentRules{}.maxChildren;
     EXPECT_EQ(only(full, -60, 5000), 0) << "no room";
 
-    ParentSelector shallow;
-    shallow.setLimits(ParentRules{}.maxChildren, 2);
+    // The design's limits: a node takes 4 children and sits at most 3 hops down.
+    EXPECT_EQ(ParentRules{}.maxChildren, 4);
+    EXPECT_EQ(ParentRules{}.maxDepth, 3);
     NeighborTable depths;
-    depths.note(rdnMac(3), rdnRoutedAdvert(3, 2, {3, 4, 2}), -60, 5000);
-    EXPECT_EQ(shallow.choose(depths, 9, 5000), 0) << "joining it would put us past the depth limit";
-    depths.note(rdnMac(4), rdnRoutedAdvert(4, 1, {4, 2}), -60, 5000);
-    EXPECT_EQ(shallow.choose(depths, 9, 5000), 4) << "a parent that leaves us at the limit is fine";
+    depths.note(rdnMac(3), rdnRoutedAdvert(3, 3, {3, 5, 4, 2}), -60, 5000);
+    EXPECT_EQ(selector.choose(depths, 9, 5000), 0) << "joining it would put us past the depth limit";
+    depths.note(rdnMac(4), rdnRoutedAdvert(4, 2, {4, 5, 2}), -60, 5000);
+    EXPECT_EQ(selector.choose(depths, 9, 5000), 4) << "a parent that leaves us at the limit is fine";
 
     MeshAdvert deepest = rdnRoutedAdvert(3, 7, {3, 8, 7, 6, 5, 4, 10, 2});
     EXPECT_EQ(only(deepest, -60, 5000), 0) << "its path cannot be extended";

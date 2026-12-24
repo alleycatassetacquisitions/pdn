@@ -140,36 +140,36 @@ inline void rdnStatusScreenShowsTheConfigAndWhatHasArrived() {
     RecordingDisplay display;
     StatusScreen screen(&display);
 
-    // No config yet: the firmware defaults, nothing arrived.
+    // No config yet, nothing arrived, the tree free.
     StatusScreenValues values = valuesOf(1, 0);
-    values.maxChildren = 4;
-    values.maxDepth = 3;
-    values.statusIntervalS = 5;
     screen.update(values, 1000);
     EXPECT_EQ(display.font, FontMode::TEXT_SMALL);
-    EXPECT_NE(display.find("DEFAULTS"), nullptr);
+    EXPECT_NE(display.find("NONE"), nullptr);
     EXPECT_NE(display.find("0/0/0"), nullptr);
     EXPECT_NE(display.find("FREE"), nullptr);
-    EXPECT_NE(display.find("C4 D3 5s"), nullptr);
 
     // A config arrives and changes things: the screen redraws with it.
     values.configVersion = 1798146961;
     values.configReceived = 3;
     values.configChanged = 1;
     values.frozen = true;
-    values.pinnedParent = 5;
-    values.statusIntervalS = 10;
     screen.update(values, 2000);
     ASSERT_EQ(display.frames.size(), 2u);
     EXPECT_NE(display.find("1798146961"), nullptr);
     EXPECT_NE(display.find("3/1/0"), nullptr);
+    EXPECT_NE(display.find("FROZEN"), nullptr);
+
+    values.pinnedParent = 5;
+    screen.update(values, 3000);
     EXPECT_NE(display.find("FROZEN PIN 05"), nullptr);
-    EXPECT_NE(display.find("C4 D3 10s"), nullptr);
+    values.frozen = false;
+    screen.update(values, 4000);
+    EXPECT_NE(display.find("PIN 05"), nullptr);
 
     // The same config arriving again still shows: the arrivals count moves.
     values.configReceived = 4;
-    screen.update(values, 3000);
-    ASSERT_EQ(display.frames.size(), 3u);
+    screen.update(values, 5000);
+    ASSERT_EQ(display.frames.size(), 5u);
     EXPECT_NE(display.find("4/1/0"), nullptr);
 
     // Every row is on the panel and no two share a baseline.

@@ -99,7 +99,6 @@ inline void rdnStatusReportCarriesALeafsPlaceInTheTree() {
     EXPECT_EQ(status.records.forwarded, 900u);
     EXPECT_EQ(status.records.dropped_unknown_sender, 14u);
     EXPECT_EQ(status.records.dropped_offline, 3u);
-    EXPECT_FALSE(status.has_load) << "nothing counts field traffic yet";
 }
 
 inline void rdnStatusReportCarriesARootAndItsChild() {
@@ -147,9 +146,8 @@ inline void rdnStatusReportFitsItsBoundAtEveryFieldsLimit() {
     status.path_count = 8;
     for (uint32_t& hop : status.path)
         hop = UINT32_MAX;
-    status.has_loss_causes = status.has_records = status.has_load = true;
-    status.load.devices_by_signal_count = 3;
-    status.load.field_bytes_rx = status.load.relay_bytes_up = UINT64_MAX;
+    status.has_loss_causes = status.has_records = true;
+    status.config_version = UINT32_MAX;
 
     const std::string bytes = encodeRdnStatus(status);
     ASSERT_FALSE(bytes.empty());

@@ -69,8 +69,8 @@ public:
     void onStateLoop(RDN* rdn) override;
 
 private:
+    static constexpr uint32_t REPORT_INTERVAL_MS = 5000;
+
     UplinkContext* context;
     uint32_t reportAtMs = 0;
-    /** True until the first report of this connection has gone out. */
-    bool firstReportDue = false;
 };

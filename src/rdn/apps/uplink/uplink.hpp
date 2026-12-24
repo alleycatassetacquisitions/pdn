@@ -28,9 +28,6 @@ struct UplinkContext {
      * when there is nothing to send. */
     std::function<std::string()> buildStatusReport;
 
-    /** How often a status report goes out. The node's config sets it. */
-    uint32_t reportIntervalMs = 5000;
-
     /** True from the driver accepting a session until Offline closes it. */
     bool sessionOpen = false;
     /** The route the running session was opened on. */
