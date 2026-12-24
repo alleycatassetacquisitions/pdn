@@ -18,8 +18,8 @@ package alleycat.rdn;
 //
 // Counters run from boot and wrap at their type's limit. A consumer works out
 // rates from the difference between two reports and treats a change of
-// boot_count, or an uptime_s that went backwards, as a reset. The report holds
-// no wall-clock time; the consumer stamps arrival.
+// boot_count, or an uptime_s that went backwards, as a reset. The consumer
+// stamps arrival; utc_ms is the node's own clock, there to show drift.
 //
 // Every field has a fixed upper size (see rdn-status.options), so the encoded report
 // never exceeds alleycat_rdn_RdnStatus_size bytes.
@@ -98,7 +98,23 @@ message RdnStatus {
 
   Load load = 60;
 
-  // Numbers from 70 are free. Planned: the blast number and player-data version
+  // --- Configuration (70-79) ---
+
+  // RdnConfig.version of the config the node is running. 0 when it runs on
+  // firmware defaults alone.
+  uint32 config_version = 70;
+
+  // --- Time (80-89) ---
+
+  // True once the node has set its clock from the NTP server since boot.
+  bool time_synced = 80;
+  // Seconds since the last answer from the NTP server. 0 when never synced.
+  uint32 time_sync_age_s = 81;
+  // The node's clock when it built this report: UTC, in milliseconds since
+  // 1970. 0 when never synced.
+  uint64 utc_ms = 82;
+
+  // Numbers from 90 are free. Planned: the blast number and player-data version
   // held, and the state of the display, the Meshtastic link and the SD card.
 
   // The node's backhaul state.

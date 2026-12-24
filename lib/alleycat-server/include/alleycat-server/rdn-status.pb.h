@@ -84,8 +84,8 @@ typedef struct _alleycat_rdn_RdnStatus_Load { /* --- Right now --- */
 
  Counters run from boot and wrap at their type's limit. A consumer works out
  rates from the difference between two reports and treats a change of
- boot_count, or an uptime_s that went backwards, as a reset. The report holds
- no wall-clock time; the consumer stamps arrival.
+ boot_count, or an uptime_s that went backwards, as a reset. The consumer
+ stamps arrival; utc_ms is the node's own clock, there to show drift.
 
  Every field has a fixed upper size (see rdn-status.options), so the encoded report
  never exceeds alleycat_rdn_RdnStatus_size bytes. */
@@ -150,6 +150,16 @@ typedef struct _alleycat_rdn_RdnStatus { /* --- Identity (1-9) --- */
     alleycat_rdn_RdnStatus_RecordCounters records;
     bool has_load;
     alleycat_rdn_RdnStatus_Load load;
+    /* RdnConfig.version of the config the node is running. 0 when it runs on
+ firmware defaults alone. */
+    uint32_t config_version;
+    /* True once the node has set its clock from the NTP server since boot. */
+    bool time_synced;
+    /* Seconds since the last answer from the NTP server. 0 when never synced. */
+    uint32_t time_sync_age_s;
+    /* The node's clock when it built this report: UTC, in milliseconds since
+ 1970. 0 when never synced. */
+    uint64_t utc_ms;
 } alleycat_rdn_RdnStatus;
 
 
@@ -169,11 +179,11 @@ extern "C" {
 
 
 /* Initializer values for message structs */
-#define alleycat_rdn_RdnStatus_init_default      {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_default, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_default, false, alleycat_rdn_RdnStatus_Load_init_default}
+#define alleycat_rdn_RdnStatus_init_default      {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_default, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_default, false, alleycat_rdn_RdnStatus_Load_init_default, 0, 0, 0, 0}
 #define alleycat_rdn_RdnStatus_LossCauses_init_default {0, 0, 0, 0}
 #define alleycat_rdn_RdnStatus_RecordCounters_init_default {0, 0, 0}
 #define alleycat_rdn_RdnStatus_Load_init_default {0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-#define alleycat_rdn_RdnStatus_init_zero         {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_zero, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_zero, false, alleycat_rdn_RdnStatus_Load_init_zero}
+#define alleycat_rdn_RdnStatus_init_zero         {0, {0}, "", 0, 0, _alleycat_rdn_RdnStatus_Role_MIN, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_LossCauses_init_zero, 0, 0, 0, 0, 0, 0, 0, 0, false, alleycat_rdn_RdnStatus_RecordCounters_init_zero, false, alleycat_rdn_RdnStatus_Load_init_zero, 0, 0, 0, 0}
 #define alleycat_rdn_RdnStatus_LossCauses_init_zero {0, 0, 0, 0}
 #define alleycat_rdn_RdnStatus_RecordCounters_init_zero {0, 0, 0}
 #define alleycat_rdn_RdnStatus_Load_init_zero    {0, 0, {0, 0, 0}, 0, 0, 0, 0, 0, 0, 0, 0, 0}
@@ -225,6 +235,10 @@ extern "C" {
 #define alleycat_rdn_RdnStatus_registry_size_tag 50
 #define alleycat_rdn_RdnStatus_records_tag       51
 #define alleycat_rdn_RdnStatus_load_tag          60
+#define alleycat_rdn_RdnStatus_config_version_tag 70
+#define alleycat_rdn_RdnStatus_time_synced_tag   80
+#define alleycat_rdn_RdnStatus_time_sync_age_s_tag 81
+#define alleycat_rdn_RdnStatus_utc_ms_tag        82
 
 /* Struct field encoding specification for nanopb */
 #define alleycat_rdn_RdnStatus_FIELDLIST(X, a) \
@@ -255,7 +269,11 @@ X(a, STATIC,   SINGULAR, UINT32,   parent_gap_ms,    41) \
 X(a, STATIC,   SINGULAR, UINT32,   loop_stall_ms,    42) \
 X(a, STATIC,   SINGULAR, UINT32,   registry_size,    50) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  records,          51) \
-X(a, STATIC,   OPTIONAL, MESSAGE,  load,             60)
+X(a, STATIC,   OPTIONAL, MESSAGE,  load,             60) \
+X(a, STATIC,   SINGULAR, UINT32,   config_version,   70) \
+X(a, STATIC,   SINGULAR, BOOL,     time_synced,      80) \
+X(a, STATIC,   SINGULAR, UINT32,   time_sync_age_s,  81) \
+X(a, STATIC,   SINGULAR, UINT64,   utc_ms,           82)
 #define alleycat_rdn_RdnStatus_CALLBACK NULL
 #define alleycat_rdn_RdnStatus_DEFAULT NULL
 #define alleycat_rdn_RdnStatus_loss_causes_MSGTYPE alleycat_rdn_RdnStatus_LossCauses
@@ -308,7 +326,7 @@ extern const pb_msgdesc_t alleycat_rdn_RdnStatus_Load_msg;
 #define alleycat_rdn_RdnStatus_Load_size         101
 #define alleycat_rdn_RdnStatus_LossCauses_size   24
 #define alleycat_rdn_RdnStatus_RecordCounters_size 18
-#define alleycat_rdn_RdnStatus_size              362
+#define alleycat_rdn_RdnStatus_size              391
 
 #ifdef __cplusplus
 } /* extern "C" */

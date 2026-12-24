@@ -1,0 +1,6 @@
+# Nanopb field options for alleycat.rdn.RdnConfig.
+# Every variable-length field is bounded, so RdnConfig is a plain struct with no
+# callbacks and alleycat_rdn_RdnConfig_size is a compile-time constant.
+
+alleycat.rdn.RdnConfig.event_id       max_size:16 fixed_length:true   # UUID
+alleycat.rdn.RdnConfig.time_server    max_length:64                   # 64 characters plus the terminator

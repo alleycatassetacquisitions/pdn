@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package alleycat.rdn;
+
+// The settings the backend holds for one relay data node (RDN).
+// One file per RDN message: this one holds RdnConfig only.
+//
+// Owned by this repository, not synced from alleycat-rs. Consumers take a copy.
+// Field numbers are permanent: add new fields with new numbers, and reserve the
+// number and name of any field that is removed.
+
+// How one RDN should currently behave.
+//
+// The backend publishes one per node, retained, on
+// mc/rdn/desired/device/{node}/config, where {node} is the node id as two
+// digits. Fleet-wide and per-node settings are merged by the backend before
+// publishing, so every message is complete on its own.
+//
+// How a node applies it:
+//   - It applies whatever is retained, when it arrives, without a restart. It
+//     does not compare versions.
+//   - A setting that is not present means the firmware's built-in default. A
+//     setting that was present and is now missing goes back to that default.
+//   - An empty payload means all defaults, reported as version 0.
+//   - A value outside what the firmware allows is clamped to the nearest
+//     allowed value.
+//   - It keeps the last config it applied across restarts, and runs on it
+//     until the broker delivers one.
+//   - It reports the version it runs in RdnStatus.config_version.
+//
+// Every field has a fixed upper size (see rdn-config.options), so the encoded
+// message never exceeds alleycat_rdn_RdnConfig_size bytes.
+message RdnConfig {
+  // A label the writer changes on every edit. The node only echoes it back.
+  // 0 is reserved for "no config".
+  uint32 version = 1;
+
+  // --- Event (10-19) ---
+
+  // The event in progress, a 16-byte UUID. Not present: no event.
+  optional bytes event_id = 10;
+  // Reserved until the game engine exists.
+  optional uint32 game_rules_version = 11;
+
+  // --- Time (20-29) ---
+
+  // Address of the NTP server, as an IPv4 address in text ("192.168.1.20").
+  // At most 64 characters.
+  optional string time_server = 20;
+
+  // --- What the node sends (30-39) ---
+
+  // Milliseconds between hellos, the ESP-NOW broadcast to PDNs and FDNs.
+  // Has no effect on the beat RDNs send each other.
+  optional uint32 hello_interval_ms = 30;
+  // Seconds between status reports.
+  optional uint32 status_interval_s = 31;
+
+  // --- Tree (40-49) ---
+
+  // True holds the tree still: the node changes parent only on losing one.
+  optional bool frozen = 40;
+  // Most RDNs this node accepts as children.
+  optional uint32 max_children = 41;
+  // Node id of the parent this node must use. Not present or 0: not pinned.
+  optional uint32 pinned_parent = 42;
+  // Deepest this node may sit, in wireless hops below a root.
+  optional uint32 max_depth = 43;
+
+  // --- Records (50-59) ---
+
+  // Most record frames per second the node forwards for any one sender.
+  // 0: no limit.
+  optional uint32 record_rate_limit = 50;
+
+  // --- Operations (70-79) ---
+
+  optional LogLevel log_level = 70;
+
+  // 60-69 are left free. Numbers from 80 are free.
+
+  // How much the node writes to its log.
+  enum LogLevel {
+    LOG_LEVEL_UNSPECIFIED = 0;
+    LOG_LEVEL_ERROR = 1;
+    LOG_LEVEL_WARN = 2;
+    LOG_LEVEL_INFO = 3;
+    LOG_LEVEL_DEBUG = 4;
+  }
+}
