@@ -1,0 +1,8 @@
+# Nanopb field options for alleycat.rdn messages.
+# Every variable-length field is bounded, so RdnStatus is a plain struct with no
+# callbacks and alleycat_rdn_RdnStatus_size is a compile-time constant.
+
+alleycat.rdn.RdnStatus.mac                       max_size:6 fixed_length:true   # MAC_SIZE
+alleycat.rdn.RdnStatus.firmware                  max_size:16                    # 8-char short commit hash + margin
+alleycat.rdn.RdnStatus.path                      max_count:8                    # MeshAdvert::MAX_PATH
+alleycat.rdn.RdnStatus.Load.devices_by_signal    max_count:3                    # strong, fair, weak

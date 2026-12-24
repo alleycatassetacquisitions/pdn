@@ -1,0 +1,174 @@
+syntax = "proto3";
+
+package alleycat.rdn;
+
+// The status report a relay data node (RDN) publishes to the backend over MQTT.
+// One file per RDN message: this one holds RdnStatus only.
+//
+// Owned by this repository, not synced from alleycat-rs. Consumers take a copy.
+// Field numbers are permanent: add new fields with new numbers, and reserve the
+// number and name of any field that is removed.
+
+// One RDN's periodic report: who it is, where it sits in the tree, how the tree
+// has behaved, how the node is coping and how much field traffic it carries.
+//
+// Each RDN publishes one, retained, about every 5 s while its broker session is
+// up. Presence is not part of it: that stays the plain "online" / "offline"
+// status and Last Will on mc/rdn/status/{node}.
+//
+// Counters run from boot and wrap at their type's limit. A consumer works out
+// rates from the difference between two reports and treats a change of
+// boot_count, or an uptime_s that went backwards, as a reset. The report holds
+// no wall-clock time; the consumer stamps arrival.
+//
+// Every field has a fixed upper size (see rdn-status.options), so the encoded report
+// never exceeds alleycat_rdn_RdnStatus_size bytes.
+message RdnStatus {
+  // --- Identity (1-9) ---
+
+  // Node id, 2 to 99. The {node} topic segment is this value as two digits.
+  uint32 node_id = 1;
+  // The 6-byte radio address PDNs and FDNs see in ESP-NOW frames.
+  bytes mac = 2;
+  // Firmware build: the short commit hash.
+  string firmware = 3;
+  // Seconds since boot.
+  uint32 uptime_s = 4;
+  // Boots this board has counted, kept across restarts. Tells a reboot from a
+  // reconnect.
+  uint32 boot_count = 5;
+
+  // --- Place in the tree (10-29) ---
+
+  Role role = 10;
+  // True while the node has live Ethernet. A wired node is a root.
+  bool wired = 11;
+  // True while the node has a path to a root, or is one.
+  bool has_route = 12;
+  // Wireless hops below a root. 0 for a root.
+  uint32 depth = 13;
+  // Node id of the current parent. 0 when there is none.
+  uint32 parent_id = 14;
+  // Signal of the parent's most recent beat, in dBm. 0 when there is no parent.
+  sint32 parent_rssi = 15;
+  // RDNs joined to this node's access point.
+  uint32 child_count = 16;
+  // Node ids from the root down to this node, this node last. At most 8.
+  repeated uint32 path = 17;
+  // True while the tree is frozen: the node changes parent only on losing one.
+  bool frozen = 18;
+  // Node id of a parent pinned by hand. 0 when not pinned.
+  uint32 pinned_parent = 19;
+
+  // --- Tree health, counted from boot (30-39) ---
+
+  // Moves each time the node's route changes.
+  uint32 route_epoch = 30;
+  // Times the node lost its parent, for any cause.
+  uint32 parent_losses = 31;
+  // parent_losses split by cause.
+  LossCauses loss_causes = 32;
+  // Attempts to join a parent that failed.
+  uint32 join_failures = 33;
+  uint32 beats_sent = 34;
+  // Beats heard and refused (malformed, or from a sender not allowed to move
+  // the tree).
+  uint32 beats_refused = 35;
+  // Broker sessions opened.
+  uint32 broker_sessions = 36;
+
+  // --- Node health (40-49) ---
+
+  // Free heap in bytes.
+  uint32 free_heap = 40;
+  // Longest gap between two beats from the parent since the previous report,
+  // in milliseconds.
+  uint32 parent_gap_ms = 41;
+  // Longest single pass of the main loop since the previous report, in
+  // milliseconds.
+  uint32 loop_stall_ms = 42;
+
+  // --- Field side (50-59) ---
+
+  // PDNs in the registry: the addresses this node accepts frames from.
+  uint32 registry_size = 50;
+  RecordCounters records = 51;
+
+  // --- Load (60-69) ---
+
+  Load load = 60;
+
+  // Numbers from 70 are free. Planned: the blast number and player-data version
+  // held, and the state of the display, the Meshtastic link and the SD card.
+
+  // The node's backhaul state.
+  enum Role {
+    ROLE_UNSPECIFIED = 0;
+    // Started, still listening before it may choose a parent.
+    ROLE_BOOT = 1;
+    // Has live Ethernet and serves as a root.
+    ROLE_ROOT = 2;
+    // Has no parent and is looking for one.
+    ROLE_SEEKING = 3;
+    // Is joining a chosen parent.
+    ROLE_JOINING = 4;
+    // Is joined to a parent.
+    ROLE_CHILD = 5;
+  }
+
+  // Parent losses by cause, counted from boot.
+  message LossCauses {
+    // The Wi-Fi link to the parent dropped.
+    uint32 link = 1;
+    // The parent's beats stopped arriving.
+    uint32 silence = 2;
+    // The parent reported that it had lost its own route.
+    uint32 route = 3;
+    // The parent's path came to run through this node.
+    uint32 loop = 4;
+  }
+
+  // Record frames from PDNs, counted from boot.
+  message RecordCounters {
+    // Forwarded to the broker.
+    uint32 forwarded = 1;
+    // Dropped: the sender is not in the registry.
+    uint32 dropped_unknown_sender = 2;
+    // Dropped: no broker session, or the publish was refused.
+    uint32 dropped_offline = 3;
+  }
+
+  // How much field traffic this node carries and whether it is keeping up.
+  // The node only counts. Comparing nodes and deciding what is unusual belongs
+  // to the consumer.
+  message Load {
+    // --- Right now ---
+
+    // Distinct PDNs and FDNs heard in the last 60 s.
+    uint32 devices_heard = 1;
+    // Those devices by signal, exactly three counts: strong, fair, weak.
+    repeated uint32 devices_by_signal = 2;
+
+    // --- Counted from boot ---
+
+    // ESP-NOW frames received from PDNs and FDNs, and sent to them.
+    uint32 field_frames_rx = 10;
+    uint32 field_frames_tx = 11;
+    // The same traffic in payload bytes.
+    uint64 field_bytes_rx = 12;
+    uint64 field_bytes_tx = 13;
+    // Unicast frames to a device that were not acknowledged.
+    uint32 field_tx_failed = 14;
+    // Bytes relayed for the RDNs below this node: toward the root, and away
+    // from it.
+    uint64 relay_bytes_up = 15;
+    uint64 relay_bytes_down = 16;
+    // Publishes dropped because the outbound queue was full.
+    uint32 uplink_dropped = 17;
+
+    // --- Since the previous report ---
+
+    // Deepest the outbound publish queue got.
+    uint32 uplink_queue_peak = 20;
+  }
+}
