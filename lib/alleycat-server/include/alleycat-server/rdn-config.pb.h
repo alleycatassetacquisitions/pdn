@@ -25,18 +25,20 @@ typedef enum _alleycat_rdn_RdnConfig_LogLevel {
  The backend publishes one per node, retained, on
  mc/rdn/desired/device/{node}/config, where {node} is the node id as two
  digits. Fleet-wide and per-node settings are merged by the backend before
- publishing, so every message is complete on its own.
+ publishing.
 
  How a node applies it:
    - It applies whatever is retained, when it arrives, without a restart. It
      does not compare versions.
-   - A setting that is not present means the firmware's built-in default. A
-     setting that was present and is now missing goes back to that default.
-   - An empty payload means all defaults, reported as version 0.
+   - A setting that is not present keeps the value the node already runs.
+     One the node has never been given is the firmware's built-in default.
+   - A setting is undone by naming it: false, 0, or an all-zero event_id.
+   - An empty payload puts every setting back to its default, reported as
+     version 0.
    - A value outside what the firmware allows is clamped to the nearest
      allowed value.
-   - It keeps the last config it applied across restarts, and runs on it
-     until the broker delivers one.
+   - It keeps the settings it runs across restarts, and runs on them until
+     the broker delivers a message.
    - It reports the version it runs in RdnStatus.config_version.
 
  Every field has a fixed upper size (see rdn-config.options), so the encoded
@@ -45,7 +47,7 @@ typedef struct _alleycat_rdn_RdnConfig {
     /* A label the writer changes on every edit. The node only echoes it back.
  0 is reserved for "no config". */
     uint32_t version;
-    /* The event in progress, a 16-byte UUID. Not present: no event. */
+    /* The event in progress, a 16-byte UUID. All zeroes: no event. */
     bool has_event_id;
     pb_byte_t event_id[16];
     /* Reserved until the game engine exists. */
@@ -68,7 +70,7 @@ typedef struct _alleycat_rdn_RdnConfig {
     /* Most RDNs this node accepts as children. */
     bool has_max_children;
     uint32_t max_children;
-    /* Node id of the parent this node must use. Not present or 0: not pinned. */
+    /* Node id of the parent this node must use. 0: not pinned. */
     bool has_pinned_parent;
     uint32_t pinned_parent;
     /* Deepest this node may sit, in wireless hops below a root. */

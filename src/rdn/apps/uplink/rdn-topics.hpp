@@ -27,8 +27,8 @@ std::string commandsForNode(uint8_t nodeId);
 /** Subscription for commands addressed to every RDN. */
 std::string commandsForAll();
 
-/** Retained: the active event's UUID. */
-std::string desiredEvent();
+/** Retained: this node's settings, an encoded alleycat.rdn.RdnConfig. */
+std::string desiredConfig(uint8_t nodeId);
 
 /** Prefix of the retained per-PDN registry entries; the PDN's MAC follows it. */
 std::string registryPrefix();
@@ -40,7 +40,7 @@ std::string registryAll();
 std::string record(uint8_t nodeId, std::string_view kind);
 
 /** What an inbound topic is to this node. */
-enum class Kind : uint8_t { OTHER, COMMAND, EVENT, REGISTRY };
+enum class Kind : uint8_t { OTHER, COMMAND, CONFIG, REGISTRY };
 
 struct Inbound {
     Kind kind = Kind::OTHER;
@@ -49,8 +49,8 @@ struct Inbound {
 };
 
 /**
- * Classifies an inbound topic: a command for this node or for all, the event,
- * a registry entry, or none of them. The one place the inbound scheme is read.
+ * Classifies an inbound topic: a command for this node or for all, this node's
+ * config, a registry entry, or none of them. The one place the inbound scheme is read.
  * `detail` points into `topic`.
  */
 Inbound classify(std::string_view topic, uint8_t nodeId);

@@ -231,6 +231,7 @@ public:
     std::string getFontModeName() const {
         switch (currentFontMode_) {
             case FontMode::TEXT: return "TEXT";
+            case FontMode::TEXT_SMALL: return "TEXT_SM";
             case FontMode::NUMBER_GLYPH: return "NUMBER";
             case FontMode::LOADING_GLYPH: return "LOADING";
             case FontMode::TEXT_INVERTED_SMALL: return "INV_SM";

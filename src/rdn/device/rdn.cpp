@@ -1,7 +1,6 @@
 #include "device/rdn.hpp"
 
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -75,6 +74,15 @@ int RDN::begin() {
         LOG_E(TAG, "ESP-NOW did not enable");
         return 0;
     }
+    // Before anything runs, so the tree starts out frozen, pinned and limited
+    // the way the node last was.
+    RdnConfigKeeper::Targets configTargets;
+    configTargets.backhaul = &backhaul;
+    configTargets.uplink = &uplink;
+    configTargets.registry = &registry;
+    configTargets.storage = getStorage();
+    configKeeper.attach(configTargets);
+    configKeeper.restore();
     uplink.mqtt->setMessageHandler(
     [this](const std::string& topic, const std::string& payload, bool retained) {
         onBrokerMessage(topic, payload, retained);
@@ -106,6 +114,16 @@ void RDN::loop() {
     values.statusReportsSent = uplink.statusReportsSent;
     values.recordsForwarded = recordForwarder->getStats().forwarded;
     values.children = backhaul.mesh->getChildCount();
+    const RdnNodeConfig& config = configKeeper.current();
+    values.configVersion = config.version;
+    values.configReceived = configKeeper.getStats().received;
+    values.configChanged = configKeeper.getStats().changed;
+    values.configRefused = configKeeper.getStats().refused;
+    values.frozen = config.frozen;
+    values.pinnedParent = config.pinnedParent;
+    values.maxChildren = config.maxChildren;
+    values.maxDepth = config.maxDepth;
+    values.statusIntervalS = config.statusIntervalS;
     statusScreen.update(values, now);
 }
 
@@ -132,6 +150,7 @@ std::string RDN::buildStatusReport() {
     source.parentGapMs = backhaul.takeParentGapMs();
     source.loopStallMs = longestPassMs;
     longestPassMs = 0;
+    source.configVersion = configKeeper.current().version;
     return encodeRdnStatus(fillRdnStatus(source));
 }
 
@@ -148,7 +167,11 @@ void RDN::onBrokerMessage(const std::string& topic, const std::string& payload, 
                 onCommand(inbound.detail, payload);
             }
             break;
-        case RdnTopics::Kind::EVENT: registry.setEvent(payload); break;
+        case RdnTopics::Kind::CONFIG:
+            if (!configKeeper.receive(payload)) {
+                LOG_W(TAG, "ignored a malformed config on %s", topic.c_str());
+            }
+            break;
         case RdnTopics::Kind::REGISTRY:
             if (!registry.apply(inbound.detail, payload)) {
                 LOG_W(TAG, "ignored a malformed or surplus registry entry on %s", topic.c_str());
@@ -158,18 +181,9 @@ void RDN::onBrokerMessage(const std::string& topic, const std::string& payload, 
     }
 }
 
-void RDN::onCommand(std::string_view action, const std::string& payload) {
-    if (action == "freeze") {
-        backhaul.freeze(payload == "1" || payload == "true" || payload == "on");
-        LOG_I(TAG, "topology %s", backhaul.frozen ? "frozen" : "released");
-    } else if (action == "pin") {
-        // The payload is a parent's node id; 0 or anything unreadable clears the pin.
-        const int parent = std::atoi(payload.c_str());
-        backhaul.pin(parent >= MeshInterface::MIN_NODE_ID && parent <= MeshInterface::MAX_NODE_ID
-                     ? static_cast<uint8_t>(parent)
-                     : 0);
-        LOG_I(TAG, "parent pin: %u", backhaul.pinnedParent);
-    } else if (action == "reboot") {
+void RDN::onCommand(std::string_view action, const std::string&) {
+    // The freeze and the pin are settings, so they arrive in the node's config.
+    if (action == "reboot") {
         LOG_W(TAG, "reboot commanded");
         if (settings.restart) settings.restart();
     }

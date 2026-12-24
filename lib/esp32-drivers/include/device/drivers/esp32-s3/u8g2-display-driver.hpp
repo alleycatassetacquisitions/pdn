@@ -129,6 +129,11 @@ public:
                 u8g2_SetDrawColor(&screen, 1);
                 u8g2_SetFontMode(&screen, 0);
                 break;
+            case FontMode::TEXT_SMALL:
+                u8g2_SetFont(&screen, u8g2_font_5x8_tr);
+                u8g2_SetDrawColor(&screen, 1);
+                u8g2_SetFontMode(&screen, 0);
+                break;
             case FontMode::NUMBER_GLYPH:
                 u8g2_SetFont(&screen, u8g2_font_twelvedings_t_all);
                 u8g2_SetDrawColor(&screen, 1);

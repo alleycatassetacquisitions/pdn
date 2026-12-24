@@ -6,6 +6,7 @@
 #include "device/device.hpp"
 #include "apps/backhaul/backhaul-context.hpp"
 #include "apps/uplink/uplink.hpp"
+#include "device/rdn-config.hpp"
 #include "records/pdn-registry.hpp"
 #include "records/record-forwarder.hpp"
 #include "ui/status-screen.hpp"
@@ -38,7 +39,8 @@ public:
      * node down. */
     ~RDN() override;
 
-    /** Starts the backhaul radio and ESP-NOW; 0 when the radio or the node id refuses. */
+    /** Applies the stored config, then starts the backhaul radio and ESP-NOW; 0 when the radio
+     * or the node id refuses. */
     int begin() override;
 
     /** Drivers and the backhaul app, then the uplink app, then the status screen. Record frames
@@ -96,6 +98,7 @@ private:
     UplinkContext uplink;
     UplinkApp* uplinkApp;
     PdnRegistry registry;
+    RdnConfigKeeper configKeeper;
     RecordForwarder* recordForwarder = nullptr;
     StatusScreen statusScreen;
     bool begun = false;

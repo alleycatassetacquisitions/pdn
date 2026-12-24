@@ -42,7 +42,7 @@ Every RDN time value is a 32-bit millisecond count compared as an elapsed time (
 - Addressing: node id `N` (2 to 99) serves children on `10.77.N.0/24` and translates their traffic at each hop. A child takes `10.77.P.N` on parent `P`, static, so joining needs no DHCP exchange.
 - The country lock (`schan` = the peer channel, `nchan = 1`, manual policy) keeps the station's own connect-time scan on the peer channel.
 - `routeEpoch` counts each time a node's route becomes a different path. The uplink session compares it to tell "same path, broker dropped" from "new path".
-- A pinned parent (`mc/rdn/cmd/{id}/pin`) outranks the selector and the freeze. A pinned parent that is silent is waited for, for `pinFallbackMs` measured from the node's last route. One that refuses a join is not waited for: the node chooses freely at once and goes back to the pinned parent when its doubling avoid time allows, so it neither strands the node nor costs it its route every few seconds.
+- A pinned parent (`pinned_parent` in the node's config) outranks the selector and the freeze. A pinned parent that is silent is waited for, for `pinFallbackMs` measured from the node's last route. One that refuses a join is not waited for: the node chooses freely at once and goes back to the pinned parent when its doubling avoid time allows, so it neither strands the node nor costs it its route every few seconds.
 
 ## Uplink topics
 
@@ -52,8 +52,8 @@ Mission Control's `mc/{kind}/…` scheme (`Docs/MQTT Communication Principles.md
 | --- | --- | --- | --- |
 | `mc/rdn/status/{id}` | RDN → broker | yes | `online`; Last Will `offline` |
 | `mc/rdn/status/{id}/pb` | RDN → broker | yes | Status report, an `alleycat.rdn.RdnStatus` protobuf message: role, parent, depth, children, signal, loss causes, uptime, boot count, heap, commit, MAC, registry size, record forwarding counters |
-| `mc/rdn/cmd/{id}/#`, `mc/rdn/cmd/all/#` | broker → RDN | must not be | Commands: `freeze`, `pin`, `reboot` |
-| `mc/rdn/desired/event` | broker → RDN | yes | Active event UUID |
+| `mc/rdn/cmd/{id}/#`, `mc/rdn/cmd/all/#` | broker → RDN | must not be | Commands: `reboot` |
+| `mc/rdn/desired/device/{id}/config` | broker → RDN | yes | Node config, an `alleycat.rdn.RdnConfig` protobuf message, complete per node: event, freeze, pin, child and depth limits, status interval, and settings held for later (time server, hello interval, record rate limit, log level). Applied live, kept in NVS |
 | `mc/rdn/desired/registry/{pdn_mac}` | broker → RDN | yes | One PDN's registry entry: inventory UUID, label, public key. Empty payload removes it |
 | `mc/rdn/record/{id}/{kind}` | RDN → broker | no, QoS 1 | Provisional. One record frame as received, `kind` `match` or `crash` by packet type: JSON with `node`, the sender `mac`, the packet `type` and the `frame` bytes in hex |
 

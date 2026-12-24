@@ -38,6 +38,7 @@
 #include "quickdraw-match-codec-tests.hpp"
 #include "uuid-bytes-tests.hpp"
 #include "rdn-backhaul-tests.hpp"
+#include "rdn-config-tests.hpp"
 #include "rdn-record-tests.hpp"
 #include "rdn-status-report-tests.hpp"
 #include "rdn-status-screen-tests.hpp"
@@ -2278,7 +2279,25 @@ TEST(RdnStatusReport, fitsItsBoundAtEveryFieldsLimit) {
 // RDN STATUS SCREEN TESTS
 // ============================================
 
+TEST(RdnConfig, anEmptyMessageIsTheFirmwareDefaults) {
+    rdnConfigAnEmptyMessageIsTheFirmwareDefaults();
+}
+TEST(RdnConfig, carriesEverySetting) { rdnConfigCarriesEverySetting(); }
+TEST(RdnConfig, clampsValuesOutOfRange) { rdnConfigClampsValuesOutOfRange(); }
+TEST(RdnConfig, takesEffectOnTheNode) { rdnConfigTakesEffectOnTheNode(); }
+TEST(RdnConfig, aSettingLeftOutKeepsItsValue) { rdnConfigASettingLeftOutKeepsItsValue(); }
+TEST(RdnConfig, aMalformedMessageChangesNothing) { rdnConfigAMalformedMessageChangesNothing(); }
+TEST(RdnConfig, survivesARestart) { rdnConfigSurvivesARestart(); }
+TEST(RdnConfig, runsOnDefaultsWhenTheStoredOneDoesNotRead) {
+    rdnConfigRunsOnDefaultsWhenTheStoredOneDoesNotRead();
+}
+TEST(RdnConfig, versionIsReportedInTheStatus) { rdnConfigVersionIsReportedInTheStatus(); }
+TEST(RdnConfig, setsTheStatusInterval) { rdnConfigSetsTheStatusInterval(); }
+
 TEST(RdnStatusScreen, showsTheNodeAndBothCounts) { rdnStatusScreenShowsTheNodeAndBothCounts(); }
+TEST(RdnStatusScreen, showsTheConfigAndWhatHasArrived) {
+    rdnStatusScreenShowsTheConfigAndWhatHasArrived();
+}
 TEST(RdnStatusScreen, redrawsOnlyOnAChangeAndNoFasterThanItsInterval) {
     rdnStatusScreenRedrawsOnlyOnAChangeAndNoFasterThanItsInterval();
 }

@@ -17,7 +17,7 @@ struct PdnRegistryEntry {
 
 /**
  * The event's registry of PDNs, as Mission Control publishes it: the active event
- * and one retained entry per PDN MAC. Mission Control is the intended writer;
+ * (from the node's config) and one retained entry per PDN MAC. Mission Control is the intended writer;
  * nothing authenticates it yet (docs/rdn-threat-model.md). The record forwarder
  * reads it to drop frames from addresses it does not list. Written and read on
  * the main loop only.
@@ -28,8 +28,8 @@ public:
     /** Entries held at most. Past this a new PDN is refused; a held one can still be updated. */
     static constexpr size_t MAX_ENTRIES = 1024;
 
-    /** Sets the active event from its UUID text; anything unparsable clears it. */
-    void setEvent(const std::string& text);
+    /** Sets the active event from its 16 UUID bytes; null or all zeroes clears it. */
+    void setEvent(const uint8_t* uuid);
 
     /**
      * Applies one registry message: `macHex` is the topic's last segment, `json`

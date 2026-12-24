@@ -9,6 +9,8 @@ struct Cursor {
 
 enum class FontMode {
     TEXT,
+    /** Plain text about half the height of TEXT, for dense status screens. */
+    TEXT_SMALL,
     NUMBER_GLYPH,
     LOADING_GLYPH,
     TEXT_INVERTED_SMALL,

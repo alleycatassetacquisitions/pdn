@@ -15,15 +15,17 @@ void UplinkOnlineState::onStateMounted(RDN*) {
     mqtt->publish(RdnTopics::status(context->nodeId), "online", 1, true);
     mqtt->subscribe(RdnTopics::commandsForNode(context->nodeId), 1);
     mqtt->subscribe(RdnTopics::commandsForAll(), 1);
-    mqtt->subscribe(RdnTopics::desiredEvent(), 1);
+    mqtt->subscribe(RdnTopics::desiredConfig(context->nodeId), 1);
     mqtt->subscribe(RdnTopics::registryAll(), 1);
-    // Far enough back that the first pass publishes.
-    reportAtMs = context->nowMs() - REPORT_INTERVAL_MS;
+    // The first pass publishes, whatever the interval is or becomes.
+    firstReportDue = true;
 }
 
 void UplinkOnlineState::onStateLoop(RDN*) {
     const uint32_t now = context->nowMs();
-    if (now - reportAtMs < REPORT_INTERVAL_MS || !context->buildStatusReport) return;
+    if (!context->buildStatusReport) return;
+    if (!firstReportDue && now - reportAtMs < context->reportIntervalMs) return;
+    firstReportDue = false;
     reportAtMs = now;
     const std::string report = context->buildStatusReport();
     // An empty report is one that failed to encode, not a report of nothing.

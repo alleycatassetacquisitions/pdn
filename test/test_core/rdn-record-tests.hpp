@@ -260,9 +260,14 @@ inline void rdnRegistryAppliesAndRemovesEntries() {
 
     std::array<uint8_t, 16> event{};
     EXPECT_FALSE(registry.getEvent(event));
-    registry.setEvent("11111111-2222-4333-8444-555555555555");
+    const std::array<uint8_t, 16> uuid = {0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x43, 0x33,
+                                          0x84, 0x44, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
+    registry.setEvent(uuid.data());
     ASSERT_TRUE(registry.getEvent(event));
-    EXPECT_EQ(event[0], 0x11);
-    registry.setEvent("");
-    EXPECT_FALSE(registry.getEvent(event)) << "an empty event message must clear the event";
+    EXPECT_EQ(event, uuid);
+    registry.setEvent(std::array<uint8_t, 16>{}.data());
+    EXPECT_FALSE(registry.getEvent(event)) << "an all-zero event is no event";
+    registry.setEvent(uuid.data());
+    registry.setEvent(nullptr);
+    EXPECT_FALSE(registry.getEvent(event)) << "no event must clear the event";
 }

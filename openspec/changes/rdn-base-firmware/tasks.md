@@ -54,7 +54,7 @@
 
 - [ ] Two siblings that lose the same parent at once join each other. Each still holds the other's last beat, which claims a route, so both pass the selector; the loop rule misses it because neither path names the other yet. Seen when node 05 restarted: 06 and 07 joined each other within the same few milliseconds, sat with no route for the 3 s route grace, then went back to seeking. About 11 s without a route, of which the root's own restart is about 5 s. Wanted: a node that has just lost its parent does not join a neighbour whose path ran through that same parent, or whose route claim is older than the loss
 - [ ] After that, both children took about 7.5 s more to rejoin the root. Find out how much is the root still booting and how much is avoid time or the reconsider interval
-- [ ] `MAX_CHILDREN` in `Esp32S3TreeMeshDriver` is 8; the design says a node takes up to 4 children. Pick one
+- [x] `MAX_CHILDREN` in `Esp32S3TreeMeshDriver` is 8; the design says a node takes up to 4 children. Settled 12-24: the selector default is 4 (was 6) and settable by config; 8 stays as the access point cap
 - [ ] Fill the status report's load block (`RdnStatus.load`). Nothing counts field traffic yet, so the block is left out
 - [ ] Relayed-traffic counters (`relay_bytes_up`, `relay_bytes_down`). The stack has no exact one: NAPT statistics hold only connection counts, and the per-interface byte counters are off in Espressif's lwIP build and never updated by their Wi-Fi glue. `esp_netif_tx_rx_event_enable()` on the access-point interface gives length and direction per packet with the current sdkconfig, at the cost of one event per packet on the 32-entry system event queue and silent undercounting when it is full. Good enough for a bench; not a number to budget against
 - [ ] The status report's topic, `mc/rdn/status/{id}/pb`, has not been agreed with Mission Control
@@ -62,3 +62,15 @@
 - [ ] The status screen's layout (four rows in the repo's text font) has been checked by eye on one panel only; counts past five digits may crowd their labels
 - [ ] The W5500 driver logs three IDF error lines at boot on a board with no Ethernet chip, before its own "no wired uplink" warning. Harmless, noisy
 - [ ] Bench note: opening the USB serial port of a DevKitC-1 resets it, so reading a node's log restarts that node
+
+## 8. Node config, 2026-12-24
+
+- [x] 8.1 `RdnConfig` received on `mc/rdn/desired/device/{id}/config`, applied live, kept in NVS, version reported in `RdnStatus.config_version`
+- [x] 8.2 The event topic and the `freeze` and `pin` commands removed; the config is their only source
+- [x] 8.3 Depth limit (`max_depth`) in parent choice. Firmware defaults set to the design's: 4 children, 3 hops deep (were 6 and unlimited). The access point still admits 8 stations, as headroom for a child mid-switch
+- [ ] 8.4 `max_children` is judged by the joining node against the parent's advertised child count, so it only works as a fleet-wide value. A per-node limit needs the parent to advertise "full" (a spare flag bit in the beat)
+- [ ] 8.5 A node already seated deeper than a new `max_depth` stays where it is until it next chooses a parent
+- [ ] 8.6 A clamped value is only logged; `RdnStatus` has no field for it
+- [ ] 8.9 A setting a message leaves out keeps its value, so two nodes sent the same message can differ if their histories differ. Mission Control should keep publishing every setting, and undo one by naming it
+- [ ] 8.7 Held and not acted on: `time_server`, `hello_interval_ms`, `record_rate_limit`, `log_level`, `game_rules_version`
+- [ ] 8.8 Not yet tried on a board against a real retained config

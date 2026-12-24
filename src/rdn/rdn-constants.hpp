@@ -27,3 +27,5 @@ constexpr const char* RDN_PREF_NAMESPACE = "rdn";
 constexpr const char* RDN_NODE_ID_KEY = "node_id";
 /** Decimal text: how many times this board has booted. */
 constexpr const char* RDN_BOOT_COUNT_KEY = "boots";
+/** Hex text: the last alleycat.rdn.RdnConfig message the node applied. */
+constexpr const char* RDN_CONFIG_KEY = "config";

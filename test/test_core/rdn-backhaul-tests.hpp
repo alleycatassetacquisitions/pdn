@@ -403,6 +403,14 @@ inline void rdnSelectorRefusesUnusableParents() {
     full.childCount = ParentRules{}.maxChildren;
     EXPECT_EQ(only(full, -60, 5000), 0) << "no room";
 
+    ParentSelector shallow;
+    shallow.setLimits(ParentRules{}.maxChildren, 2);
+    NeighborTable depths;
+    depths.note(rdnMac(3), rdnRoutedAdvert(3, 2, {3, 4, 2}), -60, 5000);
+    EXPECT_EQ(shallow.choose(depths, 9, 5000), 0) << "joining it would put us past the depth limit";
+    depths.note(rdnMac(4), rdnRoutedAdvert(4, 1, {4, 2}), -60, 5000);
+    EXPECT_EQ(shallow.choose(depths, 9, 5000), 4) << "a parent that leaves us at the limit is fine";
+
     MeshAdvert deepest = rdnRoutedAdvert(3, 7, {3, 8, 7, 6, 5, 4, 10, 2});
     EXPECT_EQ(only(deepest, -60, 5000), 0) << "its path cannot be extended";
 
@@ -1060,7 +1068,8 @@ inline void rdnUplinkAnnouncesAndSubscribesOnEveryConnect() {
     EXPECT_EQ(fixture.mqtt.published[0].payload, "online");
     EXPECT_TRUE(fixture.mqtt.published[0].retain);
     const std::vector<std::string> expected = {"mc/rdn/cmd/07/#", "mc/rdn/cmd/all/#",
-                                               "mc/rdn/desired/event", "mc/rdn/desired/registry/#"};
+                                               "mc/rdn/desired/device/07/config",
+                                               "mc/rdn/desired/registry/#"};
     EXPECT_EQ(fixture.mqtt.subscriptions, expected);
 
     fixture.tick();
@@ -1151,7 +1160,10 @@ inline void rdnTopicsFollowTheMissionControlScheme() {
     EXPECT_EQ(RdnTopics::classify("mc/rdn/cmd/07/reboot", 7).detail, "reboot");
     EXPECT_EQ(kind("mc/rdn/cmd/08/reboot"), Kind::OTHER) << "another node's command";
     EXPECT_EQ(kind("mc/rdn/cmd/all/"), Kind::OTHER) << "no action named";
-    EXPECT_EQ(kind("mc/rdn/desired/event"), Kind::EVENT);
+    EXPECT_EQ(RdnTopics::desiredConfig(7), "mc/rdn/desired/device/07/config");
+    EXPECT_EQ(kind("mc/rdn/desired/device/07/config"), Kind::CONFIG);
+    EXPECT_EQ(kind("mc/rdn/desired/device/08/config"), Kind::OTHER) << "another node's config";
+    EXPECT_EQ(kind("mc/rdn/desired/event"), Kind::OTHER) << "the event comes in the config now";
     EXPECT_EQ(kind("mc/rdn/desired/registry/aabbccddeeff"), Kind::REGISTRY);
     EXPECT_EQ(RdnTopics::classify("mc/rdn/desired/registry/aabbccddeeff", 7).detail,
               "aabbccddeeff");

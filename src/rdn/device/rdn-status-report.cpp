@@ -84,6 +84,8 @@ alleycat_rdn_RdnStatus fillRdnStatus(const RdnStatusSource& source) {
         status.records.dropped_unknown_sender = source.records->droppedUnknownSender;
         status.records.dropped_offline = source.records->droppedOffline;
     }
+
+    status.config_version = source.configVersion;
     return status;
 }
 

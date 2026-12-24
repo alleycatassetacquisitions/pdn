@@ -42,8 +42,11 @@ public:
         pending.push_back({text, xStart, yStart});
         return this;
     }
-    /** Not recorded. */
-    Display* setGlyphMode(FontMode) override { return this; }
+    /** Keeps the newest font asked for. */
+    Display* setGlyphMode(FontMode mode) override {
+        font = mode;
+        return this;
+    }
     /** Not used by the status screen. */
     Display* renderGlyph(const char*, int, int) override { return this; }
     /** Not used by the status screen. */
@@ -78,6 +81,7 @@ public:
     static constexpr int GLYPH_WIDTH = 10;
 
     std::vector<std::vector<Text>> frames;
+    FontMode font = FontMode::TEXT;
 
 private:
     std::vector<Text> pending;
@@ -129,6 +133,55 @@ inline void rdnStatusScreenShowsTheNodeAndBothCounts() {
     EXPECT_EQ(childrenCount->baseline, childrenLabel->baseline);
     EXPECT_NE(childrenLabel->baseline, forwardedLabel->baseline);
     EXPECT_LT(childrenLabel->baseline, 64) << "the last row is off the bottom of the panel";
+}
+
+inline void rdnStatusScreenShowsTheConfigAndWhatHasArrived() {
+    using namespace RdnStatusScreenTest;
+    RecordingDisplay display;
+    StatusScreen screen(&display);
+
+    // No config yet: the firmware defaults, nothing arrived.
+    StatusScreenValues values = valuesOf(1, 0);
+    values.maxChildren = 4;
+    values.maxDepth = 3;
+    values.statusIntervalS = 5;
+    screen.update(values, 1000);
+    EXPECT_EQ(display.font, FontMode::TEXT_SMALL);
+    EXPECT_NE(display.find("DEFAULTS"), nullptr);
+    EXPECT_NE(display.find("0/0/0"), nullptr);
+    EXPECT_NE(display.find("FREE"), nullptr);
+    EXPECT_NE(display.find("C4 D3 5s"), nullptr);
+
+    // A config arrives and changes things: the screen redraws with it.
+    values.configVersion = 1798146961;
+    values.configReceived = 3;
+    values.configChanged = 1;
+    values.frozen = true;
+    values.pinnedParent = 5;
+    values.statusIntervalS = 10;
+    screen.update(values, 2000);
+    ASSERT_EQ(display.frames.size(), 2u);
+    EXPECT_NE(display.find("1798146961"), nullptr);
+    EXPECT_NE(display.find("3/1/0"), nullptr);
+    EXPECT_NE(display.find("FROZEN PIN 05"), nullptr);
+    EXPECT_NE(display.find("C4 D3 10s"), nullptr);
+
+    // The same config arriving again still shows: the arrivals count moves.
+    values.configReceived = 4;
+    screen.update(values, 3000);
+    ASSERT_EQ(display.frames.size(), 3u);
+    EXPECT_NE(display.find("4/1/0"), nullptr);
+
+    // Every row is on the panel and no two share a baseline.
+    std::vector<int> baselines;
+    for (const RecordingDisplay::Text& text : display.frames.back()) {
+        EXPECT_GT(text.baseline, 0);
+        EXPECT_LT(text.baseline, 64) << text.text << " is off the bottom of the panel";
+        if (text.x == 0) baselines.push_back(text.baseline);
+    }
+    EXPECT_EQ(baselines.size(), 7u);
+    std::sort(baselines.begin(), baselines.end());
+    EXPECT_EQ(std::adjacent_find(baselines.begin(), baselines.end()), baselines.end());
 }
 
 inline void rdnStatusScreenRedrawsWhenAChildJoinsOrLeaves() {

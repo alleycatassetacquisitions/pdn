@@ -21,7 +21,12 @@ struct ParentRules {
      */
     uint32_t avoidMs = 5000;
     /** A parent already carrying this many stations takes no more. */
-    uint8_t maxChildren = 6;
+    uint8_t maxChildren = 4;
+    /**
+     * Deepest this node may sit, in hops below a root: a parent already this deep
+     * is not joined.
+     */
+    uint8_t maxDepth = 3;
 };
 
 /**
@@ -31,14 +36,24 @@ struct ParentRules {
  */
 class ParentSelector {
 public:
-    /** Keeps the rules it is given; they never change after construction. */
+    /** Keeps the rules it is given. Only the two limits can change afterwards. */
     explicit ParentSelector(const ParentRules& rules = {})
         : rules(rules) {}
 
+    /** Replaces the child and depth limits, as the node's config sets them. */
+    void setLimits(uint8_t maxChildren, uint8_t maxDepth) {
+        rules.maxChildren = maxChildren;
+        rules.maxDepth = maxDepth;
+    }
+
+    /** The rules in force. */
+    const ParentRules& getRules() const { return rules; }
+
     /**
      * True when `neighbor` could carry this node's traffic to a root now: heard
-     * recently and strongly enough, with a route, with room, not being avoided,
-     * and without this node anywhere above it. That last test is the loop rule.
+     * recently and strongly enough, with a route, with room, not too deep, not
+     * being avoided, and without this node anywhere above it. That last test is
+     * the loop rule.
      */
     bool isEligible(const MeshNeighbor& neighbor, uint8_t selfId, uint32_t nowMs) const {
         const MeshAdvert& advert = neighbor.advert;
@@ -47,6 +62,7 @@ public:
         return advert.nodeId != selfId && advert.nodeId >= MeshInterface::MIN_NODE_ID &&
                advert.routeToRoot && !advert.pathContains(selfId) && advert.pathLength >= 1 &&
                advert.pathLength < MeshAdvert::MAX_PATH && advert.childCount < rules.maxChildren &&
+               advert.depth < rules.maxDepth &&
                neighbor.rssi >= rules.signalFloor && nowMs - neighbor.heardAtMs <= rules.freshMs &&
                !beingAvoided;
     }
@@ -105,5 +121,5 @@ private:
         return left.advert.nodeId < right.advert.nodeId;
     }
 
-    const ParentRules rules;
+    ParentRules rules;
 };

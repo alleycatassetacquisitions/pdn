@@ -7,11 +7,13 @@
 #include "utils/hex.hpp"
 #include "utils/uuid-bytes.hpp"
 
-void PdnRegistry::setEvent(const std::string& text) {
-    UUIDBytes parsed;
-    hasEvent = text.size() == UUIDBytes::TEXT_LENGTH && UUIDBytes::parse(text.c_str(), parsed) &&
-               !parsed.isZero();
-    if (hasEvent) std::memcpy(event.data(), parsed.bytes, event.size());
+void PdnRegistry::setEvent(const uint8_t* uuid) {
+    hasEvent = false;
+    if (uuid == nullptr) return;
+    for (size_t index = 0; index < event.size(); ++index) {
+        if (uuid[index] != 0) hasEvent = true;
+    }
+    if (hasEvent) std::memcpy(event.data(), uuid, event.size());
 }
 
 bool PdnRegistry::apply(std::string_view macHex, const std::string& json) {
