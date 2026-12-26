@@ -123,6 +123,7 @@ private:
         matchManager = new MatchManager(deviceWirelessManager);
         matchManager->initialize(player, &storage);
         matchManager->setRemoteDeviceCoordinator(&fakeRdc);
+        matchManager->setHandshakeOpen(true);
 
         // Must match processPacket's defaultMac so isFromActiveMatchOpponent accepts delivered frames.
         uint8_t opponentMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
@@ -241,6 +242,7 @@ private:
         bountyMatchManager = new MatchManager(bountyDeviceWirelessManager);
         bountyMatchManager->initialize(bounty, &bountyStorage);
         bountyMatchManager->setRemoteDeviceCoordinator(&bountyFakeRdc);
+        bountyMatchManager->setHandshakeOpen(true);  // as on its idle screen
     }
 
     void setupMatches() {

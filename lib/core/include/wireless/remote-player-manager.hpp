@@ -15,6 +15,7 @@ public:
 
     void Update();
 
+    /** Broadcasts immediately; Update() drives subsequent interval broadcasts. */
     void StartBroadcastingPlayerInfo(Player* playerInfo, unsigned long broadcastIntervalMillis);
     
     void SetRemotePlayerTTL(unsigned long ttl);

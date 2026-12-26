@@ -1,3 +1,4 @@
+#include "device/drivers/native/native-http-client-driver.hpp"
 #pragma once
 
 #include <gtest/gtest.h>
@@ -170,6 +171,7 @@ inline void soakCablePlugConnectsAndUnplugDrops() {
         jacks[i][0] = new NativeSerialDriver(SERIAL_OUT_DRIVER_NAME + suffix);
         jacks[i][1] = new NativeSerialDriver(SERIAL_IN_DRIVER_NAME + suffix);
         DriverConfig config = {
+    {HTTP_CLIENT_DRIVER_NAME, new NativeHttpClientDriver(HTTP_CLIENT_DRIVER_NAME)},
         {LIGHT_DRIVER_NAME, new NativeLightStripDriver(LIGHT_DRIVER_NAME + suffix)},
         {SERIAL_OUT_DRIVER_NAME, jacks[i][0]},
         {SERIAL_IN_DRIVER_NAME, jacks[i][1]},

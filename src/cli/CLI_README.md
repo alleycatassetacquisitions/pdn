@@ -20,8 +20,10 @@ pio run -e native_cli
 .pio/build/native_cli/program [num_devices]
 ```
 
+Press Enter at the startup prompt to begin simulation.
+
 - `num_devices` (optional): Number of PDN devices to spawn (default: 2)
-- Devices alternate roles: Device 0 = Hunter, Device 1 = Bounty, Device 2 = Hunter, etc.
+- All devices start as Hunters; `add bounty` adds a Bounty at runtime
 - Device IDs start at `0010` and increment
 
 ## Controls
@@ -31,7 +33,7 @@ pio run -e native_cli
 | `←` / `→` | Select previous/next device |
 | `↑` | Primary button press (selected device) |
 | `↓` | Secondary button press (selected device) |
-| `q` | Quit simulator |
+| `q` then Enter | Quit simulator |
 
 ## Commands
 
@@ -43,14 +45,14 @@ Type commands at the prompt and press Enter:
 | `select <n>` | Select device by index (e.g., `select 1`) |
 | `add [hunter\|bounty]` | Add a new device at runtime |
 | `cable <a> <b>` | Connect devices via serial cable |
-| `disconnect <n>` | Disconnect device's serial cable |
-| `press <n> [primary\|secondary]` | Simulate button press |
-| `longpress <n> <ms>` | Simulate long press with duration |
+| `cable -d <a> <b>` | Disconnect the cable between two devices |
+| `b [n]` / `b2 [n]` | Click the primary / secondary button on device `n` (default: selected device) |
+| `longpress [n]` | Simulate a primary long press |
 | `peer <src> <dst> <type> [hex]` | Send ESP-NOW packet between devices |
 | `inject <dst> <type> [hex]` | Inject ESP-NOW packet from external source |
-| `state` | Show all device states |
+| `role [n\|all]` | Show a device's role, or every device's |
+| `state [n]` | Show the state of device `n` (default: selected device) |
 | `reboot [n]` | Return the selected or specified device to PIN entry |
-| `http [online\|offline]` | Toggle mock HTTP server state |
 
 ## UI Panel
 
@@ -74,8 +76,8 @@ The `cable` command simulates plugging in an audio cable between two devices:
 
 Example workflow:
 ```
-cable 0 1          # Connect hunter (0) to bounty (1)
-disconnect 0       # Disconnect device 0's cable
+cable 0 1          # Connect device 0 to device 1
+cable -d 0 1       # Disconnect device 0 from device 1
 ```
 
 ## Mock HTTP Server
@@ -84,21 +86,21 @@ The simulator includes a mock HTTP server that handles:
 
 - `GET /device/players/by-pin/{pin}` - Returns a registered player's profile
 
-Use `http offline` to simulate network failures.
-
 ## Example Session
 
 ```bash
-# Start with 2 devices (hunter + bounty)
+# Start with 2 devices (both Hunters)
 .pio/build/native_cli/program 2
 
 # In the simulator:
-cable 0 1              # Connect devices - starts handshake
+add bounty             # Device 2 joins as a Bounty
+role all               # Check each device's role
+cable 0 2              # Connect hunter to bounty - starts handshake
 # Watch devices progress through: Idle → MatchCountdown → MatchState
 
-# Press buttons during match
-press 0 primary        # Hunter presses button
-press 1 primary        # Bounty presses button
+# Press the primary buttons when the match starts
+b 0                    # Hunter presses button
+b 2                    # Bounty presses button
 ```
 
 ## Architecture

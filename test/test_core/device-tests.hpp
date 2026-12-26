@@ -1,3 +1,4 @@
+#include "device/drivers/native/native-http-client-driver.hpp"
 //
 // Created for testing Device app pattern
 //
@@ -273,6 +274,7 @@ TEST(PdnTeardown, managersUnbindFromDriversBeforeDriversGo) {
     auto* outputJack = new TeardownTallySerial(SERIAL_OUT_DRIVER_NAME, tally);
     auto* inputJack = new TeardownTallySerial(SERIAL_IN_DRIVER_NAME, tally);
     DriverConfig config = {
+    {HTTP_CLIENT_DRIVER_NAME, new NativeHttpClientDriver(HTTP_CLIENT_DRIVER_NAME)},
     {LIGHT_DRIVER_NAME, new NativeLightStripDriver(LIGHT_DRIVER_NAME)},
     {SERIAL_OUT_DRIVER_NAME, outputJack},
     {SERIAL_IN_DRIVER_NAME, inputJack},

@@ -513,10 +513,7 @@ TEST_F(AppSwapTestSuite, setActiveAppEntersAtTheNamedState) {
     ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 2);
 }
 
-// A swap that names no entry state boots the target at its first state, which is
-// what all ten FDN app transitions ask for — none of them names one. The second
-// half also covers re-entering an app that a previous swap entered part-way:
-// setActiveApp writes the default over whatever that swap asked for.
+// The default entry must replace an earlier part-way entry on re-entry.
 TEST_F(AppSwapTestSuite, setActiveAppWithoutAnEntryStateEntersTheBootState) {
     loadAllApps(APP_ONE);
 
@@ -529,9 +526,7 @@ TEST_F(AppSwapTestSuite, setActiveAppWithoutAnEntryStateEntersTheBootState) {
     ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 0);
 }
 
-// loadAppConfig states its entry rather than inheriting one. Production calls it
-// once per device before any swap, so this pins the invariant rather than closing a
-// reachable hole — but the invariant is what lets the default be trusted.
+// loadAppConfig states its entry rather than inheriting one from an earlier part-way swap.
 TEST_F(AppSwapTestSuite, loadAppConfigEntersTheBootStateAfterAPartWaySwap) {
     loadAllApps(APP_ONE);
     device->setActiveApp(APP_TWO, StateId(2));
@@ -581,10 +576,8 @@ TEST_F(AppSwapTestSuite, unknownEntryStateFallsBackToBootState) {
     ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 0);
 }
 
-// App and intra-machine edges share one priority list. Checking every local edge
-// first would demote every hand-off below its own state's local edges — the
-// split's Idle depends on its shootout hand-off outranking the local edge into
-// SupporterReady.
+// App and local edges share one priority list: Idle's shootout hand-off must outrank its
+// local edge into SupporterReady.
 TEST_F(AppSwapTestSuite, appTransitionDeclaredFirstOutranksALocalEdge) {
     loadAllApps(APP_THREE);
 
@@ -938,6 +931,10 @@ TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredFromNonPdnPeer) {
     matchManagerSendMatchIdIgnoredFromNonPdnPeer(this);
 }
 
+TEST_F(MatchManagerTestSuite, closedHandshakeIgnoresSendMatchId) {
+    matchManagerClosedHandshakeIgnoresSendMatchId(matchManager, player, radioTap);
+}
+
 TEST_F(MatchManagerTestSuite, gracePeriodPath) {
     matchManagerGracePeriodPath(matchManager, player);
 }
@@ -1040,6 +1037,12 @@ TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
 
 TEST(CrashPacketTests, readsDetailsOffAnUnalignedPacket) {
     crashPacketReadsDetailsOffAnUnalignedPacket();
+}
+
+TEST(CrashPacketTests, carriesRecordInRelayLayout) { crashPacketCarriesRecordInRelayLayout(); }
+
+TEST_F(CrashCodecTestSuite, crashWithoutCauseRelaysWithoutCause) {
+    crashWithoutCauseRelaysWithoutCause(this);
 }
 
 // ============================================
@@ -1659,8 +1662,8 @@ TEST_F(ConnectStateTests, clearedHandlerStopsReceiving) {
     connectStateClearedHandlerStopsReceiving(this);
 }
 
-TEST_F(ConnectStateTests, peerDeviceTypeComesFromContextChannel) {
-    rdcHelloPeerDeviceTypeComesFromContextChannel(this);
+TEST_F(ConnectStateTests, peerDeviceTypeIsTheCablesKind) {
+    rdcHelloPeerDeviceTypeIsTheCablesKind(this);
 }
 
 TEST_F(ConnectStateTests, connectCarriesPeerContext) {
@@ -1801,6 +1804,12 @@ TEST_F(RDCHelloTests, headTransferCarriesFullCapRoster) {
 }
 TEST_F(RDCHelloTests, fdnContextSyncsPdnWallClockOnlyFromCabledFdn) {
     rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(this);
+}
+TEST_F(RDCHelloTests, forgedFdnContextNeitherTypesACabledPdnNorSetsTheClock) {
+    rdcForgedFdnContextNeitherTypesACabledPdnNorSetsTheClock(this);
+}
+TEST_F(RDCHelloTests, forgedContextCannotEvictTheBufferedRealOne) {
+    rdcForgedContextCannotEvictTheBufferedRealOne(this);
 }
 TEST_F(RDCHelloTests, staleTransferDoesNotReforkClaimedUpstream) {
     rdcStaleTransferDoesNotReforkClaimedUpstream(this);

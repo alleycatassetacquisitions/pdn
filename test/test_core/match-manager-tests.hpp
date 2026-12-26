@@ -39,6 +39,7 @@ public:
         uint8_t defaultHunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
         fakeRdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, defaultHunterMac);
         matchManager->setRemoteDeviceCoordinator(&fakeRdc);
+        matchManager->setHandshakeOpen(true);  // as on its idle screen
         matchManager->clearCurrentMatch();
     }
 
@@ -471,6 +472,21 @@ inline void matchManagerSendMatchIdIgnoredFromNonPdnPeer(MatchManagerTestSuite* 
     EXPECT_TRUE(suite->radioTap.sentFrames.empty());
 }
 
+// #527: off its idle screen a bounty primes nothing and acks nothing for a
+// cabled hunter's SEND_MATCH_ID.
+inline void matchManagerClosedHandshakeIgnoresSendMatchId(MatchManager* mm, Player* player,
+                                                          QuickdrawRadioTap& radioTap) {
+    mm->setHandshakeOpen(false);
+    player->setIsHunter(false);
+    uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    MatchCommand cmd(hunterMac, MatchCmd::SEND_MATCH_ID, "match-id-closed-000000000000000000000", 0,
+                     true);
+    mm->listenForMatchEvents(cmd);
+
+    EXPECT_FALSE(mm->getCurrentMatch().has_value());
+    EXPECT_EQ(radioTap.lastFrame(), nullptr) << "a closed handshake sent an ack";
+}
+
 // Legitimate path: command with correct MAC + matchId is accepted.
 inline void matchManagerAcceptsResultFromOpponent(MatchManager* mm, Player* player) {
     player->setIsHunter(true);
@@ -671,7 +687,6 @@ inline void matchManagerBountyDropsTheMatchWhenItsAckIsAbandoned(MatchManagerTes
     EXPECT_FALSE(suite->matchManager->isMatchReady());
 }
 
-// clearCurrentMatch resets the matchIsReady flag along with all other match state.
 inline void matchManagerClearMatchResetsMatchIsReadyFlag(MatchManagerTestSuite* suite) {
     suite->setupMatchAsBounty("match-id-abc");
     ASSERT_TRUE(suite->matchManager->isMatchReady());
@@ -875,7 +890,6 @@ TEST_F(MatchManagerTestSuite, negativeTimeDoesNotWinAgainstAResultThatNeverArriv
     EXPECT_EQ(storedMatch(1).getWinnerPlayerId(), makeTestUuid(OPPONENT_PLAYER_UUID));
 }
 
-// A tie is a loss on both screens, and the record names the Bounty.
 TEST_F(MatchManagerTestSuite, tiedEffectiveTimesLoseOnScreenAndRecordTheBounty) {
     static const uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     const char* matchId = "a2222222-2222-4000-8000-333333333333";
@@ -895,7 +909,6 @@ TEST_F(MatchManagerTestSuite, tiedEffectiveTimesLoseOnScreenAndRecordTheBounty) 
     EXPECT_EQ(stored.getBountyDrawTime(), 210u);
 }
 
-// No frame earns more than a full posse can give.
 TEST_F(MatchManagerTestSuite, opponentsBoostIsHeldToAFullPosse) {
     static const uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     const char* matchId = "81111111-2222-4000-8000-333333333333";

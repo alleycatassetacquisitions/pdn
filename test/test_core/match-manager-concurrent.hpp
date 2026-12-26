@@ -46,11 +46,12 @@ inline void matchManagerConcurrentDriverVsReader() {
     ON_CALL(storage, readUChar(_, _, _)).WillByDefault(::testing::Return(0));
     mm.initialize(&player, &storage);
     mm.setRemoteDeviceCoordinator(&rdc);
+    mm.setHandshakeOpen(true);
     mm.clearCurrentMatch();
 
     std::atomic<bool> running{true};
 
-    // Simulates the WiFi task: only enqueues after the fix — never touches MatchManager.
+    // Simulates the WiFi task: only enqueues, never touches MatchManager.
     std::thread wifiTask([&]() {
         int iter = 0;
         while (running.load(std::memory_order_relaxed)) {
