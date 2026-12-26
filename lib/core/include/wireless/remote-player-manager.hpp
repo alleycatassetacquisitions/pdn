@@ -17,13 +17,9 @@ public:
 
     void StartBroadcastingPlayerInfo(Player* playerInfo, unsigned long broadcastIntervalMillis);
     
-    void SetRemotePlayerTTL(unsigned long ttl);
-    unsigned long GetRemotePlayerTTL();
-
     int ProcessPlayerInfoPkt(const uint8_t* srcMacAddr, const uint8_t* data, const size_t dataLen);
 
     int getLastRssi() const;
-    int getRemotePlayerCount() const;
     bool consumePacketReceived();
 
 protected:

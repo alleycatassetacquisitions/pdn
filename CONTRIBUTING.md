@@ -24,8 +24,8 @@ Before contributing, please ensure that you follow these steps:
 ### Architecture in Practice
 
 - **`AppConfig` only contains Quickdraw.** Chain Duel, Shootout, and Symbol-Match are sub-states of Quickdraw, not sibling apps. See `Quickdraw::populateStateMap()`.
-- **RDC owns physical-connection detection on serial.** A `HandshakeApp` per jack (`src/apps/handshake/`) exchanges MAC + `DeviceType`. Use `getPeerMac()` / `getPeerDeviceType()`; don't write your own serial protocol.
-- **`SerialManager` callbacks are single-slot per jack, owned by RDC.** `setOnStringReceivedCallback()` overwrites. Calling it from game code breaks the handshake; use ESP-NOW for application messages.
+- **RemoteDeviceCoordinator (RDC) owns jack detection.** Each jack uses a `SerialFrameParser` and a `HelloLinkMachine`. A binary HELLO starts the connection. The peers exchange connection context over ESP-NOW. Use `getJackStatus()`, `getPeerMac()` and `getPeerDeviceType()` to inspect the link.
+- **Leave each jack’s byte callback installed.** Replacing it interrupts HELLO processing. Send application messages over ESP-NOW.
 
 ### Contribution Workflow
 

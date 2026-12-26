@@ -71,16 +71,6 @@ void RemotePlayerManager::StartBroadcastingPlayerInfo(Player *playerInfo, unsign
     BroadcastPlayerInfo();
 }
 
-void RemotePlayerManager::SetRemotePlayerTTL(unsigned long ttl)
-{
-    remotePlayerTTL = ttl;
-}
-
-unsigned long RemotePlayerManager::GetRemotePlayerTTL()
-{
-    return remotePlayerTTL;
-}
-
 int RemotePlayerManager::ProcessPlayerInfoPkt(const uint8_t* srcMacAddr, const uint8_t *data, const size_t dataLen)
 {
     if(dataLen != sizeof(PlayerInfoPkt))
@@ -143,9 +133,4 @@ bool RemotePlayerManager::consumePacketReceived()
 int RemotePlayerManager::getLastRssi() const
 {
     return lastRssi;
-}
-
-int RemotePlayerManager::getRemotePlayerCount() const
-{
-    return static_cast<int>(remotePlayers.size());
 }

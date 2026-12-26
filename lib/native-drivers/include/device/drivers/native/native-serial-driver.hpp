@@ -91,8 +91,8 @@ public:
 
     void flush() override {
         // In native simulation, we intentionally do NOT clear the buffer here.
-        // This prevents data loss when state transitions call flushSerial() before
-        // the SerialCableBroker has a chance to transfer the data.
+        // Keep queued bytes available until SerialCableBroker transfers them,
+        // even if the caller flushes between simulation ticks.
         // The broker calls clearOutput() after successfully transferring data.
     }
 

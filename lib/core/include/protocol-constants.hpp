@@ -12,4 +12,3 @@ static_assert(static_cast<decltype(BAUDRATE)>(115200) == 115200,
 // Delimiters for SerialManager's string channel.
 constexpr char STRING_TERM = '\r';
 constexpr char STRING_START = '*';
-constexpr uint16_t TRANSMIT_QUEUE_MAX_SIZE = 1024;

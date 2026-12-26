@@ -235,13 +235,7 @@ unsigned long RemoteDeviceCoordinator::nowMs() {
 }
 
 HWSerialWrapper* RemoteDeviceCoordinator::jackWrapper(SerialIdentifier jack) const {
-    if (serialManager == nullptr) return nullptr;
-    switch (jack) {
-        case SerialIdentifier::OUTPUT_JACK: return serialManager->getOutputJack();
-        case SerialIdentifier::INPUT_JACK: return serialManager->getInputJack();
-        case SerialIdentifier::INPUT_JACK_SECONDARY: return serialManager->getSecondaryInputJack();
-        default: return nullptr;
-    }
+    return serialManager ? serialManager->getJack(jack) : nullptr;
 }
 
 void RemoteDeviceCoordinator::enableHelloConnectivity() {

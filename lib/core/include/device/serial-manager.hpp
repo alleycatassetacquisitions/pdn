@@ -62,41 +62,8 @@ public:
         return &head;
     }
 
-    bool commsAvailable(SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK) {
-        HWSerialWrapper* hw = getJack(jack);
-        return hw ? hw->available() > 0 : false;
-    }
-
-    int getSerialWriteQueueSize(SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK) {
-        HWSerialWrapper* hw = getJack(jack);
-        return hw ? TRANSMIT_QUEUE_MAX_SIZE - hw->availableForWrite() : 0;
-    }
-
-    void setOnStringReceivedCallback(const std::function<void(std::string)>& callback, SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK) {
-        HWSerialWrapper* hw = getJack(jack);
-        if (hw) hw->setStringCallback(callback);
-    }
-
-    void clearCallback(SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK) {
-        HWSerialWrapper* hw = getJack(jack);
-        if (hw) hw->setStringCallback(nullptr);
-    }
-
-    void clearCallbacks() {
-        if (outputJack) outputJack->setStringCallback(nullptr);
-        if (inputJack) inputJack->setStringCallback(nullptr);
-        if (inputJackSecondary) inputJackSecondary->setStringCallback(nullptr);
-    }
-
-    void flushSerial() {
-        if (outputJack) outputJack->flush();
-        if (inputJack) inputJack->flush();
-        if (inputJackSecondary) inputJackSecondary->flush();
-    }
-
     std::string getOutputHead() const { return outputHead; }
 
-private:
     HWSerialWrapper* getJack(SerialIdentifier jack) {
         switch (jack) {
             case SerialIdentifier::OUTPUT_JACK:          return outputJack;
@@ -106,6 +73,7 @@ private:
         }
     }
 
+private:
     std::string& getHead(SerialIdentifier jack) {
         switch (jack) {
             case SerialIdentifier::OUTPUT_JACK:          return outputHead;
