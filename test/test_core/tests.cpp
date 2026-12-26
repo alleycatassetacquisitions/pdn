@@ -32,6 +32,7 @@
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
 #include "quickdraw-match-codec-tests.hpp"
+#include "idle-animation-tests.hpp"
 #include "uuid-bytes-tests.hpp"
 
 #if defined(ARDUINO)
@@ -923,6 +924,18 @@ TEST_F(MatchManagerTestSuite, sendMatchIdRejectsUnknownPeer) {
     matchManagerSendMatchIdRejectsUnknownPeer(matchManager, player);
 }
 
+TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredUntilOpponentJackConnected) {
+    matchManagerSendMatchIdIgnoredUntilOpponentJackConnected(this);
+}
+
+TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredFromOtherJack) {
+    matchManagerSendMatchIdIgnoredFromOtherJack(this);
+}
+
+TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredFromNonPdnPeer) {
+    matchManagerSendMatchIdIgnoredFromNonPdnPeer(this);
+}
+
 TEST_F(MatchManagerTestSuite, gracePeriodPath) {
     matchManagerGracePeriodPath(matchManager, player);
 }
@@ -1446,6 +1459,10 @@ TEST_F(StateCleanupTests, matchReceivedResultDebouncesTransientDisconnect) {
 
 TEST_F(StateCleanupTests, countdownFreezesDisconnectDebounceDuringShootout) {
     countdownFreezesDisconnectDebounceDuringShootout(this);
+}
+
+TEST_F(StateCleanupTests, countdownDebounceStartsFreshEachTenure) {
+    countdownDebounceStartsFreshEachTenure(this);
 }
 
 TEST_F(StateCleanupTests, winAndLoseStopTheirAnimation) {
@@ -2139,6 +2156,15 @@ TEST_F(ShootoutManagerTests, winnerBroadcastsMatchResultAndAdvancesLocally) { wi
 TEST_F(ShootoutManagerTests, matchResultReceivedAdvancesLocalBracket) { matchResultReceivedAdvancesLocalBracket(this); }
 TEST_F(ShootoutManagerTests, resultBeforeTheFirstMatchStartsIsIgnored) {
     resultBeforeTheFirstMatchStartsIsIgnored(this);
+}
+TEST_F(ShootoutManagerTests, spectatorThatMissedMatchStartRecordsTheResultOnTheNextStart) {
+    spectatorThatMissedMatchStartRecordsTheResultOnTheNextStart(this);
+}
+TEST_F(ShootoutManagerTests, heldResultTheNextStartDoesNotProveIsDropped) {
+    heldResultTheNextStartDoesNotProveIsDropped(this);
+}
+TEST_F(ShootoutManagerTests, resultHeldBeforePlayStartsNeverCounts) {
+    resultHeldBeforePlayStartsNeverCounts(this);
 }
 TEST_F(ShootoutManagerTests, eachMatchGetsItsOwnResultRetry) { eachMatchGetsItsOwnResultRetry(this); }
 TEST_F(ShootoutManagerTests, staleResultDoesNotEndTheCurrentMatch) { staleResultDoesNotEndTheCurrentMatch(this); }

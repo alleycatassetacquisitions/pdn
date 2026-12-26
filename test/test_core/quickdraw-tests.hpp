@@ -18,6 +18,7 @@
 #include "utility-tests.hpp"
 #include "fake-firmware-store.hpp"
 #include "protocol-constants.hpp"
+#include "connect-state-callback-tests.hpp"
 
 using ::testing::_;
 using ::testing::Return;
@@ -26,8 +27,8 @@ using ::testing::SaveArg;
 using ::testing::NiceMock;
 using ::testing::DoAll;
 
-// Stubs a fixture's RDC to accept the conventional test MAC as a direct peer
-// so MatchManager's SEND_MATCH_ID gate passes. Called once per fixture SetUp.
+// Wires the fixture's fake RDC into MatchManager with the conventional test MAC on
+// both jacks. A test feeding SEND_MATCH_ID marks the sender with setConnectedPdn.
 inline void wireFixtureRdcForMatchManager(MockDevice& device, MatchManager* mm) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     device.fakeRemoteDeviceCoordinator.setPeerMac(SerialIdentifier::INPUT_JACK, dummyMac);
@@ -1095,8 +1096,10 @@ inline void resultHunterWinsWithFasterTime(MatchResultTests* suite) {
 inline void resultBountyWinsWithFasterTime(MatchResultTests* suite) {
     suite->player->setIsHunter(false);
     // Simulate hunter sending SEND_MATCH_ID; this bounty receives and creates the match.
-    // Use the fixture's stubbed RDC peer MAC so the SEND_MATCH_ID gate accepts it.
+    // Mark the hunter the Connected PDN on the input jack so the SEND_MATCH_ID gate accepts it.
     uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    suite->device.fakeRemoteDeviceCoordinator.setConnectedPdn(SerialIdentifier::INPUT_JACK,
+                                                              hunterMac);
     MatchCommand sendMatchCmd(hunterMac, MatchCmd::SEND_MATCH_ID, "test-match-id-000000000000000",
                               0, true);
     suite->matchManager->listenForMatchEvents(sendMatchCmd);
@@ -1732,6 +1735,32 @@ inline void countdownFreezesDisconnectDebounceDuringShootout(StateCleanupTests* 
     EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 
     suite->ctx.shootoutManager = nullptr;
+}
+
+// Soak seed 6002: a countdown that last exited with its jack disconnected left
+// the debounce window expired, and the next match (entered while the jack was
+// still CONNECTING after a lost context frame) abandoned on its first sample.
+// The spec abandons only after the jack stays disconnected past the debounce.
+inline void countdownDebounceStartsFreshEachTenure(StateCleanupTests* suite) {
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    MatchCountdown countdown(suite->ctx);
+
+    mountState(&countdown, &suite->device);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    suite->fakeClock->advance(600);
+    EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    dismountState(&countdown, &suite->device);
+
+    suite->fakeClock->advance(70000);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTING);
+    mountState(&countdown, &suite->device);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    suite->fakeClock->advance(501);
+    EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    dismountState(&countdown, &suite->device);
 }
 
 inline void receivedResultLeavesTheMatchAloneWhenDisconnected(StateCleanupTests* suite) {
