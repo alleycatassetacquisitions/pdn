@@ -12,7 +12,7 @@
 #include "device/drivers/esp32-s3/esp32-s3-tree-mesh-driver.hpp"
 #include "device/drivers/esp32-s3/esp-mqtt-client-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-sntp-driver.hpp"
-#ifdef RDN_REG_BOARD
+#ifdef LDN_BOARD
 #include "device/drivers/esp32-s3/pn532-spi-driver.hpp"
 #else
 #include "device/drivers/esp32-s3/w5500-ethernet-driver.hpp"
@@ -66,7 +66,7 @@ EspNowDriver* peerCommsDriver = nullptr;
 Esp32S3TreeMeshDriver* meshDriver = nullptr;
 EspMqttClientDriver* mqttDriver = nullptr;
 Esp32S3SntpDriver* timeSyncDriver = nullptr;
-#ifdef RDN_REG_BOARD
+#ifdef LDN_BOARD
 Pn532SpiDriver* nfcDriver = nullptr;
 #else
 W5500EthernetDriver* uplinkDriver = nullptr;
@@ -117,7 +117,7 @@ static void setup() {
     peerCommsDriver->setSharedRadio(true);
     meshDriver = new Esp32S3TreeMeshDriver(MESH_DRIVER_NAME, RDN_MESH_PASSWORD);
     mqttDriver = new EspMqttClientDriver(MQTT_CLIENT_DRIVER_NAME);
-#ifdef RDN_REG_BOARD
+#ifdef LDN_BOARD
     // No Ethernet and no screen: their pins are the NFC reader's and the jacks' here.
     nfcDriver =
     new Pn532SpiDriver(NFC_DRIVER_NAME, Pn532Pins{RDN_NFC_CLOCK_PIN, RDN_NFC_MISO_PIN,
@@ -140,7 +140,7 @@ static void setup() {
     {STORAGE_DRIVER_NAME, storageDriver},  {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
     {MESH_DRIVER_NAME, meshDriver},        {MQTT_CLIENT_DRIVER_NAME, mqttDriver},
     {TIME_SYNC_DRIVER_NAME, timeSyncDriver},
-#ifdef RDN_REG_BOARD
+#ifdef LDN_BOARD
     {NFC_DRIVER_NAME, nfcDriver},
 #else
     {UPLINK_DRIVER_NAME, uplinkDriver},    {DISPLAY_DRIVER_NAME, displayDriver},

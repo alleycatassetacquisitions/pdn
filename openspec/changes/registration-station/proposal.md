@@ -6,7 +6,7 @@ Status: flow and decisions set 2026-12-25. The server routes and the MQTT topics
 
 ## What Changes
 
-- **Station** (this repository, `esp32-s3_rdn_reg_*`): reads and writes bands, talks to the PDN in its jack, and reports to Mission Control over the RDN network.
+- **Station**, the Linking Data Node or LDN (this repository, `esp32-s3_ldn_*`): reads and writes bands, talks to the PDN in its jack, and reports to Mission Control over the RDN network.
 - **PDN** (this repository): tells a station whether it has a player, and accepts a player code from one as if it had been typed.
 - **Mission Control** (MissionControl-Recoded): owns the registration session and the operator's screens, and makes every server call.
 - **Server** (alleycat-rs): stores bands and links them to players.

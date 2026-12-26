@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#ifdef RDN_REG_BOARD
+#ifdef LDN_BOARD
 // --- Elechouse NFC Module V3 (PN532) on a reused PDN brain board ---
 // All four are on CN1, the old screen connector. CN1 carries no power: the
 // module takes 3.3 V and ground from the power board. Pin 1 is the end nearest

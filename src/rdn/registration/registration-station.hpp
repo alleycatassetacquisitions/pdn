@@ -11,7 +11,7 @@
 #include "registration/band-record.hpp"
 
 /**
- * The registration station's side of a registration: it tells Mission Control
+ * The registration station (Linking Data Node, LDN): it tells Mission Control
  * which band is on the reader, writes the player it is told to, reads that back
  * and reports how it went. Mission Control holds the session and makes every
  * decision; nothing here outlives a restart.

@@ -99,8 +99,8 @@ jobs:
     - name: Build RDN Release
       run: pio run -e esp32-s3_rdn_release
 
-    - name: Build RDN Registration Board Release
-      run: pio run -e esp32-s3_rdn_reg_release
+    - name: Build LDN Release
+      run: pio run -e esp32-s3_ldn_release
 
     - name: Build ESP32-S3 Debug
       run: pio run -e esp32-s3_pdn_debug
