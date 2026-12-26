@@ -15,6 +15,7 @@
 #include "uplink-interface.hpp"
 #include "mqtt-client-interface.hpp"
 #include "time-sync-interface.hpp"
+#include "nfc-interface.hpp"
 
 enum class DriverType {
     SCREEN = 0,
@@ -32,6 +33,7 @@ enum class DriverType {
     UPLINK = 12,
     MQTT_CLIENT = 13,
     TIME_SYNC = 14,
+    NFC = 15,
 };
 
 class DriverInterface {
@@ -172,4 +174,15 @@ public:
     ~TimeSyncDriverInterface() override = default;
     /** The TimeSyncInterface side, for Device::getPeripheral. */
     void* abstractSelf() override { return static_cast<TimeSyncInterface*>(this); }
+};
+
+class NfcDriverInterface : public DriverInterface, public NfcInterface {
+public:
+    /** Registers under `name`, as every driver does. */
+    explicit NfcDriverInterface(const std::string& name)
+        : DriverInterface(DriverType::NFC, name) {}
+    /** Lets a derived driver clean up through this base pointer. */
+    ~NfcDriverInterface() override = default;
+    /** The NfcInterface side, for Device::getPeripheral. */
+    void* abstractSelf() override { return static_cast<NfcInterface*>(this); }
 };

@@ -10,10 +10,14 @@
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
 #include "device/drivers/esp32-s3/esp-now-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-tree-mesh-driver.hpp"
-#include "device/drivers/esp32-s3/w5500-ethernet-driver.hpp"
 #include "device/drivers/esp32-s3/esp-mqtt-client-driver.hpp"
-#include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-sntp-driver.hpp"
+#ifdef RDN_REG_BOARD
+#include "device/drivers/esp32-s3/pn532-spi-driver.hpp"
+#else
+#include "device/drivers/esp32-s3/w5500-ethernet-driver.hpp"
+#include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
+#endif
 
 #include "rdn-constants.hpp"
 #include "utils/simple-timer.hpp"
@@ -60,10 +64,14 @@ Esp32S3Clock* clockDriver = nullptr;
 Esp32S3PrefsDriver* storageDriver = nullptr;
 EspNowDriver* peerCommsDriver = nullptr;
 Esp32S3TreeMeshDriver* meshDriver = nullptr;
-W5500EthernetDriver* uplinkDriver = nullptr;
 EspMqttClientDriver* mqttDriver = nullptr;
-SSD1309U8G2Driver* displayDriver = nullptr;
 Esp32S3SntpDriver* timeSyncDriver = nullptr;
+#ifdef RDN_REG_BOARD
+Pn532SpiDriver* nfcDriver = nullptr;
+#else
+W5500EthernetDriver* uplinkDriver = nullptr;
+SSD1309U8G2Driver* displayDriver = nullptr;
+#endif
 
 RDN* rdn = nullptr;
 
@@ -108,24 +116,35 @@ static void setup() {
     // The mesh driver owns the Wi-Fi interface; ESP-NOW rides it.
     peerCommsDriver->setSharedRadio(true);
     meshDriver = new Esp32S3TreeMeshDriver(MESH_DRIVER_NAME, RDN_MESH_PASSWORD);
+    mqttDriver = new EspMqttClientDriver(MQTT_CLIENT_DRIVER_NAME);
+#ifdef RDN_REG_BOARD
+    // No Ethernet and no screen: their pins are the NFC reader's and the jacks' here.
+    nfcDriver =
+    new Pn532SpiDriver(NFC_DRIVER_NAME, Pn532Pins{RDN_NFC_CLOCK_PIN, RDN_NFC_MISO_PIN,
+                                                  RDN_NFC_MOSI_PIN, RDN_NFC_CHIP_SELECT_PIN});
+#else
     uplinkDriver = new W5500EthernetDriver(
     UPLINK_DRIVER_NAME, W5500Pins{RDN_ETH_RESET_PIN, RDN_ETH_INTERRUPT_PIN, RDN_ETH_MOSI_PIN,
                                   RDN_ETH_MISO_PIN, RDN_ETH_CLOCK_PIN, RDN_ETH_CHIP_SELECT_PIN});
-    mqttDriver = new EspMqttClientDriver(MQTT_CLIENT_DRIVER_NAME);
     // The W5500 holds SPI2, so the panel gets SPI3. It is write-only: a node
     // with no panel wired starts and runs the same.
     displayDriver = new SSD1309U8G2Driver(
     DISPLAY_DRIVER_NAME, RDN_DISPLAY_CHIP_SELECT_PIN, RDN_DISPLAY_DC_PIN, RDN_DISPLAY_RESET_PIN,
     U8g2DisplayBus{RDN_DISPLAY_CLOCK_PIN, RDN_DISPLAY_MOSI_PIN, SPI3_HOST});
+#endif
 
     timeSyncDriver = new Esp32S3SntpDriver(TIME_SYNC_DRIVER_NAME);
 
     DriverConfig rdnConfig = {
     {LOGGER_DRIVER_NAME, loggerDriver},    {PLATFORM_CLOCK_DRIVER_NAME, clockDriver},
     {STORAGE_DRIVER_NAME, storageDriver},  {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
-    {MESH_DRIVER_NAME, meshDriver},        {UPLINK_DRIVER_NAME, uplinkDriver},
-    {MQTT_CLIENT_DRIVER_NAME, mqttDriver}, {DISPLAY_DRIVER_NAME, displayDriver},
+    {MESH_DRIVER_NAME, meshDriver},        {MQTT_CLIENT_DRIVER_NAME, mqttDriver},
     {TIME_SYNC_DRIVER_NAME, timeSyncDriver},
+#ifdef RDN_REG_BOARD
+    {NFC_DRIVER_NAME, nfcDriver},
+#else
+    {UPLINK_DRIVER_NAME, uplinkDriver},    {DISPLAY_DRIVER_NAME, displayDriver},
+#endif
     };
 
     RdnSettings settings;

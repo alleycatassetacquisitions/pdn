@@ -42,6 +42,7 @@
 #include "rdn-record-tests.hpp"
 #include "rdn-status-report-tests.hpp"
 #include "rdn-status-screen-tests.hpp"
+#include "pn532-frame-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -2308,6 +2309,14 @@ TEST(RdnStatusScreen, redrawsAcrossTheClockWrapping) {
     rdnStatusScreenRedrawsAcrossTheClockWrapping();
 }
 TEST(RdnStatusScreen, doesNothingWithoutADisplay) { rdnStatusScreenDoesNothingWithoutADisplay(); }
+
+TEST(Pn532Frame, encodesACommand) { pn532EncodesACommand(); }
+TEST(Pn532Frame, decodesAReplyAndIgnoresWhatFollows) { pn532DecodesAReplyAndIgnoresWhatFollows(); }
+TEST(Pn532Frame, rejectsBadReplies) { pn532RejectsBadReplies(); }
+TEST(Pn532Frame, readsTheTagFromAScan) { pn532ReadsTheTagFromAScan(); }
+TEST(NfcInterface, classicDataBlocksLeaveOutKeysAndMakerBlock) {
+    nfcClassicDataBlocksLeaveOutKeysAndMakerBlock();
+}
 
 // ============================================
 // MAIN
