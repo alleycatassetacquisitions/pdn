@@ -17,7 +17,7 @@ station ──result──▶ Mission Control: "Registration complete"
 
 ## Band layout
 
-One 16-byte MIFARE Classic block: block 4, sector 1, factory key A. One block is one write, so the code and event tag cannot be written separately.
+One 16-byte MIFARE Classic block: block 124, the first of sector 31, factory key A. A 1K band has no sector 31, so bands must be 4K; a 1K reads as `band_unreadable`. One block is one write, so the code and event tag cannot be written separately.
 
 | Bytes | Field | Value |
 | --- | --- | --- |

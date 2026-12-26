@@ -19,8 +19,9 @@ struct BandRecord {
     static constexpr size_t EVENT_TAG_LENGTH = 6;
     using EventTag = std::array<uint8_t, EVENT_TAG_LENGTH>;
 
-    /** The block it lives in: the first of sector 1. */
-    static constexpr uint8_t BLOCK = 4;
+    /** The block it lives in: the first of sector 31, which only a 4K band has. */
+    static constexpr uint8_t BLOCK = 31 * 4;
+    static_assert(NfcInterface::isClassicDataBlock(BLOCK), "a band's keys must not be written");
 
     /** Four digits; empty for a band with no player. */
     std::string code;

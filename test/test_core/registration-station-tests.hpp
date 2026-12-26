@@ -180,7 +180,8 @@ inline void bandRecordRoundTripsAndRejectsDamage() {
         EXPECT_TRUE(BandRecord::decode(damaged).code.empty()) << "byte " << i;
     }
     EXPECT_TRUE(BandRecord::decode({}).code.empty()) << "a blank band";
-    // The layout is shared with every other reader of bands, so it is pinned.
+    // The place and layout are shared with every other reader of bands, so they are pinned.
+    EXPECT_EQ(static_cast<int>(BandRecord::BLOCK), 124) << "the first block of sector 31";
     const NfcInterface::PageData expected = {'A',  'C',  1,    '0',  '0',  '4',  '2', 0x11,
                                              0x11, 0x11, 0x11, 0x22, 0x22, 0x00};
     EXPECT_TRUE(std::equal(expected.begin(), expected.begin() + 14, block.begin()));
