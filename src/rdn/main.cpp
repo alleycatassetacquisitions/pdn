@@ -69,7 +69,7 @@ EspMqttClientDriver* mqttDriver = nullptr;
 Esp32S3SntpDriver* timeSyncDriver = nullptr;
 #ifdef LDN_BOARD
 Pn532SpiDriver* nfcDriver = nullptr;
-Esp32s3SerialOut* pdnJackDriver = nullptr;
+Esp32s3StationJack* pdnJackDriver = nullptr;
 #else
 W5500EthernetDriver* uplinkDriver = nullptr;
 SSD1309U8G2Driver* displayDriver = nullptr;
@@ -124,7 +124,9 @@ static void setup() {
     nfcDriver =
     new Pn532SpiDriver(NFC_DRIVER_NAME, Pn532Pins{RDN_NFC_CLOCK_PIN, RDN_NFC_MISO_PIN,
                                                   RDN_NFC_MOSI_PIN, RDN_NFC_CHIP_SELECT_PIN});
-    pdnJackDriver = new Esp32s3SerialOut(SERIAL_OUT_DRIVER_NAME, RDN_JACK_TX_PIN, RDN_JACK_RX_PIN);
+    pdnJackDriver = new Esp32s3StationJack(SERIAL_OUT_DRIVER_NAME,
+                                           {RDN_OUTPUT_JACK_TX_PIN, RDN_OUTPUT_JACK_RX_PIN},
+                                           {RDN_INPUT_JACK_TX_PIN, RDN_INPUT_JACK_RX_PIN});
 #else
     uplinkDriver = new W5500EthernetDriver(
     UPLINK_DRIVER_NAME, W5500Pins{RDN_ETH_RESET_PIN, RDN_ETH_INTERRUPT_PIN, RDN_ETH_MOSI_PIN,

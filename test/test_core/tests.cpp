@@ -2350,6 +2350,7 @@ TEST(StationPdn, reportsAPdnThatLeavesOrNeverAnswers) {
 TEST(StationPdn, pdnTakesACodeOnlyFromTheStationOnItsCable) {
     pdnTakesACodeOnlyFromTheStationOnItsCable();
 }
+TEST(StationPdn, findsAPdnOnAnyWiring) { stationFindsAPdnOnAnyWiring(); }
 TEST(StationPdn, pdnOpensNoLinkToAStation) { pdnOpensNoLinkToAStation(); }
 
 // ============================================

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <functional>
@@ -37,4 +38,11 @@ class HWSerialWrapper {
      * pump and are mutually exclusive per jack.
      */
     virtual void setByteCallback(const SerialByteCallback& callback) = 0;
+
+    /** How many ways this jack can be wired to its two lines; 1 for a fixed jack. */
+    virtual size_t wiringCount() const { return 1; }
+    /** Listens on one wiring, sending nothing. A fixed jack has nothing to change. */
+    virtual void listenOn(size_t /*wiring*/) {}
+    /** Starts sending on the wiring listened on. */
+    virtual void startSending() {}
 };

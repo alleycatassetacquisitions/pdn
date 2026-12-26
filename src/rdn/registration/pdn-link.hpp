@@ -12,7 +12,8 @@
 /**
  * The PDN in a registration station's jack. HELLO frames on the cable say which
  * PDN it is and tell the PDN that this is a station; the player code then goes
- * over ESP-NOW. Runs on the main loop.
+ * over ESP-NOW. While no PDN is there it listens on each of the jack's wirings in
+ * turn, and sends nothing until it hears one. Runs on the main loop.
  */
 class PdnLink {
 public:
@@ -34,6 +35,8 @@ public:
     static constexpr uint32_t HELLO_MS = 50;
     /** A PDN silent on the cable for this long is gone. It says HELLO every 20 ms. */
     static constexpr uint32_t PDN_SILENCE_MS = 300;
+    /** How long each wiring is listened on: several of a PDN's HELLOs. */
+    static constexpr uint32_t LISTEN_MS = 100;
     /** How often a PDN is asked while something is awaited from it, and otherwise. */
     static constexpr uint32_t ASK_MS = 200;
     static constexpr uint32_t WATCH_MS = 1000;
@@ -64,6 +67,7 @@ public:
 private:
     void onHello(const HelloPayload& hello);
     void onReply(const uint8_t* fromMac, const uint8_t* data, size_t length);
+    void listenOn(size_t nextWiring, uint32_t nowMs);
     void sayHello();
     void ask();
 
@@ -76,6 +80,8 @@ private:
     uint32_t heardAtMs = 0;
     uint32_t helloAtMs = 0;
     uint32_t askedAtMs = 0;
+    uint32_t listeningSinceMs = 0;
+    size_t wiring = 0;
     bool askNow = false;
     std::string offered;
 };

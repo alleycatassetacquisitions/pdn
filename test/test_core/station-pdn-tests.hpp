@@ -74,12 +74,40 @@ private:
     std::map<PktType, std::pair<PacketCallback, void*>> handlers;
 };
 
+/** A station's jack with four wirings, of which the cable makes one. */
+class StationJack : public NativeSerialDriver {
+public:
+    StationJack()
+        : NativeSerialDriver("station") {}
+    /** Both jacks, both ways round. */
+    size_t wiringCount() const override { return 4; }
+    /** Listens on one wiring without sending. */
+    void listenOn(size_t next) override {
+        wiring = next;
+        isSending = false;
+    }
+    /** Starts sending on it. */
+    void startSending() override { isSending = true; }
+    /** Notes a byte sent where no PDN has been heard. */
+    void print(char msg) override {
+        if (!isSending || wiring != cabled) ++strayBytes;
+        NativeSerialDriver::print(msg);
+    }
+    /** True while the station is on the wiring the cable makes. */
+    bool isOnCable() const { return wiring == cabled; }
+
+    size_t cabled = 0;
+    size_t wiring = 0;
+    bool isSending = false;
+    int strayBytes = 0;
+};
+
 /** A station with a band on it, and a PDN on its Pairing Code screen in its jack. */
 struct Rig {
     FakePlatformClock clock;
     Radio stationRadio{0x51};
     Radio pdnRadio{0x99};
-    NativeSerialDriver stationJack{"station"};
+    StationJack stationJack;
     NativeSerialDriver pdnJack{"pdn"};
     bool isPlugged = true;
 
@@ -141,7 +169,7 @@ struct Rig {
         for (uint32_t passed = 0; passed < milliseconds; passed += 10) {
             clock.advance(10);
             if (passed % 20 == 0) coordinator.emitHello();
-            if (isPlugged) {
+            if (isPlugged && stationJack.isOnCable()) {
                 pumpCable(stationJack, pdnJack);
                 pumpCable(pdnJack, stationJack);
             } else {
@@ -311,8 +339,29 @@ inline void pdnTakesACodeOnlyFromTheStationOnItsCable() {
     rig.run(1000);
     EXPECT_FALSE(hearFrom(rig.stationRadio.mac)) << "unplugged";
     rig.isPlugged = true;
-    rig.run(200);
+    rig.run(600);
     EXPECT_TRUE(hearFrom(rig.stationRadio.mac));
+}
+
+inline void stationFindsAPdnOnAnyWiring() {
+    using namespace StationPdnTest;
+    Rig rig;
+    for (const size_t cabled : {1, 2, 3, 0}) {
+        rig.isPlugged = false;
+        rig.run(1000);
+        ASSERT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_ABSENT);
+        EXPECT_FALSE(rig.stationJack.isSending) << "nobody to send to";
+        rig.stationJack.cabled = cabled;
+        rig.isPlugged = true;
+        rig.run(1000);
+        EXPECT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_NO_PLAYER) << cabled;
+        rig.run(2000);
+        EXPECT_EQ(rig.stationJack.wiring, cabled) << "it stays where the PDN is";
+    }
+    EXPECT_EQ(rig.stationJack.strayBytes, 0) << "it never drives a line before hearing a PDN there";
+    rig.apply("0042");
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
 }
 
 inline void pdnOpensNoLinkToAStation() {

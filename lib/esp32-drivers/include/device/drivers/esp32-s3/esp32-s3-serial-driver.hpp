@@ -11,6 +11,7 @@
 #include <driver/gpio.h>
 #include <driver/uart.h>
 #include <hal/uart_ll.h>
+#include <array>
 #include <string>
 
 /**
@@ -182,6 +183,26 @@ public:
         byteCallback = callback;
     }
 
+protected:
+    /**
+     * Moves the jack to other pins and drops what it had buffered. The old pins
+     * become inputs. With `sends` false the transmit pin is left an input too.
+     */
+    void moveTo(uint8_t newTxPin, uint8_t newRxPin, bool sends) {
+        gpio_reset_pin(static_cast<gpio_num_t>(txPin));
+        gpio_reset_pin(static_cast<gpio_num_t>(rxPin));
+        txPin = newTxPin;
+        rxPin = newRxPin;
+        gpio_reset_pin(static_cast<gpio_num_t>(txPin));
+        gpio_reset_pin(static_cast<gpio_num_t>(rxPin));
+        if (uart_set_pin(uartPort, sends ? txPin : UART_PIN_NO_CHANGE, rxPin, UART_PIN_NO_CHANGE,
+                         UART_PIN_NO_CHANGE) != ESP_OK) {
+            LOG_E(logTag, "uart_set_pin failed");
+        }
+        peeked = -1;
+        uart_flush_input(uartPort);
+    }
+
 private:
     int readByte(uint32_t timeoutMs) {
         uint8_t byte = 0;
@@ -226,6 +247,46 @@ public:
      */
     explicit Esp32s3SerialIn(const std::string& name, uint8_t txPin, uint8_t rxPin)
         : Esp32s3SerialJack(name, UART_NUM_2, "SERIAL2", txPin, rxPin) {}
+};
+
+/**
+ * A registration station's jacks, on UART1: either jack of a PDN brain board, with
+ * its two lines either way round. Which of a PDN's jacks the cable ends in decides
+ * which line the PDN sends on, and two devices must not drive the same one.
+ */
+class Esp32s3StationJack : public Esp32s3SerialJack {
+public:
+    /** The transmit and receive pins of one wiring. */
+    struct Wiring {
+        uint8_t txPin;
+        uint8_t rxPin;
+    };
+
+    /** Takes the pins of the two jacks; each is tried both ways round. */
+    Esp32s3StationJack(const std::string& name, Wiring outputJack, Wiring inputJack)
+        : Esp32s3SerialJack(name, UART_NUM_1, "STATION_JACK", outputJack.txPin, outputJack.rxPin)
+        , wirings{outputJack,
+                  {outputJack.rxPin, outputJack.txPin},
+                  inputJack,
+                  {inputJack.rxPin, inputJack.txPin}} {}
+
+    /** Both jacks, both ways round. */
+    size_t wiringCount() const override { return wirings.size(); }
+
+    /** Listens on one wiring; every other pin stays an input. */
+    void listenOn(size_t wiring) override {
+        current = wiring % wirings.size();
+        moveTo(wirings[current].txPin, wirings[current].rxPin, false);
+    }
+
+    /** Drives the transmit pin of the wiring listened on. */
+    void startSending() override {
+        moveTo(wirings[current].txPin, wirings[current].rxPin, true);
+    }
+
+private:
+    std::array<Wiring, 4> wirings;
+    size_t current = 0;
 };
 
 // Secondary input jack — uses UART1, the same peripheral as SerialOut, only one

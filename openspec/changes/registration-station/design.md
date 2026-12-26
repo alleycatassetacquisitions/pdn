@@ -92,7 +92,7 @@ For that to hold, a new player must never get a code from a past event. Today co
 
 ## Station and PDN
 
-The board's remaining jack is on the output pins (GPIO 38 and 39), so it goes to a PDN's input jack. The existing cable HELLO gives each side the other's radio address. The station sends it as `DeviceType::LDN`, and a PDN that hears one notes the station and opens no link to it, because a station takes no part in chains or matches. Two new ESP-NOW packets follow, accepted only from the device on the cable:
+Either jack of the board works, to either jack of a PDN. Which PDN jack the cable ends in decides which of the two lines the PDN sends on, so the station listens on each jack both ways round, 100 ms at a time, and sends nothing until it hears a PDN. The existing cable HELLO gives each side the other's radio address. The station sends it as `DeviceType::LDN`, and a PDN that hears one notes the station and opens no link to it, because a station takes no part in chains or matches. Two new ESP-NOW packets follow, accepted only from the device on the cable:
 
 | Packet | Direction | Carries |
 | --- | --- | --- |

@@ -18,6 +18,7 @@ PdnLink::PdnLink(HWSerialWrapper* jack, PeerCommsInterface* peerComms)
         static_cast<PdnLink*>(self)->onReply(source, data, length);
     },
     this);
+    jack->listenOn(wiring);
 }
 
 PdnLink::~PdnLink() {
@@ -33,12 +34,19 @@ void PdnLink::loop(uint32_t nowMs) {
         LOG_I(TAG, "PDN unplugged");
         present = false;
         pdn = {};
+        // It most likely comes back the same way.
+        listenOn(wiring, nowMs);
+    }
+    if (!present) {
+        if (nowMs - listeningSinceMs >= LISTEN_MS && jack->wiringCount() > 1) {
+            listenOn((wiring + 1) % jack->wiringCount(), nowMs);
+        }
+        return;
     }
     if (nowMs - helloAtMs >= HELLO_MS) {
         helloAtMs = nowMs;
         sayHello();
     }
-    if (!present) return;
     const uint32_t interval = offered.empty() && pdn.isKnown ? WATCH_MS : ASK_MS;
     if (askNow || nowMs - askedAtMs >= interval) {
         askNow = false;
@@ -62,8 +70,9 @@ void PdnLink::onHello(const HelloPayload& hello) {
     std::memcpy(pdn.mac.data(), hello.source, pdn.mac.size());
     present = true;
     askNow = true;
-    LOG_I(TAG, "PDN %02x:%02x:%02x:%02x:%02x:%02x plugged in", pdn.mac[0], pdn.mac[1], pdn.mac[2],
-          pdn.mac[3], pdn.mac[4], pdn.mac[5]);
+    jack->startSending();
+    LOG_I(TAG, "PDN %02x:%02x:%02x:%02x:%02x:%02x plugged in, wiring %u", pdn.mac[0], pdn.mac[1],
+          pdn.mac[2], pdn.mac[3], pdn.mac[4], pdn.mac[5], static_cast<unsigned>(wiring));
 }
 
 void PdnLink::onReply(const uint8_t* fromMac, const uint8_t* data, size_t length) {
@@ -88,6 +97,13 @@ void PdnLink::onReply(const uint8_t* fromMac, const uint8_t* data, size_t length
             pdn.code.clear();
             break;
     }
+}
+
+void PdnLink::listenOn(size_t nextWiring, uint32_t nowMs) {
+    wiring = nextWiring;
+    listeningSinceMs = nowMs;
+    parser.requestReset();
+    jack->listenOn(wiring);
 }
 
 void PdnLink::sayHello() {
