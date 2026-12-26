@@ -65,7 +65,7 @@ public:
 
     /** Returns defaultValue for an absent key and nullopt for a storage error. */
     std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
-                      uint32_t defaultValue) override {
+                                     uint32_t defaultValue) override {
         requireRegisteredNamespace(ns);
         auto it = uintStorage.find(compositeKey(ns, key));
         return it != uintStorage.end() ? it->second : defaultValue;

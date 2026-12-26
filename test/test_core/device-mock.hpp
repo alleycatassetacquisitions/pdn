@@ -223,7 +223,8 @@ public:
     MOCK_METHOD(void, end, (), (override));
     MOCK_METHOD(uint8_t, readUChar, (const std::string&, const std::string&, uint8_t), (override));
     MOCK_METHOD(size_t, writeUChar, (const std::string&, const std::string&, uint8_t), (override));
-    MOCK_METHOD(std::optional<uint32_t>, readUInt, (const std::string&, const std::string&, uint32_t), (override));
+    MOCK_METHOD(std::optional<uint32_t>, readUInt,
+                (const std::string&, const std::string&, uint32_t), (override));
     MOCK_METHOD(size_t, writeUInt, (const std::string&, const std::string&, uint32_t), (override));
     MOCK_METHOD(size_t, writeBytes,
                 (const std::string&, const std::string&, const uint8_t*, size_t), (override));

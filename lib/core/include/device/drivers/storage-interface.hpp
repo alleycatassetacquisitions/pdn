@@ -21,7 +21,7 @@ public:
     virtual size_t writeUChar(const std::string& ns, const std::string& key, uint8_t value) = 0;
     /** Returns defaultValue for an absent key and nullopt for a storage error. */
     virtual std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
-                              uint32_t defaultValue) = 0;
+                                             uint32_t defaultValue) = 0;
     /** Stores a 32-bit unsigned integer under `ns`. */
     virtual size_t writeUInt(const std::string& ns, const std::string& key, uint32_t value) = 0;
     /** Stores `length` raw bytes under `ns`; returns `length` on success or 0 on failure. */

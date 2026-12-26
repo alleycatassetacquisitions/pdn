@@ -316,8 +316,7 @@ private:
      * changing the phase, so a result for another match never ends the one in
      * progress.
      */
-    void applyMatchResult(const uint8_t* loser,
-                          bool endsCurrentMatch = true);
+    void applyMatchResult(const uint8_t* loser, bool endsCurrentMatch = true);
     std::vector<uint8_t> buildMatchResultPacket(const uint8_t* winner,
                                                 const uint8_t* loser,
                                                 uint8_t matchIndex) const;

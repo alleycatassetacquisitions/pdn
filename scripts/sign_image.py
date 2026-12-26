@@ -20,6 +20,8 @@ def _signs_apps(env):
 def _key(env):
     key = os.environ.get("FIRMWARE_SIGNING_KEY")
     if key:
+        if env["PIOENV"] == "esp32-s3_pdn_test":
+            raise RuntimeError("Unset FIRMWARE_SIGNING_KEY for test firmware. Use the development key only.")
         return key
     if not os.path.isfile(MACHINE_KEY):
         os.makedirs(os.path.dirname(MACHINE_KEY), exist_ok=True)

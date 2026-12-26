@@ -724,8 +724,7 @@ bool ShootoutManager::isEliminated(const uint8_t* mac) const {
     return containsMac(eliminated, mac);
 }
 
-void ShootoutManager::applyMatchResult(const uint8_t* loser,
-                                       bool endsCurrentMatch) {
+void ShootoutManager::applyMatchResult(const uint8_t* loser, bool endsCurrentMatch) {
     if (!isEliminated(loser)) {
         std::array<uint8_t, 6> mac;
         memcpy(mac.data(), loser, 6);

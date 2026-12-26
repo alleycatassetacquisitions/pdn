@@ -72,7 +72,8 @@ public:
 
     /** Primes a match from an incoming SEND_MATCH_ID and replies with MATCH_ID_ACK. */
     void receiveMatch(const char* matchId, const UUIDBytes& opponentPlayerId,
-                      const UUIDBytes& opponentTeamId, bool opponentIsHunter, const uint8_t* opponentMac);
+                      const UUIDBytes& opponentTeamId, bool opponentIsHunter,
+                      const uint8_t* opponentMac);
 
     /**
      * Shootout mode: primes a match without the SEND_MATCH_ID handshake. Both
