@@ -1,0 +1,29 @@
+## 1. Agree
+
+- [x] 1.1 Answer the open questions in `design.md`
+- [ ] 1.2 Agree the routes with the server's owners and the topics with Mission Control's
+
+## 2. Station, BAND ONLY
+
+- [x] 2.1 Reader, wiring and band read and write
+- [x] 2.2 Band layout codec and native tests
+- [x] 2.3 Messages, topics and the station's scan, apply and result, with native tests
+- [ ] 2.4 Bench: a real band through a real broker
+
+## 3. Server
+
+- [ ] 3.1 Bands table, link log and indexes
+- [ ] 3.2 The four routes, `request_id` included
+- [ ] 3.3 Reserve past events' codes; bring a returning player into this event with their code
+
+## 4. Mission Control
+
+- [ ] 4.1 Band proxy routes in Master Control Server
+- [ ] 4.2 Station binding, saved sessions and the step 3 to 6 logic
+- [ ] 4.3 Panel: mode, live station status, older-band prompt, new-player form with side, assign to new or existing player
+
+## 5. PDN + BAND
+
+- [ ] 5.1 Station: output jack and cable handshake
+- [ ] 5.2 PDN: `kStationQuery` and `kPdnPlayerState`, native tests
+- [ ] 5.3 Bench: unplug and lift at every step, server down, Mission Control down

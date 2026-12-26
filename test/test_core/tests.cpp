@@ -43,6 +43,7 @@
 #include "rdn-status-report-tests.hpp"
 #include "rdn-status-screen-tests.hpp"
 #include "pn532-frame-tests.hpp"
+#include "registration-station-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -2316,6 +2317,27 @@ TEST(Pn532Frame, rejectsBadReplies) { pn532RejectsBadReplies(); }
 TEST(Pn532Frame, readsTheTagFromAScan) { pn532ReadsTheTagFromAScan(); }
 TEST(NfcInterface, classicDataBlocksLeaveOutKeysAndMakerBlock) {
     nfcClassicDataBlocksLeaveOutKeysAndMakerBlock();
+}
+
+TEST(BandRecord, roundTripsAndRejectsDamage) { bandRecordRoundTripsAndRejectsDamage(); }
+TEST(RegistrationStation, reportsABandAndItsRemoval) { registrationReportsABandAndItsRemoval(); }
+TEST(RegistrationStation, tellsAnUnreadableBandFromABlankOne) {
+    registrationTellsAnUnreadableBandFromABlankOne();
+}
+TEST(RegistrationStation, writesThePlayerAndReadsItBack) {
+    registrationWritesThePlayerAndReadsItBack();
+}
+TEST(RegistrationStation, retriesAWriteThenGivesUp) { registrationRetriesAWriteThenGivesUp(); }
+TEST(RegistrationStation, neverWritesToAnotherBand) { registrationNeverWritesToAnotherBand(); }
+TEST(RegistrationStation, noticesABandSwappedDuringARead) {
+    registrationNoticesABandSwappedDuringARead();
+}
+TEST(RegistrationStation, keepsWorkingThroughALateApply) {
+    registrationKeepsWorkingThroughALateApply();
+}
+TEST(RegistrationStation, refusesWhatItCannotWrite) { registrationRefusesWhatItCannotWrite(); }
+TEST(RegistrationStation, catchesUpAfterTheBrokerDrops) {
+    registrationCatchesUpAfterTheBrokerDrops();
 }
 
 // ============================================

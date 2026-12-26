@@ -1,0 +1,12 @@
+# Nanopb field options for the registration messages.
+# Every variable-length field is bounded, so each message is a plain struct with
+# no callbacks and its encoded size is a compile-time constant.
+
+alleycat.rdn.BandScan.band_id                 max_size:10    # the longest ISO 14443A UID
+alleycat.rdn.BandScan.band_code               max_length:4
+alleycat.rdn.BandScan.band_event_tag          max_size:6
+alleycat.rdn.BandScan.pdn_mac                 max_size:6
+alleycat.rdn.BandScan.pdn_code                max_length:4
+alleycat.rdn.RegistrationApply.player_code    max_length:4
+alleycat.rdn.RegistrationResult.band_id       max_size:10
+alleycat.rdn.RegistrationResult.player_code   max_length:4

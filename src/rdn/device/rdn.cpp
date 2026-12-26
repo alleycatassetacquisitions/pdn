@@ -45,6 +45,7 @@ RDN::RDN(DriverConfig& driverConfig, const RdnSettings& settings)
 RDN::~RDN() {
     // The forwarder first: it holds packet handlers that point into it.
     delete recordForwarder;
+    delete registrationStation;
     delete uplinkApp;
 }
 
@@ -97,6 +98,15 @@ int RDN::begin() {
     forwarding.isOnline = [this]() { return uplinkApp->isOnline(); };
     recordForwarder = new RecordForwarder(forwarding);
     recordForwarder->begin();
+    if (getNfc() != nullptr) {
+        RegistrationStation::Config registration;
+        registration.nfc = getNfc();
+        registration.mqtt = uplink.mqtt;
+        registration.node = &configKeeper;
+        registration.nodeId = nodeId;
+        registration.bootCount = settings.bootCount;
+        registrationStation = new RegistrationStation(registration);
+    }
     lastPassAtMs = clockMs();
     begun = true;
     return 1;
@@ -109,6 +119,7 @@ void RDN::loop() {
     if (now - lastPassAtMs > longestPassMs) longestPassMs = now - lastPassAtMs;
     lastPassAtMs = now;
     uplinkApp->onStateLoop(this);
+    if (registrationStation != nullptr) registrationStation->loop(now);
 
     // A new route is a new path to the time server: ask over it now, not at
     // the client's next interval.
@@ -199,10 +210,14 @@ void RDN::onBrokerMessage(const std::string& topic, const std::string& payload, 
     }
 }
 
-void RDN::onCommand(std::string_view action, const std::string&) {
+void RDN::onCommand(std::string_view action, const std::string& payload) {
     // The freeze and the pin are settings, so they arrive in the node's config.
     if (action == "reboot") {
         LOG_W(TAG, "reboot commanded");
         if (settings.restart) settings.restart();
+    } else if (action == RdnTopics::REGISTRATION_ACTION && registrationStation != nullptr) {
+        if (!registrationStation->receive(payload)) {
+            LOG_W(TAG, "ignored a malformed registration command");
+        }
     }
 }

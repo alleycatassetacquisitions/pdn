@@ -39,6 +39,15 @@ std::string registryAll();
 /** Where this node forwards a record frame: kind is `match` or `crash`. */
 std::string record(uint8_t nodeId, std::string_view kind);
 
+/** Where a registration station reports the band on its reader. */
+std::string registrationScan(uint8_t nodeId);
+
+/** Where a registration station reports how an apply went. */
+std::string registrationResult(uint8_t nodeId);
+
+/** The command action that carries a RegistrationApply. */
+inline constexpr char REGISTRATION_ACTION[] = "registration";
+
 /** What an inbound topic is to this node. */
 enum class Kind : uint8_t { OTHER, COMMAND, CONFIG, REGISTRY };
 

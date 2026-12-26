@@ -32,6 +32,14 @@ std::string record(uint8_t nodeId, std::string_view kind) {
     return std::string(ROOT) + "/record/" + idSegment(nodeId) + "/" + std::string(kind);
 }
 
+std::string registrationScan(uint8_t nodeId) {
+    return std::string(ROOT) + "/registration/" + idSegment(nodeId) + "/scan";
+}
+
+std::string registrationResult(uint8_t nodeId) {
+    return std::string(ROOT) + "/registration/" + idSegment(nodeId) + "/result";
+}
+
 Inbound classify(std::string_view topic, uint8_t nodeId) {
     const auto after = [&](const std::string& prefix) -> std::string_view {
         if (topic.size() > prefix.size() && topic.substr(0, prefix.size()) == prefix) {

@@ -9,6 +9,7 @@
 #include "device/rdn-config.hpp"
 #include "records/pdn-registry.hpp"
 #include "records/record-forwarder.hpp"
+#include "registration/registration-station.hpp"
 #include "ui/status-screen.hpp"
 
 struct RdnSettings {
@@ -85,6 +86,9 @@ public:
         return getPeripheral<TimeSyncInterface>(TIME_SYNC_DRIVER_NAME);
     }
 
+    /** The NFC reader; null on a node that is not a registration station. */
+    NfcInterface* getNfc() { return getPeripheral<NfcInterface>(NFC_DRIVER_NAME); }
+
     /** Shared backhaul state: what the app reads and writes, what the status report carries. */
     BackhaulContext* getBackhaul() { return &backhaul; }
 
@@ -107,6 +111,8 @@ private:
     PdnRegistry registry;
     RdnConfigKeeper configKeeper;
     RecordForwarder* recordForwarder = nullptr;
+    /** Null on a node with no NFC reader. */
+    RegistrationStation* registrationStation = nullptr;
     StatusScreen statusScreen;
     bool begun = false;
     /** Longest gap between two main-loop passes since the status report last read it. */
