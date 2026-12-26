@@ -32,6 +32,7 @@
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
 #include "quickdraw-match-codec-tests.hpp"
+#include "idle-animation-tests.hpp"
 #include "uuid-bytes-tests.hpp"
 
 #if defined(ARDUINO)
@@ -1446,6 +1447,10 @@ TEST_F(StateCleanupTests, matchReceivedResultDebouncesTransientDisconnect) {
 
 TEST_F(StateCleanupTests, countdownFreezesDisconnectDebounceDuringShootout) {
     countdownFreezesDisconnectDebounceDuringShootout(this);
+}
+
+TEST_F(StateCleanupTests, countdownDebounceStartsFreshEachTenure) {
+    countdownDebounceStartsFreshEachTenure(this);
 }
 
 TEST_F(StateCleanupTests, winAndLoseStopTheirAnimation) {
