@@ -573,8 +573,7 @@ protected:
                     break;
                 }
                 case ShootoutCmd::MATCH_START:
-                    if (payloadLen >= 13)
-                        m->onMatchStartReceived(fromMac, payload, payload + 6, payload[12], seqId);
+                    m->onMatchStartFrame(fromMac, payload, payloadLen, seqId);
                     break;
                 case ShootoutCmd::MATCH_RESULT:
                     if (payloadLen >= 13)
@@ -893,7 +892,7 @@ inline void shootoutFourDeviceFullTournament(PosseMultiDeviceFixture* suite) {
         if (playerIdx < 0) break;
         // Have this player report a win. The other flow (opponent wins) is
         // symmetric; picking one side keeps the test deterministic.
-        suite->node(playerIdx).shootout->reportLocalWin();
+        suite->node(playerIdx).shootout->finishLocalMatch(true);
         suite->deliverAllPackets();
         suite->syncAll();
         suite->deliverAllPackets();
@@ -974,7 +973,7 @@ inline void shootoutEightDeviceFullTournament(PosseMultiDeviceFixture* suite) {
             }
         }
         if (playerIdx < 0) break;
-        suite->node(playerIdx).shootout->reportLocalWin();
+        suite->node(playerIdx).shootout->finishLocalMatch(true);
         suite->deliverAllPackets();
         suite->syncAll();
         suite->deliverAllPackets();
@@ -1044,7 +1043,7 @@ inline void shootoutFourDeviceTwoTournamentsBackToBack(PosseMultiDeviceFixture* 
                 }
             }
             if (playerIdx < 0) break;
-            suite->node(playerIdx).shootout->reportLocalWin();
+            suite->node(playerIdx).shootout->finishLocalMatch(true);
             suite->deliverAllPackets();
             suite->syncAll();
             suite->deliverAllPackets();

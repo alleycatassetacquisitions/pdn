@@ -189,9 +189,9 @@ ShootoutApp::ShootoutApp(const GameContext& context)
 
 void ShootoutApp::populateStateMap() {
     ShootoutProposal* proposal = new ShootoutProposal(context);
-    ShootoutBracketReveal* bracketReveal = new ShootoutBracketReveal(context);
+    ShootoutBracketReveal* bracketReveal = new ShootoutBracketReveal();
     ShootoutSpectator* spectator = new ShootoutSpectator(context);
-    ShootoutEliminated* eliminated = new ShootoutEliminated(context);
+    ShootoutEliminated* eliminated = new ShootoutEliminated();
     ShootoutFinalStandings* finalStandings = new ShootoutFinalStandings(context);
     ShootoutAborted* aborted = new ShootoutAborted(context);
 
@@ -202,25 +202,29 @@ void ShootoutApp::populateStateMap() {
         bracketReveal);
     proposal->addTransition(phaseIsAborted, aborted);
 
-    bracketReveal->addAppTransition(
-    [bracketReveal]() { return bracketReveal->transitionToMatchCountdown(); },
-    StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
+    ShootoutManager* manager = context.shootoutManager;
+    const auto play = [manager]() { return manager && manager->shouldPlay(); };
+    const auto ended = [manager]() {
+        return manager && manager->getPhase() == ShootoutManager::Phase::ENDED;
+    };
+    bracketReveal->addAppTransition(play, StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
     bracketReveal->addTransition(
-        [bracketReveal]() { return bracketReveal->transitionToSpectator(); },
-        spectator);
+    [manager]() {
+        return manager && (manager->getPhase() == ShootoutManager::Phase::MATCH_IN_PROGRESS ||
+                           manager->getPhase() == ShootoutManager::Phase::BETWEEN_MATCHES);
+    },
+    spectator);
     bracketReveal->addTransition(phaseIsAborted, aborted);
+    bracketReveal->addTransition(ended, finalStandings);
 
-    spectator->addAppTransition([spectator]() { return spectator->transitionToMatchCountdown(); },
-                                StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
-    spectator->addTransition(
-        [spectator]() { return spectator->transitionToFinalStandings(); },
-        finalStandings);
+    spectator->addAppTransition(play, StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
+    spectator->addTransition(ended, finalStandings);
     spectator->addTransition(phaseIsAborted, aborted);
 
-    eliminated->addTransition(
-        [eliminated]() { return eliminated->transitionToFinalStandings(); },
-        finalStandings);
+    eliminated->addTransition(ended, finalStandings);
     eliminated->addTransition(phaseIsAborted, aborted);
+    eliminated->addAppTransition(play, StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
+    eliminated->addTransition([manager]() { return manager && manager->shouldWatch(); }, spectator);
 
     // Cable-event reset after TOURNAMENT_END: when the physical ring opens,
     // route through Sleep so the cooldown period elapses before the next

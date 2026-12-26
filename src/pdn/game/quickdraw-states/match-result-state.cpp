@@ -36,6 +36,7 @@ void MatchResult::onStateMounted(PDN* pdn) {
 
     pdn->getHaptics()->setIntensity(0);
 
+    if (shootoutManager) shootoutManager->finishLocalMatch(wonBattle);
     matchManager->finalizeMatch();
 
     pdn->getDisplay()->invalidateScreen()->render();
@@ -76,9 +77,7 @@ bool MatchResult::transitionToLose() {
 
 bool MatchResult::transitionToShootoutSpectator() {
     if (!shootoutManager || !shootoutManager->active()) return false;
-    if (!wonBattle) return false;
-    shootoutManager->reportLocalWin();
-    return true;
+    return wonBattle;
 }
 
 bool MatchResult::transitionToShootoutEliminated() {

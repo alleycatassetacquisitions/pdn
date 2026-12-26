@@ -111,17 +111,24 @@ public:
                            const std::vector<std::array<uint8_t, 6>>& offeredBracket,
                            uint8_t seqId);
     /**
-     * Inbound MATCH_START. Admitted on `fromMac` being our coordinator, which
-     * is the authority BRACKET propagated; the player pair is game content and
-     * cannot answer whether a broadcast frame is ours.
+     * Only the coordinator named by BRACKET may start matches.
      */
+    void onMatchStartFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                           uint8_t seqId);
+    /** Apply a decoded start with one elimination bit per original bracket entry. */
     void onMatchStartReceived(const uint8_t* fromMac, const uint8_t* playerA,
-                              const uint8_t* playerB, uint8_t matchIndex, uint8_t seqId);
+                              const uint8_t* playerB, uint8_t matchIndex, uint8_t seqId,
+                              uint64_t snapshot);
     /** True when this device is one of the two players in the current match. */
     bool isInCurrentMatch() const;
     std::array<uint8_t, 6> getOpponentMac() const;
 
-    void reportLocalWin();
+    /** Check the mounted draw ID when a MatchManager is attached. */
+    void finishLocalMatch(bool won);
+    /** A local forfeit must wait for a newer start before returning to play. */
+    bool shouldPlay() const;
+    /** A newer snapshot may restore a player who is waiting out this pairing. */
+    bool shouldWatch() const;
     /** An ack for one of this manager's fan-outs, named by the seqId it answers. */
     void onCommandAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
@@ -194,9 +201,7 @@ public:
     // holding the start, with no timeout of its own to resolve it.
     static_assert(kBracketRevealMs > Resender::RETRANSMIT_SPAN_MS,
                   "the bracket-ack gate would hold the tournament with no timeout");
-    // Packet-validation clamp on an inbound BRACKET's member count. A ring can
-    // hold as many devices as the chain does, so it tracks MAX_CHAIN_MEMBERS;
-    // one ESP-NOW v2 frame carries that bracket several times over.
+    // One snapshot bit per bracket member, including the ring head.
     static constexpr uint8_t MAX_BRACKET_SIZE = MAX_CHAIN_MEMBERS;
 
 private:
@@ -256,13 +261,10 @@ private:
     const uint8_t* ringHead() const;
     std::vector<std::array<uint8_t, 6>> buildRingMemberSet() const;
     void sendLocalConfirm();
-    bool allMembersConfirmed() const;
-    /**
-     * Overload for a roster the caller already has, so a tick that asks several
-     * questions of it rebuilds it once.
-     */
-    bool allMembersConfirmed(const std::vector<std::array<uint8_t, 6>>& members) const;
-    void advanceToBracketReveal();
+    /** Draw from one confirmed roster, or notify waiting peers if the ring outgrew it. */
+    void tryDrawBracket(const std::vector<std::array<uint8_t, 6>>& members);
+    /** Own the recipients across resetToIdle, which clears all rosters. */
+    void abortTo(const std::vector<std::array<uint8_t, 6>>& roster);
     void generateBracket();
 
     std::vector<std::array<uint8_t, 6>> bracket;
@@ -316,8 +318,10 @@ private:
     void sendMatchStartToPeers();
     std::vector<uint8_t> buildMatchStartPacket() const;
 
-    std::vector<std::array<uint8_t, 6>> eliminated;
-    bool reportedLocalWin = false;
+    static_assert(MAX_BRACKET_SIZE <= 64, "Widen the shootout snapshot");
+    uint64_t eliminated = 0;
+    uint64_t memberBit(const uint8_t* mac) const;
+    int finishedLocalIndex = -1;
     // The match whose result this device has already re-sent once, or -1. Keyed
     // on the match rather than a flag, so only a tournament reset clears it: a
     // later match names a different index and gets its own attempt. A device flag
@@ -326,13 +330,7 @@ private:
     uint8_t lastMatchResultSeqId = 0;
     void sendMatchResultToPeers(const uint8_t* winner, const uint8_t* loser,
                                 uint8_t matchIndex);
-    /**
-     * Applies an elimination. `endsCurrentMatch` false records it without
-     * leaving MATCH_IN_PROGRESS — a late result for an older match must not pull
-     * this device out of the one it is fighting now.
-     */
-    void applyMatchResult(const uint8_t* winner, const uint8_t* loser,
-                          bool endsCurrentMatch = true);
+    void applyMatchResult(uint64_t loserBit, bool endsCurrentMatch);
     std::vector<uint8_t> buildMatchResultPacket(const uint8_t* winner,
                                                 const uint8_t* loser,
                                                 uint8_t matchIndex) const;

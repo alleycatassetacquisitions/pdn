@@ -235,9 +235,7 @@ void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t*
             break;
         }
         case ShootoutCmd::MATCH_START:
-            if (payloadLen >= 13)
-                shootoutManager->onMatchStartReceived(fromMac, payload, payload + 6,
-                                                      payload[12], seqId);
+            shootoutManager->onMatchStartFrame(fromMac, payload, payloadLen, seqId);
             break;
         case ShootoutCmd::MATCH_RESULT:
             if (payloadLen >= 13)
