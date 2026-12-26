@@ -106,14 +106,26 @@ bool RegistrationStation::receive(const std::string& payload) {
     // The broker may deliver one twice; the write under way answers both.
     if ((work == Work::WRITE || work == Work::WRITE_PDN) && message.scan_id == apply.scan_id &&
         std::strcmp(message.player_code, apply.player_code) == 0 &&
-        message.write_pdn == apply.write_pdn && message.player.size == apply.player.size &&
+        message.write_pdn == apply.write_pdn && message.clear_band == apply.clear_band &&
+        message.player.size == apply.player.size &&
         std::memcmp(message.player.bytes, apply.player.bytes, message.player.size) == 0) {
         return true;
     }
     // With no band an apply can still be for the PDN, which only loop() can give it to.
-    const bool hasTarget = band.uidLength != 0 || (message.write_pdn && config.nfc != nullptr);
+    const bool isPdnAlone = message.write_pdn && !message.clear_band && config.nfc != nullptr;
+    const bool hasTarget = band.uidLength != 0 || isPdnAlone;
     if (message.scan_id != scanId || !hasTarget) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
+    } else if (message.clear_band) {
+        if (message.player_code[0] != '\0' || message.write_pdn || message.player.size != 0) {
+            report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
+            return true;
+        }
+        if (config.pdn != nullptr) config.pdn->stopOffering();
+        apply = message;
+        wanted = {};
+        work = Work::WRITE;
+        tries = 0;
     } else if (!BandRecord::isCode(message.player_code) ||
                (message.write_pdn && message.player.size == 0)) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
@@ -138,7 +150,8 @@ void RegistrationStation::writeBand(uint32_t nowMs) {
     // Reading first both skips a write the band does not need and, on a retry,
     // finds one that landed although its answer was lost.
     NfcInterface::PageData block;
-    const NfcInterface::PageData target = wanted.encode();
+    const NfcInterface::PageData target =
+    apply.clear_band ? NfcInterface::PageData{} : wanted.encode();
     bool holds = config.nfc->readBlock(BandRecord::BLOCK, block) && block == target;
     // Reading can turn up another band, which must not get this player. No scan
     // starts between here and the write.
@@ -146,6 +159,8 @@ void RegistrationStation::writeBand(uint32_t nowMs) {
     if (!holds) {
         holds = config.nfc->writeBlock(BandRecord::BLOCK, target) &&
                 config.nfc->readBlock(BandRecord::BLOCK, block) && block == target;
+        // Another blank band would read back just like the one cleared.
+        if (!(config.nfc->getTag() == band)) return;
     }
     if (!holds) {
         triedAtMs = nowMs;

@@ -626,3 +626,23 @@ inline void pdnOpensNoLinkToAStation() {
     EXPECT_EQ(rig.coordinator.getChainRole(), ChainRole::STANDALONE);
     EXPECT_TRUE(rig.coordinator.isStationOnCable(rig.stationRadio.mac.data()));
 }
+
+inline void stationLeavesThePdnAloneWhenItClearsABand() {
+    using namespace StationPdnTest;
+    Rig rig;
+    rig.apply("0042");
+    alleycat_rdn_RegistrationApply message = alleycat_rdn_RegistrationApply_init_zero;
+    message.scan_id = rig.scan().scan_id;
+    message.clear_band = true;
+    std::array<uint8_t, 32> buffer{};
+    pb_ostream_t stream = pb_ostream_from_buffer(buffer.data(), buffer.size());
+    ASSERT_TRUE(pb_encode(&stream, alleycat_rdn_RegistrationApply_fields, &message));
+    // It takes the place of the write that asked for the PDN, which has not begun.
+    ASSERT_TRUE(rig.station.receive(
+    std::string(reinterpret_cast<const char*>(buffer.data()), stream.bytes_written)));
+    rig.run(3000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    EXPECT_STREQ(rig.result().player_code, "");
+    EXPECT_TRUE(rig.isPairing) << "the PDN was given nothing";
+    EXPECT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_NO_PLAYER);
+}

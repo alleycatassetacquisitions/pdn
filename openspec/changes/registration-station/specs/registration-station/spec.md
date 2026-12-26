@@ -44,6 +44,18 @@ The station SHALL write the player code and event tag in one block and read them
 - **WHEN** an apply for an earlier band arrives while the current one is being read or written
 - **THEN** it is refused, and the work on the current band goes on
 
+### Requirement: A band can be made blank
+
+The station SHALL clear the band on the reader when an apply for the current scan asks for it, with or without an event, and SHALL read it back blank before reporting success. A clear that also carries a player SHALL be refused.
+
+#### Scenario: A cleared band is used again
+- **WHEN** a registered band is cleared, lifted and placed again
+- **THEN** it is announced with no player code, and a new player can be written to it
+
+#### Scenario: Another band takes its place during a clear
+- **WHEN** a different band is found on the reader before the clear
+- **THEN** nothing is written to it, and the station reports the first band as removed
+
 ### Requirement: A PDN can be written without a band
 
 With no band on the reader, the station SHALL write the PDN alone when an apply for the current scan asks for the PDN, and SHALL refuse any other apply. It SHALL NOT write the reader.

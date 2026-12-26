@@ -2341,6 +2341,19 @@ TEST(RegistrationStation, refusesWhatItCannotWrite) { registrationRefusesWhatItC
 TEST(RegistrationStation, catchesUpAfterTheBrokerDrops) {
     registrationCatchesUpAfterTheBrokerDrops();
 }
+TEST(RegistrationStation, clearsABand) { registrationClearsABand(); }
+TEST(RegistrationStation, writesAPlayerToAClearedBand) {
+    registrationWritesAPlayerToAClearedBand();
+}
+TEST(RegistrationStation, neverClearsAnotherBand) { registrationNeverClearsAnotherBand(); }
+TEST(RegistrationStation, isNotFooledByABlankBandDuringAClear) {
+    registrationIsNotFooledByABlankBandDuringAClear();
+}
+TEST(RegistrationStation, retriesAClearThenGivesUp) { registrationRetriesAClearThenGivesUp(); }
+TEST(RegistrationStation, refusesAClearWithAPlayer) { registrationRefusesAClearWithAPlayer(); }
+TEST(StationPdn, leavesThePdnAloneWhenItClearsABand) {
+    stationLeavesThePdnAloneWhenItClearsABand();
+}
 TEST(StationPdn, givesThePdnItsPlayer) { stationGivesThePdnItsPlayer(); }
 TEST(StationPdn, finishesAPdnWhoseAnswerWasLost) { stationFinishesAPdnWhoseAnswerWasLost(); }
 TEST(StationPdn, leavesAPdnWithAPlayerAlone) { stationLeavesAPdnWithAPlayerAlone(); }

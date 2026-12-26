@@ -19,7 +19,8 @@
  * every decision; nothing here outlives a restart.
  *
  * An apply that asks for the PDN too writes the band first, then gives the PDN the
- * player. With no band on the reader it is for the PDN alone. While the PDN is being
+ * player. With no band on the reader it is for the PDN alone. One that clears the band
+ * makes its block blank, and never touches the PDN. While the PDN is being
  * given its player, a band lifted or placed is noticed only once that ends.
  *
  * Runs on the main loop. A band read or write holds it for tens of milliseconds.
@@ -86,7 +87,8 @@ private:
     bool unreadable = false;
     uint32_t scanId;
 
-    /** What the write under way puts on the band, and the apply that asked for it. */
+    /** What the write under way puts on the band, empty to clear it, and the apply that asked for
+     * it. */
     BandRecord wanted;
     alleycat_rdn_RegistrationApply apply = alleycat_rdn_RegistrationApply_init_zero;
 

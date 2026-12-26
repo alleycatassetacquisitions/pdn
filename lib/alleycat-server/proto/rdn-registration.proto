@@ -61,6 +61,10 @@ message RegistrationApply {
   // The player, for the PDN: the DevicePlayerResponse body the server gives for
   // GET /device/players/by-pin/{player_code}, byte for byte. Required with write_pdn.
   bytes player = 4;
+
+  // True to make the band blank. player_code, write_pdn and player are then unset,
+  // and no event is needed.
+  bool clear_band = 5;
 }
 
 // Station to Mission Control, on mc/ldn/registration/{node}/result: how an
@@ -75,7 +79,7 @@ message RegistrationResult {
     OUTCOME_PDN_REMOVED = 4;        // no PDN there; a band, if band_id names one, is written
     OUTCOME_PDN_WRITE_FAILED = 5;   // not confirmed; a band, if band_id names one, is written
     OUTCOME_NO_EVENT = 6;           // the station has no event set; nothing written
-    OUTCOME_BAD_REQUEST = 7;        // not four digits, or write_pdn with no player; nothing written
+    OUTCOME_BAD_REQUEST = 7;        // not four digits, write_pdn with no player, or clear_band with either; nothing written
   }
 
   uint32 scan_id = 1;

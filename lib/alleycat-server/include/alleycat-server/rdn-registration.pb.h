@@ -25,7 +25,7 @@ typedef enum _alleycat_rdn_RegistrationResult_Outcome {
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED = 4, /* no PDN there; a band, if band_id names one, is written */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED = 5, /* not confirmed; a band, if band_id names one, is written */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_NO_EVENT = 6, /* the station has no event set; nothing written */
-    alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST = 7 /* not four digits, or write_pdn with no player; nothing written */
+    alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST = 7 /* not four digits, write_pdn with no player, or clear_band with either; nothing written */
 } alleycat_rdn_RegistrationResult_Outcome;
 
 /* Struct definitions */
@@ -67,6 +67,9 @@ typedef struct _alleycat_rdn_RegistrationApply {
     /* The player, for the PDN: the DevicePlayerResponse body the server gives for
  GET /device/players/by-pin/{player_code}, byte for byte. Required with write_pdn. */
     alleycat_rdn_RegistrationApply_player_t player;
+    /* True to make the band blank. player_code, write_pdn and player are then unset,
+ and no event is needed. */
+    bool clear_band;
 } alleycat_rdn_RegistrationApply;
 
 typedef PB_BYTES_ARRAY_T(10) alleycat_rdn_RegistrationResult_band_id_t;
@@ -102,10 +105,10 @@ extern "C" {
 
 /* Initializer values for message structs */
 #define alleycat_rdn_BandScan_init_default       {0, {0, {0}}, "", {0, {0}}, _alleycat_rdn_PdnState_MIN, {0, {0}}, "", 0}
-#define alleycat_rdn_RegistrationApply_init_default {0, "", 0, {0, {0}}}
+#define alleycat_rdn_RegistrationApply_init_default {0, "", 0, {0, {0}}, 0}
 #define alleycat_rdn_RegistrationResult_init_default {0, _alleycat_rdn_RegistrationResult_Outcome_MIN, {0, {0}}, ""}
 #define alleycat_rdn_BandScan_init_zero          {0, {0, {0}}, "", {0, {0}}, _alleycat_rdn_PdnState_MIN, {0, {0}}, "", 0}
-#define alleycat_rdn_RegistrationApply_init_zero {0, "", 0, {0, {0}}}
+#define alleycat_rdn_RegistrationApply_init_zero {0, "", 0, {0, {0}}, 0}
 #define alleycat_rdn_RegistrationResult_init_zero {0, _alleycat_rdn_RegistrationResult_Outcome_MIN, {0, {0}}, ""}
 
 /* Field tags (for use in manual encoding/decoding) */
@@ -121,6 +124,7 @@ extern "C" {
 #define alleycat_rdn_RegistrationApply_player_code_tag 2
 #define alleycat_rdn_RegistrationApply_write_pdn_tag 3
 #define alleycat_rdn_RegistrationApply_player_tag 4
+#define alleycat_rdn_RegistrationApply_clear_band_tag 5
 #define alleycat_rdn_RegistrationResult_scan_id_tag 1
 #define alleycat_rdn_RegistrationResult_outcome_tag 2
 #define alleycat_rdn_RegistrationResult_band_id_tag 3
@@ -143,7 +147,8 @@ X(a, STATIC,   SINGULAR, BOOL,     band_unreadable,   8)
 X(a, STATIC,   SINGULAR, UINT32,   scan_id,           1) \
 X(a, STATIC,   SINGULAR, STRING,   player_code,       2) \
 X(a, STATIC,   SINGULAR, BOOL,     write_pdn,         3) \
-X(a, STATIC,   SINGULAR, BYTES,    player,            4)
+X(a, STATIC,   SINGULAR, BYTES,    player,            4) \
+X(a, STATIC,   SINGULAR, BOOL,     clear_band,        5)
 #define alleycat_rdn_RegistrationApply_CALLBACK NULL
 #define alleycat_rdn_RegistrationApply_DEFAULT NULL
 
@@ -167,7 +172,7 @@ extern const pb_msgdesc_t alleycat_rdn_RegistrationResult_msg;
 /* Maximum encoded size of messages (where known) */
 #define ALLEYCAT_RDN_RDN_REGISTRATION_PB_H_MAX_SIZE alleycat_rdn_RegistrationApply_size
 #define alleycat_rdn_BandScan_size               50
-#define alleycat_rdn_RegistrationApply_size      1041
+#define alleycat_rdn_RegistrationApply_size      1043
 #define alleycat_rdn_RegistrationResult_size     26
 
 #ifdef __cplusplus

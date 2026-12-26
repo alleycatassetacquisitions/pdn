@@ -48,9 +48,10 @@ The rest of its topics are the RDN's (`rdn-base-firmware/design.md`) under `mc/l
 
 Mission Control must therefore follow `mc/ldn/status/#` and publish each station's `RdnConfig` on `mc/ldn/desired/device/{id}/config`. Without that config a station has no event and refuses every apply.
 
-The messages are defined in `lib/alleycat-server/proto/rdn-registration.proto`. Three rules matter to both sides:
+The messages are defined in `lib/alleycat-server/proto/rdn-registration.proto`. Four rules matter to both sides:
 
 - `scan_id` names one placement of a band. The station writes nothing for an apply whose `scan_id` is not the band on the reader now, so a band swapped at the last moment is never given someone else's player. An empty reader has a `scan_id` too: an apply that answers it with `write_pdn` is for the PDN alone, and one without is refused.
+- `clear_band` makes the band on the reader blank: 16 zero bytes in its one block, with the same checks, read-back and tries as a write. It needs no code and no event, and the result's `player_code` is empty.
 - `band_unreadable` means a band is there but would not read. Mission Control asks for it to be placed again and does not treat it as blank.
 - After a broker reconnect the station sends the current scan again with the same `scan_id`, so Mission Control must take a repeated scan as the same one.
 

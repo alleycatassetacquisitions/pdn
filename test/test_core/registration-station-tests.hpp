@@ -44,6 +44,7 @@ public:
         ++writes;
         if (tag.uidLength == 0 || take(failWrites)) return false;
         blocks[block] = data;
+        if (take(swapAfterWrite)) swapOnRead = 1;
         // The write lands but its answer is lost.
         return !take(loseWriteAnswers);
     }
@@ -66,6 +67,7 @@ public:
     int failWrites = 0;
     int loseWriteAnswers = 0;
     int swapOnRead = 0;
+    int swapAfterWrite = 0;
     int reads = 0;
     int writes = 0;
 
@@ -108,7 +110,8 @@ struct Rig {
 
     /** Runs long enough for every retry. */
     void run() {
-        for (int i = 0; i < 200; i++) station.loop(now += 10);
+        for (int i = 0; i < 200; i++)
+            station.loop(now += 10);
     }
 
     /** The newest message on `topic`, decoded; false when there is none. */
@@ -142,8 +145,8 @@ struct Rig {
     /** The newest result. */
     alleycat_rdn_RegistrationResult result() {
         alleycat_rdn_RegistrationResult message = alleycat_rdn_RegistrationResult_init_zero;
-        EXPECT_TRUE(newest("mc/ldn/registration/07/result",
-                           alleycat_rdn_RegistrationResult_fields, message));
+        EXPECT_TRUE(
+        newest("mc/ldn/registration/07/result", alleycat_rdn_RegistrationResult_fields, message));
         return message;
     }
     /** Delivers an apply, as Mission Control sends it. */
@@ -152,6 +155,17 @@ struct Rig {
         message.scan_id = scanId;
         std::strncpy(message.player_code, code, sizeof(message.player_code) - 1);
         message.write_pdn = writePdn;
+        return send(message);
+    }
+    /** Delivers a request to make the band blank, as Mission Control sends it. */
+    bool clear(uint32_t scanId) {
+        alleycat_rdn_RegistrationApply message = alleycat_rdn_RegistrationApply_init_zero;
+        message.scan_id = scanId;
+        message.clear_band = true;
+        return send(message);
+    }
+    /** Delivers any apply. */
+    bool send(const alleycat_rdn_RegistrationApply& message) {
         std::array<uint8_t, alleycat_rdn_RegistrationApply_size> buffer{};
         pb_ostream_t stream = pb_ostream_from_buffer(buffer.data(), buffer.size());
         EXPECT_TRUE(pb_encode(&stream, alleycat_rdn_RegistrationApply_fields, &message));
@@ -182,8 +196,8 @@ inline void bandRecordRoundTripsAndRejectsDamage() {
     EXPECT_TRUE(BandRecord::decode({}).code.empty()) << "a blank band";
     // The place and layout are shared with every other reader of bands, so they are pinned.
     EXPECT_EQ(static_cast<int>(BandRecord::BLOCK), 124) << "the first block of sector 31";
-    const NfcInterface::PageData expected = {'A',  'C',  1,    '0',  '0',  '4',  '2', 0x11,
-                                             0x11, 0x11, 0x11, 0x22, 0x22, 0x00};
+    const NfcInterface::PageData expected = {'A',  'C',  1,    '0',  '0',  '4',  '2',
+                                             0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x00};
     EXPECT_TRUE(std::equal(expected.begin(), expected.begin() + 14, block.begin()));
 }
 
@@ -373,4 +387,162 @@ inline void registrationCatchesUpAfterTheBrokerDrops() {
     EXPECT_EQ(rig.result().outcome, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
     EXPECT_EQ(rig.scan().scan_id, scanId) << "the same placement, told again";
     EXPECT_STREQ(rig.scan().band_code, "0042");
+}
+
+inline void registrationClearsABand() {
+    using namespace RegistrationStationTest;
+    Rig rig(false);
+    rig.nfc.place(7, current("0042"));
+    rig.nfc.blocks[BandRecord::BLOCK + 1].fill(0x5A);
+    const auto before = rig.nfc.blocks;
+    rig.run();
+    const uint32_t scanId = rig.scan().scan_id;
+    ASSERT_STREQ(rig.scan().band_code, "0042");
+
+    ASSERT_TRUE(rig.clear(scanId));
+    rig.run();
+    EXPECT_EQ(rig.result().outcome, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE)
+    << "it needs no event";
+    EXPECT_EQ(rig.result().scan_id, scanId);
+    EXPECT_STREQ(rig.result().player_code, "");
+    auto expected = before;
+    expected[BandRecord::BLOCK] = NfcInterface::PageData{};
+    EXPECT_EQ(rig.nfc.blocks, expected) << "only the player's block changes";
+
+    // The same placement, told again.
+    rig.mqtt.published.clear();
+    rig.mqtt.connected = false;
+    rig.run();
+    rig.mqtt.connect();
+    rig.run();
+    EXPECT_EQ(rig.scan().scan_id, scanId);
+    EXPECT_STREQ(rig.scan().band_code, "");
+    EXPECT_EQ(rig.scan().band_event_tag.size, 0);
+}
+
+inline void registrationWritesAPlayerToAClearedBand() {
+    using namespace RegistrationStationTest;
+    Rig rig;
+    rig.nfc.place(7, current("0042"));
+    rig.run();
+    ASSERT_TRUE(rig.clear(rig.scan().scan_id));
+    rig.run();
+    const NfcTag cleared = rig.nfc.tag;
+    rig.nfc.lift();
+    rig.run();
+    rig.nfc.tag = cleared;
+    rig.run();
+    EXPECT_EQ(rig.scan().band_id.size, 4);
+    EXPECT_STREQ(rig.scan().band_code, "");
+    EXPECT_FALSE(rig.scan().band_unreadable);
+
+    ASSERT_TRUE(rig.apply(rig.scan().scan_id, "0043"));
+    rig.run();
+    EXPECT_EQ(rig.result().outcome, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    EXPECT_EQ(rig.held(), current("0043"));
+}
+
+inline void registrationNeverClearsAnotherBand() {
+    using namespace RegistrationStationTest;
+    constexpr auto REMOVED = alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED;
+    Rig rig;
+    rig.nfc.place(1, current("0042"));
+    rig.run();
+    const uint32_t first = rig.scan().scan_id;
+
+    // Swapped between the clear and the write, then a clear for the band that left.
+    ASSERT_TRUE(rig.clear(first));
+    rig.nfc.place(2, current("0043"));
+    rig.run();
+    EXPECT_EQ(rig.result().outcome, REMOVED);
+    ASSERT_TRUE(rig.clear(first));
+    rig.run();
+    EXPECT_EQ(rig.result().outcome, REMOVED);
+    EXPECT_EQ(rig.resultCount(), 2u);
+    EXPECT_EQ(rig.held(), current("0043"));
+
+    // Lifted between the clear and the write, then a clear of the empty reader.
+    ASSERT_TRUE(rig.clear(rig.scan().scan_id));
+    rig.nfc.lift();
+    rig.run();
+    EXPECT_EQ(rig.result().outcome, REMOVED);
+    ASSERT_TRUE(rig.clear(rig.scan().scan_id));
+    rig.run();
+    EXPECT_EQ(rig.result().outcome, REMOVED);
+    EXPECT_EQ(rig.resultCount(), 4u);
+    EXPECT_EQ(rig.nfc.writes, 0);
+}
+
+inline void registrationIsNotFooledByABlankBandDuringAClear() {
+    using namespace RegistrationStationTest;
+    // The blank band that takes its place before the write, or before the read-back.
+    for (int FakeNfc::* swap : {&FakeNfc::swapOnRead, &FakeNfc::swapAfterWrite}) {
+        Rig rig;
+        rig.nfc.place(1, current("0042"));
+        rig.run();
+        const uint32_t scanId = rig.scan().scan_id;
+        ASSERT_TRUE(rig.clear(scanId));
+        rig.nfc.*swap = 1;
+        rig.run();
+        EXPECT_EQ(rig.nfc.tag.uid[3], 9) << "the swap happened";
+        EXPECT_EQ(rig.resultCount(), 1u);
+        EXPECT_EQ(rig.result().scan_id, scanId);
+        EXPECT_EQ(rig.result().outcome,
+                  alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
+        EXPECT_EQ(rig.nfc.writes, swap == &FakeNfc::swapAfterWrite ? 1 : 0);
+    }
+}
+
+inline void registrationRetriesAClearThenGivesUp() {
+    using namespace RegistrationStationTest;
+    Rig rig;
+    rig.nfc.place(7, current("0042"));
+    rig.run();
+    const uint32_t scanId = rig.scan().scan_id;
+    rig.nfc.failWrites = RegistrationStation::MAX_TRIES;
+    ASSERT_TRUE(rig.clear(scanId));
+    rig.run();
+    EXPECT_EQ(rig.result().outcome,
+              alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_WRITE_FAILED);
+    EXPECT_STREQ(rig.result().player_code, "");
+    EXPECT_EQ(rig.nfc.writes, static_cast<int>(RegistrationStation::MAX_TRIES));
+    EXPECT_EQ(rig.held(), current("0042"));
+
+    // Delivered twice, before and during the write.
+    rig.mqtt.published.clear();
+    rig.nfc.failWrites = 1;
+    ASSERT_TRUE(rig.clear(scanId));
+    ASSERT_TRUE(rig.clear(scanId));
+    rig.station.loop(rig.now += 10);
+    ASSERT_TRUE(rig.clear(scanId));
+    rig.run();
+    EXPECT_EQ(rig.resultCount(), 1u);
+    EXPECT_EQ(rig.result().outcome, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    EXPECT_TRUE(rig.held().code.empty());
+}
+
+inline void registrationRefusesAClearWithAPlayer() {
+    using namespace RegistrationStationTest;
+    Rig rig;
+    rig.nfc.place(7, current("0042"));
+    rig.run();
+    alleycat_rdn_RegistrationApply clear = alleycat_rdn_RegistrationApply_init_zero;
+    clear.scan_id = rig.scan().scan_id;
+    clear.clear_band = true;
+    alleycat_rdn_RegistrationApply withCode = clear;
+    std::strcpy(withCode.player_code, "0042");
+    alleycat_rdn_RegistrationApply withPdn = clear;
+    withPdn.write_pdn = true;
+    alleycat_rdn_RegistrationApply withPlayer = clear;
+    withPlayer.player.size = 1;
+    size_t sent = 0;
+    for (const auto& message : {withCode, withPdn, withPlayer}) {
+        ASSERT_TRUE(rig.send(message));
+        rig.run();
+        EXPECT_EQ(rig.resultCount(), ++sent);
+        EXPECT_EQ(rig.result().outcome,
+                  alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
+    }
+    EXPECT_EQ(rig.nfc.writes, 0);
+    EXPECT_EQ(rig.held(), current("0042"));
 }
