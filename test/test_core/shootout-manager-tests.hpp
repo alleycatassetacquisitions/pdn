@@ -942,7 +942,7 @@ inline void winnerBroadcastsMatchResultAndAdvancesLocally(ShootoutManagerTests* 
     suite->shootout->onBracketReceived(coord.data(), {me, opMac, coord}, 1);
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), opMac.data(), 0, 2, 0);
 
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BETWEEN_MATCHES);
     EXPECT_TRUE(suite->shootout->isEliminated(opMac.data()));
     EXPECT_FALSE(suite->shootout->isEliminated(me.data()));
@@ -1033,7 +1033,7 @@ inline void eachMatchGetsItsOwnResultRetry(ShootoutManagerTests* suite) {
     suite->shootout->onBracketReceived(coord.data(), {coord, me, other, fourth}, 1);
 
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     const uint8_t firstSeq = suite->shootout->getLastMatchResultSeqId();
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     ASSERT_NE(suite->shootout->getLastMatchResultSeqId(), firstSeq)
@@ -1041,7 +1041,7 @@ inline void eachMatchGetsItsOwnResultRetry(ShootoutManagerTests* suite) {
 
     // A later match on the same device. Its attempt must not have been spent.
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), fourth.data(), 1, 3, 0);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     const uint8_t secondSeq = suite->shootout->getLastMatchResultSeqId();
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
 
@@ -1078,13 +1078,13 @@ inline void staleResultDoesNotEndTheCurrentMatch(ShootoutManagerTests* suite) {
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), fourth.data(), 1, 5, 4);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
-    // Match 0's winner re-sends after the coordinator missed it.
+    // A retransmission arrives after a newer snapshot.
     suite->shootout->onMatchResultReceived(coord.data(), other.data(), 0, 9, coord.data());
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS)
         << "a late result for an older match ended the match this device is fighting";
     EXPECT_TRUE(suite->shootout->isEliminated(other.data()))
-        << "the elimination itself should still be recorded";
+    << "the snapshot elimination should be preserved";
 }
 
 inline void coordinatorMissingOurResultIsRecoveredBySender(ShootoutManagerTests* suite) {
@@ -1114,7 +1114,7 @@ inline void coordinatorMissingOurResultIsRecoveredBySender(ShootoutManagerTests*
 
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     // Count the frame, not the retransmits: a retry re-sends the SAME seqId, so
     // only a fresh one distinguishes a genuine re-send from the retry machinery
     // doing its ordinary job.
@@ -1305,7 +1305,7 @@ inline void reAnnouncedMatchIsNotReplayedOnceFinished(ShootoutManagerTests* suit
     // because that is what leaves this device holding the record.
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     ASSERT_TRUE(suite->shootout->isEliminated(other.data()));
     ASSERT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
@@ -1318,10 +1318,6 @@ inline void reAnnouncedMatchIsNotReplayedOnceFinished(ShootoutManagerTests* suit
         << "the beaten opponent was put back in the running";
 }
 
-// A tournament that reached its winner is finished, not stuck. A fan-out from
-// the final match can outlive it and give up afterwards, and tearing the
-// standings down then would also broadcast ABORT — which every member applies
-// from ENDED, wiping the winner screen across the whole ring.
 inline void abortDoesNotTearDownAFinishedTournament(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
@@ -1454,10 +1450,7 @@ inline void finalMatchResultTriggersTournamentEnd(ShootoutManagerTests* suite) {
     suite->shootout->sync();  // fires MATCH_START 0
     uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), msSeq);
-    // Self wins.
-    // reportLocalWin → applyMatchResult → BETWEEN_MATCHES. The coordinator then
-    // finds no more pairs on its next tick and broadcasts TOURNAMENT_END.
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BETWEEN_MATCHES)
         << "the round advanced from inside the call that reported the win";
     suite->shootout->sync();
@@ -1489,7 +1482,7 @@ inline void startProposalClearsAllPriorTournamentState(ShootoutManagerTests* sui
     suite->shootout->sync();
     uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), msSeq);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
     ASSERT_FALSE(suite->shootout->getBracket().empty());
@@ -1552,14 +1545,7 @@ inline void duplicateMatchResultDoesNotDoubleAdvance(ShootoutManagerTests* suite
     ASSERT_EQ(suite->shootout->getBracket().size(), 4u);
     ASSERT_EQ(suite->shootout->getCurrentMatchIndex(), 0);
 
-    // This test exercises the non-coord duplicate path: coord observes a
-    // MATCH_RESULT twice where neither winner nor loser is the coord itself.
-    // With the coord in match 0, reportLocalWin (not onMatchResultReceived)
-    // would be the real-world entry point, so the dedup path wouldn't fire.
-    // Under the current seed (fakeClock=1000 XOR selfMac=01 -> 1001), mt19937
-    // shuffles {01,02,03,04} to {04,03,01,02}, so match 0 = {04,03}. Guard
-    // against silent seed drift — if this fires, fix the MACs above so match
-    // 0 excludes the coordinator rather than masking the regression.
+    // Keep the coordinator outside match 0 so both reports arrive over the radio.
     auto pair = suite->shootout->getCurrentMatchPair();
     ASSERT_NE(memcmp(pair.first.data(), me.data(), 6), 0)
         << "coordinator unexpectedly in match 0 — shuffle seed drifted";
@@ -1614,7 +1600,7 @@ inline void tournamentEndRetriesUntilAcked(ShootoutManagerTests* suite) {
     suite->shootout->sync();
     uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), msSeq);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
     ASSERT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()), 1u);
@@ -1637,10 +1623,6 @@ inline void tournamentEndRetriesUntilAcked(ShootoutManagerTests* suite) {
 }
 
 inline void matchResultRetriesUntilAcked(ShootoutManagerTests* suite) {
-    // Self is coord; match 0 is self vs opMac. reportLocalWin() broadcasts
-    // MATCH_RESULT to every confirmed peer (including coord, but
-    // sendReliablyToPeers skips self). Without retry, a single dropped packet
-    // would strand a peer whose state never advances.
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me    = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
@@ -1657,24 +1639,16 @@ inline void matchResultRetriesUntilAcked(ShootoutManagerTests* suite) {
                 return 1;
             }));
 
-    suite->closeRingOnJacks();
-    suite->shootout->setRingMembersForTest({me, opMac, spec});
-    suite->shootout->onRingClosed();
+    // A fixed follower pairing keeps this device off the shuffled bye.
+    suite->followRingHead(opMac);
+    suite->shootout->setRingMembersForTest({opMac, me, spec});
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(opMac.data());
-    suite->shootout->onConfirmReceived(spec.data());
-    uint8_t bSeq = suite->shootout->getLastBracketSeqId();
-    suite->shootout->onCommandAckReceived(opMac.data(), bSeq);
-    suite->shootout->onCommandAckReceived(spec.data(), bSeq);
-    suite->fakeClock->advance(6000);
-    suite->shootout->sync();
-    uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
-    suite->shootout->onCommandAckReceived(opMac.data(), msSeq);
-    suite->shootout->onCommandAckReceived(spec.data(), msSeq);
+    suite->shootout->onBracketReceived(opMac.data(), {opMac, me, spec}, 1);
+    suite->shootout->onMatchStartReceived(opMac.data(), me.data(), opMac.data(), 0, 2, 0);
+    ASSERT_TRUE(suite->shootout->isInCurrentMatch());
 
     // Self wins match 0 → broadcasts MATCH_RESULT to opMac and spec.
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastMatchResultSeqId()), 2u);
 
     int sendCountAfterInitial = sendCount.load();
@@ -1825,7 +1799,7 @@ inline void endingSurvivesTheTerminalScreenExit(ShootoutManagerTests* suite) {
     suite->driveToFirstMatch({me, opMac});
     const uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), msSeq);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
     const uint8_t endSeq = suite->shootout->getLastTournamentEndSeqId();
@@ -1858,7 +1832,7 @@ inline void theEndingOutlivesAReProposal(ShootoutManagerTests* suite) {
     suite->driveToFirstMatch({me, opMac});
     const uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), msSeq);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
     const uint8_t endSeq = suite->shootout->getLastTournamentEndSeqId();
@@ -1926,7 +1900,7 @@ inline void aLocalWinDoesNotWalkBackAnAbortedTournament(ShootoutManagerTests* su
     suite->shootout->abortTournament();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED);
 
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
         << "a match resolving after the abort reopened the tournament";
@@ -2638,7 +2612,7 @@ inline void matchIndexAdvancesMonotonicallyAcrossRounds(ShootoutManagerTests* su
     suite->shootout->onBracketReceived(me.data(), {me, b, c, d}, 1);
 
     suite->shootout->onMatchStartReceived(me.data(), b.data(), c.data(), 0, 2, 0);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     const uint8_t round1Seq = suite->shootout->getLastMatchResultSeqId();
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     ASSERT_NE(suite->shootout->getLastMatchResultSeqId(), round1Seq);
@@ -2646,7 +2620,7 @@ inline void matchIndexAdvancesMonotonicallyAcrossRounds(ShootoutManagerTests* su
     suite->shootout->onMatchStartReceived(me.data(), b.data(), d.data(), 2, 3, 0);
     suite->shootout->onMatchStartReceived(me.data(), me.data(), d.data(), 1, 4, 0);
     EXPECT_EQ(suite->shootout->getCurrentMatchIndex(), 2);
-    suite->shootout->reportLocalWin();
+    suite->shootout->finishLocalMatch(true);
     const uint8_t round2Seq = suite->shootout->getLastMatchResultSeqId();
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     EXPECT_NE(suite->shootout->getLastMatchResultSeqId(), round2Seq)
@@ -2658,6 +2632,7 @@ inline void matchIndexAdvancesMonotonicallyAcrossRounds(ShootoutManagerTests* su
     // A short frame cannot advance the match or replace local standings.
     suite->shootout->onMatchStartFrame(me.data(), secondStart.data() + 2, 13, secondStart[1]);
     ASSERT_EQ(suite->shootout->getCurrentMatchIndex(), -1);
+    EXPECT_FALSE(suite->shootout->isEliminated(match0.second.data()));
     for (const auto& frame : {secondStart, thirdStart, secondStart}) {
         suite->shootout->onMatchStartFrame(me.data(), frame.data() + 2, frame.size() - 2, frame[1]);
     }
@@ -2688,11 +2663,139 @@ inline void resultRetryIsReturnedByTournamentReset(ShootoutManagerTests* suite) 
             suite->shootout->onConfirmReceived(m.data());
         suite->shootout->onBracketReceived(coord.data(), {coord, me, other}, 1);
         suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
-        suite->shootout->reportLocalWin();
+        suite->shootout->finishLocalMatch(true);
         const uint8_t firstSeq = suite->shootout->getLastMatchResultSeqId();
         suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
         EXPECT_NE(suite->shootout->getLastMatchResultSeqId(), firstSeq)
         << "tournament " << tournament << " lost its result recovery to an earlier one";
         suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     }
+}
+
+using ShootoutMac = std::array<uint8_t, 6>;
+
+/** Numbered roster with the fixture's local device at the head. */
+inline std::vector<ShootoutMac> numberedRoster(uint8_t count) {
+    std::vector<ShootoutMac> members;
+    for (uint8_t i = 0; i < count; ++i)
+        members.push_back({static_cast<uint8_t>(i + 1), 0, 0, 0, 0, 0});
+    return members;
+}
+
+TEST_F(ShootoutManagerTests, lateEliminationGivesPendingOpponentABye) {
+    driveToFirstMatch(numberedRoster(8));
+    const std::vector<ShootoutMac> bracket = shootout->getBracket();
+    ASSERT_EQ(bracket.size(), 8u);
+    for (uint8_t i = 0; i < 5; ++i) {
+        ASSERT_EQ(shootout->getCurrentMatchIndex(), i);
+        if (i == 4) {
+            // A conflicting quarterfinal arrives during the first semifinal.
+            shootout->onMatchResultReceived(bracket[5].data(), bracket[4].data(), 2, 20,
+                                            bracket[5].data());
+        }
+        const std::pair<ShootoutMac, ShootoutMac> pair = shootout->getCurrentMatchPair();
+        shootout->onMatchResultReceived(pair.first.data(), pair.second.data(), i, 10 + i,
+                                        pair.first.data());
+        shootout->sync();
+    }
+    EXPECT_EQ(shootout->getCurrentMatchIndex(), 5);
+    EXPECT_EQ(shootout->getCurrentMatchPair(), std::make_pair(bracket[0], bracket[6]));
+}
+
+TEST_F(ShootoutManagerTests, fullBracketStarts) {
+    driveToFirstMatch(numberedRoster(64));
+    EXPECT_EQ(shootout->getBracket().size(), 64u);
+    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
+}
+
+TEST_F(ShootoutManagerTests, oversizedRingNeverPublishesPartialBracket) {
+    driveToFirstMatch(numberedRoster(65));
+    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
+    EXPECT_EQ(shootout->getLastBracketSeqId(), 0);
+}
+
+TEST_F(ShootoutManagerTests, overflowNotifiesUnconfirmedPeers) {
+    closeRingOnJacks();
+    shootout->setRingMembersForTest(numberedRoster(64));
+    shootout->onRingClosed();
+    shootout->startProposal();
+    shootout->setRingMembersForTest(numberedRoster(65));
+    shootout->sync();
+    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
+    // ABORT is the first reliable command of this fresh proposal.
+    EXPECT_EQ(shootout->getPendingAckCount(1), 63u);
+}
+
+class ShootoutRecovery : public ShootoutManagerTests {
+public:
+    const ShootoutMac me{1}, head{2}, a{3}, b{4};
+
+    /** Join as a follower and wait for the first match. */
+    void SetUp() override {
+        ShootoutManagerTests::SetUp();
+        followRingHead(head);
+        shootout->setRingMembersForTest({head, me, a, b});
+        shootout->startProposal();
+        shootout->onBracketReceived(head.data(), {head, me, a, b}, 1);
+        ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
+    }
+
+    /** Resolve the first satisfied edge, including a handoff to the match app. */
+    int destination(int source) {
+        GameContext ctx{};
+        ctx.shootoutManager = shootout;
+        ShootoutApp app(ctx);
+        app.populateStateMap();
+        for (State* state : app.getStateMap()) {
+            if (state->getStateId() != source) continue;
+            StateTransition* edge = state->checkTransitions();
+            if (!edge) return source;
+            return edge->getNextState() ? edge->getNextState()->getStateId()
+                                        : edge->getEntryStateId().id;
+        }
+        return source;
+    }
+};
+
+TEST_F(ShootoutRecovery, finalDuringRevealReachesStandings) {
+    shootout->onTournamentEndReceived(head.data(), a.data(), 7);
+    EXPECT_EQ(destination(SHOOTOUT_BRACKET_REVEAL), SHOOTOUT_FINAL_STANDINGS);
+}
+
+TEST_F(ShootoutRecovery, restoredPlayerCanWatchOrPlayWithoutRepeatingAForfeit) {
+    shootout->onMatchStartReceived(head.data(), me.data(), head.data(), 0, 2, 0);
+    shootout->finishLocalMatch(false);
+    EXPECT_EQ(destination(SHOOTOUT_ELIMINATED), SHOOTOUT_ELIMINATED);
+    shootout->onMatchResultReceived(head.data(), me.data(), 0, 3, head.data());
+    shootout->onMatchStartReceived(head.data(), a.data(), b.data(), 1, 4, 1);
+    EXPECT_EQ(destination(SHOOTOUT_ELIMINATED), SHOOTOUT_SPECTATOR);
+    shootout->onMatchStartReceived(head.data(), me.data(), a.data(), 2, 5, 9);
+    EXPECT_EQ(destination(SHOOTOUT_ELIMINATED), MATCH_COUNTDOWN);
+    EXPECT_EQ(destination(SHOOTOUT_SPECTATOR), MATCH_COUNTDOWN);
+}
+
+TEST_F(ShootoutRecovery, oldWinCannotResolveAnotherPair) {
+    shootout->onMatchStartReceived(head.data(), me.data(), head.data(), 0, 2, 0);
+    shootout->onMatchStartReceived(head.data(), a.data(), b.data(), 1, 3, 2);
+    shootout->finishLocalMatch(true);
+    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
+    EXPECT_FALSE(shootout->isEliminated(head.data()));
+    EXPECT_EQ(shootout->getLastMatchResultSeqId(), 0);
+}
+
+TEST_F(ShootoutRecovery, oldWinCannotResolveAnotherLocalDraw) {
+    MockStorage storage;
+    MatchManager matches(nullptr);
+    matches.initialize(&player, &storage);
+    shootout->setMatchManager(&matches);
+    shootout->onMatchStartReceived(head.data(), me.data(), head.data(), 0, 2, 0);
+    shootout->onMatchStartReceived(head.data(), me.data(), a.data(), 2, 3, 9);
+    shootout->finishLocalMatch(true);
+    EXPECT_FALSE(shootout->isEliminated(a.data()));
+    EXPECT_EQ(shootout->getLastMatchResultSeqId(), 0);
+    matches.clearCurrentMatch();
+    shootout->sync();
+    shootout->finishLocalMatch(true);
+    EXPECT_TRUE(shootout->isEliminated(a.data()));
+    shootout->setMatchManager(nullptr);
 }

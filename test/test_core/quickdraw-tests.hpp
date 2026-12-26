@@ -609,9 +609,7 @@ public:
     FakePlatformClock* fakeClock;
 };
 
-// The shootout match timeout forfeits the match's HUNTER. Which side that is comes
-// from the match's draw slot, not the standing role: the two disagree for the whole
-// match, and reading the standing role here sends the wrong device to reportLocalWin.
+// The fixture gives the standing hunter the bounty draw slot.
 inline void matchShootoutTimeoutForfeitsTheMatchHunter(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
         .Times(testing::AnyNumber());

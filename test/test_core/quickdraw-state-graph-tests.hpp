@@ -15,13 +15,7 @@
 #include "state/state.hpp"
 #include "state/state-machine.hpp"
 
-// The literals below are the pre-split flat graph, recorded before Quickdraw was
-// broken into swappable apps, and they are the equivalence check for that split.
-// Position in a transition list is priority, so it is behaviour, not style.
-//
-// They must not be "corrected" to match a future change: if a change is meant to
-// alter the graph, that intent belongs in the diff to these literals.
-//
+// Transition order determines priority. Change these expectations only with the graph.
 // A null GameContext is sufficient and deliberate. Every state constructor only
 // stores its pointers, and reading a transition list does not evaluate its
 // condition, so the shape can be inspected without standing up any manager.
@@ -59,11 +53,8 @@ SYMBOL,
 SYMBOL_MATCHED,
 };
 
-// Per-state transition targets, in the order they were added. 47 edges — the
-// pre-split graph's 48 less PlayerRegistration -> AwakenSequence, which moved off
-// the app object onto the state that triggered it (see
-// registrationHandsOffFromWelcomeMessage below).
-inline const std::vector<std::pair<int, std::vector<int>>> PRE_SPLIT_GAMEPLAY_EDGES = {
+// Targets in priority order, including recovery from missed shootout frames.
+inline const std::vector<std::pair<int, std::vector<int>>> EXPECTED_GAMEPLAY_EDGES = {
 {AWAKEN_SEQUENCE, {IDLE}},
 {IDLE, {SHOOTOUT_PROPOSAL, MATCH_COUNTDOWN, SUPPORTER_READY, SHOOTOUT_ABORTED, SYMBOL}},
 {SUPPORTER_READY, {IDLE}},
@@ -79,9 +70,11 @@ inline const std::vector<std::pair<int, std::vector<int>>> PRE_SPLIT_GAMEPLAY_ED
 {UPLOAD_MATCHES, {SLEEP}},
 {SLEEP, {AWAKEN_SEQUENCE}},
 {SHOOTOUT_PROPOSAL, {SHOOTOUT_BRACKET_REVEAL, SHOOTOUT_ABORTED}},
-{SHOOTOUT_BRACKET_REVEAL, {MATCH_COUNTDOWN, SHOOTOUT_SPECTATOR, SHOOTOUT_ABORTED}},
+{SHOOTOUT_BRACKET_REVEAL,
+ {MATCH_COUNTDOWN, SHOOTOUT_SPECTATOR, SHOOTOUT_ABORTED, SHOOTOUT_FINAL_STANDINGS}},
 {SHOOTOUT_SPECTATOR, {MATCH_COUNTDOWN, SHOOTOUT_FINAL_STANDINGS, SHOOTOUT_ABORTED}},
-{SHOOTOUT_ELIMINATED, {SHOOTOUT_FINAL_STANDINGS, SHOOTOUT_ABORTED}},
+{SHOOTOUT_ELIMINATED,
+ {SHOOTOUT_FINAL_STANDINGS, SHOOTOUT_ABORTED, MATCH_COUNTDOWN, SHOOTOUT_SPECTATOR}},
 {SHOOTOUT_FINAL_STANDINGS, {SLEEP}},
 {SHOOTOUT_ABORTED, {IDLE}},
 {SYMBOL, {IDLE, SYMBOL_MATCHED}},
@@ -92,8 +85,6 @@ inline const std::vector<std::pair<int, std::vector<int>>> PRE_SPLIT_GAMEPLAY_ED
 // state's list) -> (target app, entry state). Every other edge in the table above
 // stays inside its app. Pinned separately because the equivalence check reads
 // through a hand-off to the state it lands on and so cannot tell the two apart.
-//
-// All 24 were intra-app edges pre-split, when the whole game was one machine.
 inline const std::vector<std::pair<std::pair<int, size_t>, std::pair<int, int>>> CROSS_APP_EDGES = {
 {{IDLE, 0}, {SHOOTOUT_APP_ID, SHOOTOUT_PROPOSAL}},
 {{IDLE, 1}, {MATCH_APP_ID, MATCH_COUNTDOWN}},
@@ -114,6 +105,7 @@ inline const std::vector<std::pair<std::pair<int, size_t>, std::pair<int, int>>>
 {{MATCH_RESULT, 4}, {SHOOTOUT_APP_ID, SHOOTOUT_ELIMINATED}},
 {{UPLOAD_MATCHES, 0}, {HUB_APP_ID, SLEEP}},
 {{SHOOTOUT_BRACKET_REVEAL, 0}, {MATCH_APP_ID, MATCH_COUNTDOWN}},
+{{SHOOTOUT_ELIMINATED, 2}, {MATCH_APP_ID, MATCH_COUNTDOWN}},
 {{SHOOTOUT_SPECTATOR, 0}, {MATCH_APP_ID, MATCH_COUNTDOWN}},
 {{SHOOTOUT_FINAL_STANDINGS, 0}, {HUB_APP_ID, SLEEP}},
 {{SHOOTOUT_ABORTED, 0}, {HUB_APP_ID, IDLE}},
@@ -223,18 +215,14 @@ inline void quickdrawAppsRegisterStatesInDeclaredOrder() {
     EXPECT_EQ(apps.symbol->getStateMap()[0]->getStateId(), SYMBOL);
 }
 
-// Every edge of the pre-split graph still leaves the same state, at the same
-// position in its list, for the same target — reading a hand-off through to the
-// state it enters. Transition position is priority: checkTransitions returns the
-// first condition that holds, so demoting an edge below a sibling that can be
-// true at the same moment silently disables it.
+// Check target and priority across app boundaries.
 inline void quickdrawAppEdgesMatchPreSplitGraph() {
     QuickdrawAppsForTest apps;
     std::map<int, State*> byId = apps.statesById();
 
     size_t totalEdges = 0;
     for (const std::pair<int, std::vector<int>>& expected :
-         quickdraw_state_graph_expectations::PRE_SPLIT_GAMEPLAY_EDGES) {
+         quickdraw_state_graph_expectations::EXPECTED_GAMEPLAY_EDGES) {
         State* source = byId.count(expected.first) ? byId[expected.first] : nullptr;
         ASSERT_NE(source, nullptr) << "state " << expected.first << " missing";
 
@@ -250,7 +238,7 @@ inline void quickdrawAppEdgesMatchPreSplitGraph() {
         }
         totalEdges += expected.second.size();
     }
-    EXPECT_EQ(totalEdges, 47u);
+    EXPECT_EQ(totalEdges, 50u);
 }
 
 // Which of those edges became hand-offs, and the app plus entry state each names.

@@ -373,9 +373,6 @@ public:
     void onStateDismounted(PDN* pdn) override;
     bool transitionToWin();
     bool transitionToLose();
-    // Shootout takes priority over the regular Win/Lose paths when a tournament
-    // is active. This predicate reports the win as a side effect, so it must stay
-    // idempotent — reportLocalWin's own guard is what makes that true.
     bool transitionToShootoutSpectator();
     bool transitionToShootoutEliminated();
 
@@ -466,20 +463,9 @@ private:
 
 class ShootoutBracketReveal : public TypedState<PDN> {
 public:
-    explicit ShootoutBracketReveal(const GameContext& ctx);
+    /** Shows the bracket until a pairing or final standings arrive. */
+    ShootoutBracketReveal();
     void onStateMounted(PDN* pdn) override;
-    void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-
-    /** True when MATCH_START names this device as one of the two players. */
-    bool transitionToMatchCountdown() const;
-    bool transitionToSpectator();
-
-private:
-    ShootoutManager* shootoutManager = nullptr;
-
-    bool shouldGoToMatchCountdown = false;
-    bool shouldGoToSpectator_ = false;
 };
 
 class ShootoutSpectator : public TypedState<PDN> {
@@ -487,32 +473,18 @@ public:
     explicit ShootoutSpectator(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-
-    /** True when the next MATCH_START names this device as one of the two players. */
-    bool transitionToMatchCountdown() const;
-    bool transitionToFinalStandings();
 
 private:
     ShootoutManager* shootout;
-    bool shouldGoToMatchCountdown = false;
-    bool shouldGoToFinalStandings_ = false;
     std::array<uint8_t, 6> lastDisplayedA_{};
     std::array<uint8_t, 6> lastDisplayedB_{};
 };
 
 class ShootoutEliminated : public TypedState<PDN> {
 public:
-    explicit ShootoutEliminated(const GameContext& ctx);
+    /** Shows a local loss until the coordinator restores play or ends the tournament. */
+    ShootoutEliminated();
     void onStateMounted(PDN* pdn) override;
-    void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-
-    bool transitionToFinalStandings();
-
-private:
-    ShootoutManager* shootout_;
-    bool shouldGoToFinalStandings_ = false;
 };
 
 class ShootoutFinalStandings : public TypedState<PDN> {

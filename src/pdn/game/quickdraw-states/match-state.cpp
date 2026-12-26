@@ -81,15 +81,10 @@ void MatchState::onStateLoop(PDN* pdn) {
         return;
     }
 
-    // Shootout timeout: the match's hunter forfeits, its bounty wins. The draw
-    // slot decides, not the standing role — a shootout pairs by MAC ordering, so
-    // the two disagree for the whole match.
-    if (matchManager->isLocalHunter()) {
-        transitionToShootoutEliminatedState = true;
-        return;
-    }
-    shootoutManager->reportLocalWin();
-    transitionToShootoutSpectatorState = true;
+    // MAC ordering determines which player forfeits on timeout.
+    transitionToShootoutEliminatedState = matchManager->isLocalHunter();
+    transitionToShootoutSpectatorState = !transitionToShootoutEliminatedState;
+    shootoutManager->finishLocalMatch(transitionToShootoutSpectatorState);
 }
 
 bool MatchState::transitionToIdle() const { return transitionToIdleState; }

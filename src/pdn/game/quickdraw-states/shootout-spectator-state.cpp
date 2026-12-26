@@ -33,12 +33,6 @@ void ShootoutSpectator::onStateMounted(PDN* pdn) {
 }
 
 void ShootoutSpectator::onStateLoop(PDN* pdn) {
-    ShootoutManager::Phase p = shootout->getPhase();
-    if (p == ShootoutManager::Phase::MATCH_IN_PROGRESS && shootout->isInCurrentMatch()) {
-        shouldGoToMatchCountdown = true;
-    }
-    if (p == ShootoutManager::Phase::ENDED) shouldGoToFinalStandings_ = true;
-
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair =
     shootout->getCurrentMatchPair();
     // A teardown zeroes the pair, and an all-zero MAC names no player. Without
@@ -53,11 +47,3 @@ void ShootoutSpectator::onStateLoop(PDN* pdn) {
         drawSpectatorScreen(pdn, shootout, pair);
     }
 }
-
-void ShootoutSpectator::onStateDismounted(PDN* pdn) {
-    shouldGoToMatchCountdown = false;
-    shouldGoToFinalStandings_ = false;
-}
-
-bool ShootoutSpectator::transitionToMatchCountdown() const { return shouldGoToMatchCountdown; }
-bool ShootoutSpectator::transitionToFinalStandings() { return shouldGoToFinalStandings_; }

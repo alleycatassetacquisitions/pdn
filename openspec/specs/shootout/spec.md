@@ -128,15 +128,15 @@ A device in the proposal phase that receives CONFIRM SHALL record the originator
 
 ### Requirement: Bracket draw
 
-When every member of a roster of at least two devices has confirmed, a device SHALL advance to phase BRACKET_REVEAL. If that device is the coordinator, it SHALL draw the bracket as a random permutation of its confirmed set and broadcast it reliably to the bracket. The BRACKET frame SHALL carry at most 64 entries. A member past that limit is missing from the frame it receives, so it never acknowledges, and its abandonment aborts the tournament. Other devices SHALL wait for the coordinator's BRACKET.
+When every member of a roster of at least two devices has confirmed, a device SHALL advance to phase BRACKET_REVEAL. If that device is the coordinator, it SHALL draw the bracket as a random permutation of its confirmed set and broadcast it reliably to the bracket. The BRACKET frame SHALL carry at most 64 entries. The head SHALL abort an oversized proposal before publishing a partial roster or bracket. Other devices SHALL wait for the coordinator's BRACKET.
 
 #### Scenario: Coordinator draws the bracket
 - **WHEN** the coordinator's roster is {A, B, C, D} and all four have confirmed
 - **THEN** it enters BRACKET_REVEAL, draws a permutation of {A, B, C, D}, and sends BRACKET reliably to B, C, and D
 
 #### Scenario: Ring larger than the bracket frame
-- **WHEN** 65 members confirm
-- **THEN** the member left out of the BRACKET frame never acknowledges, and the coordinator aborts once it is abandoned
+- **WHEN** the head sees 65 members including itself during proposal
+- **THEN** the coordinator aborts without drawing a bracket
 
 #### Scenario: Roster below the floor
 - **WHEN** a roster holds fewer than two devices
@@ -176,7 +176,7 @@ A device receiving BRACKET SHALL ignore it unless the bracket includes this devi
 
 ### Requirement: Match scheduling
 
-The coordinator SHALL start the first match only after every bracket recipient has acknowledged or been abandoned and the 5-second bracket reveal has elapsed. Matches pair the current round in order: entries 0 and 1, then 2 and 3, and so on. With an odd count, the last entry has a bye and carries into the next round. When a round is exhausted:
+The coordinator SHALL start the first match only after every bracket recipient has acknowledged or been abandoned and the 5-second bracket reveal has elapsed. Matches pair the current round in order: entries 0 and 1, then 2 and 3, and so on. With an odd count, the last entry has a bye and carries into the next round. If a late elimination invalidates a pending pairing, the coordinator skips it without consuming a match index. Any surviving partner receives a bye. When a round is exhausted:
 
 - One survivor: the coordinator ends the tournament with that survivor as winner.
 - Two or more: the survivors become the next round.
@@ -216,9 +216,9 @@ Within a match, the paired player with the lower MAC address SHALL be the hunter
 
 ### Requirement: Match resolution
 
-The paired player who wins a match SHALL report it exactly once by sending MATCH_RESULT (winner, loser, match index) reliably to the bracket, and SHALL apply the result locally. If the match timer expires without a press, the match's hunter forfeits and its bounty reports the win.
+A device SHALL ignore a local outcome belonging to a superseded draw. A local forfeit SHALL NOT restart the same draw while awaiting the winner’s report. The paired player who wins a match SHALL report it exactly once by sending MATCH_RESULT (winner, loser, match index) reliably to the bracket, and SHALL apply the result locally. If the match timer expires without a press, the match's hunter forfeits and its bounty reports the win.
 
-A device receiving MATCH_RESULT SHALL ignore it unless the sender is in its bracket and the tournament has entered match play (`MATCH_IN_PROGRESS`, `BETWEEN_MATCHES`, or a terminal phase, ignoring stray frames before the first match starts). It SHALL acknowledge it, and apply it only if the winner and loser are both in its bracket and the loser is not already eliminated. Applying a result eliminates the loser and moves the device to BETWEEN_MATCHES, but only if the result's monotonic match index names the device's current match. The coordinator still records late eliminations without ending its current match. Followers acknowledge but ignore results for any other match index. A device in a terminal phase SHALL preserve the final standings when late results arrive.
+A device receiving MATCH_RESULT SHALL ignore it unless the sender is in its bracket and the tournament has entered match play (`MATCH_IN_PROGRESS`, `BETWEEN_MATCHES`, or a terminal phase, ignoring stray frames before the first match starts). It SHALL acknowledge it, and apply it only if the winner and loser are both in its bracket and the loser is not already eliminated. Applying a result eliminates the loser and moves the device to BETWEEN_MATCHES, but only if the result's monotonic match index names the device's current match. Future results are ignored. The coordinator still records late eliminations without ending its current match. Followers acknowledge but ignore results for any other match index. A device in a terminal phase SHALL preserve the final standings when late results arrive.
 
 #### Scenario: Match timeout
 - **WHEN** the match timer expires in a shootout match with neither paired player pressing
@@ -261,6 +261,14 @@ An abandoned recipient SHALL end the tournament only when its silence blocks the
 
 On declaring a winner, the coordinator SHALL enter ENDED and send TOURNAMENT_END carrying the winner reliably to its confirmed set, which includes eliminated players. A device receiving TOURNAMENT_END SHALL apply it only if the sender is its coordinator. It SHALL acknowledge it, and enter ENDED with that winner if the winner is in its bracket. In ENDED, the winner is the only surviving bracket member, even if the final match result was missed. The ENDED screen SHALL remain until the device is no longer on a ring. The device then passes through sleep and clears all tournament state.
 
+#### Scenario: Final arrives during bracket reveal
+- **WHEN** a follower misses every start and receives the tournament winner while revealing the bracket
+- **THEN** it shows final standings
+
+#### Scenario: Local elimination corrected
+- **WHEN** a newer start restores a player on the eliminated screen
+- **THEN** the player enters countdown if paired and watches otherwise
+
 #### Scenario: Eliminated player sees the result
 - **WHEN** the coordinator declares winner C and member D was eliminated in round one
 - **THEN** D receives TOURNAMENT_END and shows the final standings with C as winner
@@ -278,7 +286,7 @@ A device SHALL abort the tournament when any of these happens:
 - The short-roster timeout fires.
 - A round ends with no survivors.
 
-Aborting SHALL do nothing in a terminal phase. Otherwise the device SHALL clear all tournament state, including its coordinator claim and roster, enter ABORTED, and send ABORT reliably to its bracket, or to its confirmed set if no bracket exists. The ABORT fan-out and any TOURNAMENT_END in flight SHALL keep retransmitting through later resets. Every other in-flight command SHALL be cancelled.
+Aborting SHALL do nothing in a terminal phase. Otherwise the device SHALL clear all tournament state, including its coordinator claim and roster, enter ABORTED, and send ABORT reliably to its bracket, or to its confirmed set if no bracket exists. For roster overflow the head SHALL notify the last announced roster, including unconfirmed peers, or the current roster if none was announced. The ABORT fan-out and any TOURNAMENT_END in flight SHALL keep retransmitting through later resets. Every other in-flight command SHALL be cancelled.
 
 A device receiving ABORT SHALL ignore it unless the sender is in its bracket, confirmed set, or roster. It SHALL acknowledge it, and SHALL abort locally without re-broadcasting, unless it is in IDLE or a terminal phase. The ABORTED screen SHALL show for 2 seconds, and then the device returns to idle.
 
