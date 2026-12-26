@@ -36,11 +36,17 @@ One 16-byte MIFARE Classic block: block 4, sector 1, factory key A. One block is
 
 Protobuf over MQTT, QoS 1, not retained. `{id}` is the station's two-digit node id.
 
+To Mission Control the station is its own device, not an RDN: kind `ldn` in the `mc/{kind}/…` scheme, client id `ldn-{id}`. It still joins the RDN tree, so an RDN and an LDN never share a node id.
+
 | Topic | Direction | Message |
 | --- | --- | --- |
-| `mc/rdn/registration/{id}/scan` | station → MC | `BandScan`: sent when the band or the PDN changes |
-| `mc/rdn/cmd/{id}/registration` | MC → station | `RegistrationApply` |
-| `mc/rdn/registration/{id}/result` | station → MC | `RegistrationResult` |
+| `mc/ldn/registration/{id}/scan` | station → MC | `BandScan`: sent when the band or the PDN changes |
+| `mc/ldn/cmd/device/{id}/registration` | MC → station | `RegistrationApply` |
+| `mc/ldn/registration/{id}/result` | station → MC | `RegistrationResult` |
+
+The rest of its topics are the RDN's (`rdn-base-firmware/design.md`) under `mc/ldn`, with the same payloads: `status/{id}`, `status/{id}/pb`, `cmd/all/#`, `desired/device/{id}/config`, `desired/registry/#` and `record/{id}/{kind}`. Commands for one station are on `cmd/device/{id}/#`, as for Mission Control's other kinds; RDNs are still on `cmd/{id}/#`. A command to `mc/rdn/cmd/all` does not reach an LDN.
+
+Mission Control must therefore follow `mc/ldn/status/#` and publish each station's `RdnConfig` on `mc/ldn/desired/device/{id}/config`. Without that config a station has no event and refuses every apply.
 
 The messages are defined in `lib/alleycat-server/proto/rdn-registration.proto`. Three rules matter to both sides:
 

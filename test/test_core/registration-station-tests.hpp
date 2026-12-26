@@ -129,20 +129,20 @@ struct Rig {
     size_t resultCount() {
         size_t count = 0;
         for (const auto& message : mqtt.published) {
-            if (message.topic == "mc/rdn/registration/07/result") ++count;
+            if (message.topic == "mc/ldn/registration/07/result") ++count;
         }
         return count;
     }
     /** The newest scan. */
     alleycat_rdn_BandScan scan() {
         alleycat_rdn_BandScan message = alleycat_rdn_BandScan_init_zero;
-        EXPECT_TRUE(newest("mc/rdn/registration/07/scan", alleycat_rdn_BandScan_fields, message));
+        EXPECT_TRUE(newest("mc/ldn/registration/07/scan", alleycat_rdn_BandScan_fields, message));
         return message;
     }
     /** The newest result. */
     alleycat_rdn_RegistrationResult result() {
         alleycat_rdn_RegistrationResult message = alleycat_rdn_RegistrationResult_init_zero;
-        EXPECT_TRUE(newest("mc/rdn/registration/07/result",
+        EXPECT_TRUE(newest("mc/ldn/registration/07/result",
                            alleycat_rdn_RegistrationResult_fields, message));
         return message;
     }

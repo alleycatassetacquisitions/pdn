@@ -58,7 +58,8 @@ void RecordForwarder::onFrame(PktType type, const uint8_t* source, const uint8_t
     const char* kind = type == PktType::kMatchRecord ? "match" : "crash";
     // QoS 1 lets the session's own retry cover a short broker drop. Nothing here
     // waits for the acknowledgement or publishes the frame a second time.
-    if (config.mqtt->publish(RdnTopics::record(config.nodeId, kind), text, 1, false) == 0) {
+    if (config.mqtt->publish(RdnTopics::record(config.nodeKind, config.nodeId, kind), text, 1,
+                             false) == 0) {
         ++stats.droppedOffline;
         return;
     }

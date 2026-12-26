@@ -9,6 +9,7 @@
 - [x] 2.2 Band layout codec and native tests
 - [x] 2.3 Messages, topics and the station's scan, apply and result, with native tests
 - [ ] 2.4 Bench: a real band through a real broker
+- [x] 2.5 Topics moved from `mc/rdn` to the station's own kind, `mc/ldn`
 
 ## 3. Server
 
@@ -21,6 +22,7 @@
 - [ ] 4.1 Band proxy routes in Master Control Server
 - [ ] 4.2 Station binding, saved sessions and the step 3 to 6 logic
 - [ ] 4.3 Panel: mode, live station status, older-band prompt, new-player form with side, assign to new or existing player
+- [ ] 4.4 Kind `ldn`: presence, status report and `RdnConfig` in Data Node Nexus; the kind in Broadcast Group Controller
 
 ## 5. PDN + BAND
 

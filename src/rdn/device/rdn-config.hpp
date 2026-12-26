@@ -12,7 +12,7 @@
 
 // The RDN's config: the alleycat.rdn.RdnConfig message of
 // lib/alleycat-server/proto/rdn-config.proto, which the backend keeps retained on
-// mc/rdn/desired/device/{node}/config. The message is the whole truth: the node
+// mc/{kind}/desired/device/{node}/config. The message is the whole truth: the node
 // runs exactly what the newest one says and carries nothing over from the one
 // before.
 

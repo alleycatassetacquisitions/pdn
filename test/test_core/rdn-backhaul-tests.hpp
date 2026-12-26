@@ -1147,26 +1147,68 @@ inline void rdnUplinkCountsTheStatusReportsTheSessionTakes() {
 }
 
 inline void rdnTopicsFollowTheMissionControlScheme() {
-    EXPECT_EQ(RdnTopics::status(7), "mc/rdn/status/07");
-    EXPECT_EQ(RdnTopics::statusReport(42), "mc/rdn/status/42/pb");
-    EXPECT_EQ(RdnTopics::commandsForNode(7), "mc/rdn/cmd/07/#");
-    EXPECT_EQ(RdnTopics::commandsForAll(), "mc/rdn/cmd/all/#");
-    EXPECT_EQ(RdnTopics::record(7, "match"), "mc/rdn/record/07/match");
-    EXPECT_EQ(RdnTopics::registryPrefix() + "aabbccddeeff", "mc/rdn/desired/registry/aabbccddeeff");
+    using RdnTopics::NodeKind;
+    EXPECT_EQ(RdnTopics::status(NodeKind::RDN, 7), "mc/rdn/status/07");
+    EXPECT_EQ(RdnTopics::statusReport(NodeKind::RDN, 42), "mc/rdn/status/42/pb");
+    EXPECT_EQ(RdnTopics::commandsForNode(NodeKind::RDN, 7), "mc/rdn/cmd/07/#");
+    EXPECT_EQ(RdnTopics::commandsForAll(NodeKind::RDN), "mc/rdn/cmd/all/#");
+    EXPECT_EQ(RdnTopics::record(NodeKind::RDN, 7, "match"), "mc/rdn/record/07/match");
+    EXPECT_EQ(RdnTopics::registryPrefix(NodeKind::RDN) + "aabbccddeeff",
+              "mc/rdn/desired/registry/aabbccddeeff");
 
     using RdnTopics::Kind;
-    const auto kind = [](const char* topic) { return RdnTopics::classify(topic, 7).kind; };
+    const auto inbound = [](const char* topic) {
+        return RdnTopics::classify(topic, NodeKind::RDN, 7);
+    };
+    const auto kind = [&](const char* topic) { return inbound(topic).kind; };
     EXPECT_EQ(kind("mc/rdn/cmd/all/freeze"), Kind::COMMAND);
-    EXPECT_EQ(RdnTopics::classify("mc/rdn/cmd/all/freeze", 7).detail, "freeze");
-    EXPECT_EQ(RdnTopics::classify("mc/rdn/cmd/07/reboot", 7).detail, "reboot");
+    EXPECT_EQ(inbound("mc/rdn/cmd/all/freeze").detail, "freeze");
+    EXPECT_EQ(inbound("mc/rdn/cmd/07/reboot").detail, "reboot");
     EXPECT_EQ(kind("mc/rdn/cmd/08/reboot"), Kind::OTHER) << "another node's command";
     EXPECT_EQ(kind("mc/rdn/cmd/all/"), Kind::OTHER) << "no action named";
-    EXPECT_EQ(RdnTopics::desiredConfig(7), "mc/rdn/desired/device/07/config");
+    EXPECT_EQ(RdnTopics::desiredConfig(NodeKind::RDN, 7), "mc/rdn/desired/device/07/config");
     EXPECT_EQ(kind("mc/rdn/desired/device/07/config"), Kind::CONFIG);
     EXPECT_EQ(kind("mc/rdn/desired/device/08/config"), Kind::OTHER) << "another node's config";
     EXPECT_EQ(kind("mc/rdn/desired/event"), Kind::OTHER) << "the event comes in the config now";
     EXPECT_EQ(kind("mc/rdn/desired/registry/aabbccddeeff"), Kind::REGISTRY);
-    EXPECT_EQ(RdnTopics::classify("mc/rdn/desired/registry/aabbccddeeff", 7).detail,
-              "aabbccddeeff");
+    EXPECT_EQ(inbound("mc/rdn/desired/registry/aabbccddeeff").detail, "aabbccddeeff");
     EXPECT_EQ(kind("mc/rdn/status/07"), Kind::OTHER);
+    EXPECT_EQ(kind("mc/ldn/cmd/all/reboot"), Kind::OTHER) << "for the LDNs";
+}
+
+inline void ldnTopicsAreAKindOfTheirOwn() {
+    using RdnTopics::Kind;
+    using RdnTopics::NodeKind;
+    RdnUplinkFixture fixture;
+    fixture.context.nodeKind = NodeKind::LDN;
+    fixture.gainRoute();
+    fixture.tick();
+    EXPECT_EQ(fixture.mqtt.last.clientId, "ldn-07");
+    EXPECT_EQ(fixture.mqtt.last.willTopic, "mc/ldn/status/07");
+    fixture.mqtt.connect();
+    fixture.tick();
+    fixture.tick();
+    ASSERT_EQ(fixture.mqtt.published.size(), 2u);
+    EXPECT_EQ(fixture.mqtt.published[0].topic, "mc/ldn/status/07");
+    EXPECT_EQ(fixture.mqtt.published[1].topic, "mc/ldn/status/07/pb");
+    const std::vector<std::string> expected = {"mc/ldn/cmd/device/07/#", "mc/ldn/cmd/all/#",
+                                               "mc/ldn/desired/device/07/config",
+                                               "mc/ldn/desired/registry/#"};
+    EXPECT_EQ(fixture.mqtt.subscriptions, expected);
+
+    EXPECT_EQ(RdnTopics::record(NodeKind::LDN, 7, "match"), "mc/ldn/record/07/match");
+    EXPECT_EQ(RdnTopics::registrationScan(7), "mc/ldn/registration/07/scan");
+    EXPECT_EQ(RdnTopics::registrationResult(7), "mc/ldn/registration/07/result");
+
+    const auto inbound = [](const char* topic) {
+        return RdnTopics::classify(topic, NodeKind::LDN, 7);
+    };
+    EXPECT_EQ(inbound("mc/ldn/cmd/device/07/registration").kind, Kind::COMMAND);
+    EXPECT_EQ(inbound("mc/ldn/cmd/device/07/registration").detail, RdnTopics::REGISTRATION_ACTION);
+    EXPECT_EQ(inbound("mc/ldn/cmd/all/reboot").detail, "reboot");
+    EXPECT_EQ(inbound("mc/ldn/desired/device/07/config").kind, Kind::CONFIG);
+    EXPECT_EQ(inbound("mc/ldn/desired/registry/aabbccddeeff").kind, Kind::REGISTRY);
+    EXPECT_EQ(inbound("mc/ldn/cmd/device/08/registration").kind, Kind::OTHER);
+    EXPECT_EQ(inbound("mc/ldn/cmd/07/registration").kind, Kind::OTHER) << "the RDN's older form";
+    EXPECT_EQ(inbound("mc/rdn/cmd/all/reboot").kind, Kind::OTHER) << "for the RDNs";
 }

@@ -35,6 +35,8 @@ RDN::RDN(DriverConfig& driverConfig, const RdnSettings& settings)
     backhaul.peerComms = getPeerComms();
     backhaul.nowMs = clockMs;
 
+    // A node with an NFC reader is an LDN, which Mission Control treats as its own device.
+    if (getNfc() != nullptr) uplink.nodeKind = RdnTopics::NodeKind::LDN;
     uplink.mqtt = getMqttClient();
     uplink.backhaul = &backhaul;
     uplink.brokerUri = settings.brokerUri;
@@ -94,6 +96,7 @@ int RDN::begin() {
     forwarding.peerComms = backhaul.peerComms;
     forwarding.mqtt = uplink.mqtt;
     forwarding.registry = &registry;
+    forwarding.nodeKind = uplink.nodeKind;
     forwarding.nodeId = nodeId;
     forwarding.isOnline = [this]() { return uplinkApp->isOnline(); };
     recordForwarder = new RecordForwarder(forwarding);
@@ -184,7 +187,7 @@ std::string RDN::buildStatusReport() {
 }
 
 void RDN::onBrokerMessage(const std::string& topic, const std::string& payload, bool retained) {
-    const RdnTopics::Inbound inbound = RdnTopics::classify(topic, nodeId);
+    const RdnTopics::Inbound inbound = RdnTopics::classify(topic, uplink.nodeKind, nodeId);
     switch (inbound.kind) {
         case RdnTopics::Kind::COMMAND:
             // A command is an instruction for now. One the broker stored earlier

@@ -86,13 +86,13 @@ public:
         return getPeripheral<TimeSyncInterface>(TIME_SYNC_DRIVER_NAME);
     }
 
-    /** The NFC reader; null on a node that is not a registration station. */
+    /** The NFC reader. Having one makes the node an LDN; null on an RDN. */
     NfcInterface* getNfc() { return getPeripheral<NfcInterface>(NFC_DRIVER_NAME); }
 
     /** Shared backhaul state: what the app reads and writes, what the status report carries. */
     BackhaulContext* getBackhaul() { return &backhaul; }
 
-    /** The status report for `mc/rdn/status/{id}/pb`: an encoded alleycat.rdn.RdnStatus. Reads
+    /** The status report for `mc/{kind}/status/{id}/pb`: an encoded alleycat.rdn.RdnStatus. Reads
      * and resets the two since-the-last-report figures. */
     std::string buildStatusReport();
 

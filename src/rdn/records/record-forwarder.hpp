@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "apps/uplink/rdn-topics.hpp"
 #include "device/drivers/mqtt-client-interface.hpp"
 #include "device/drivers/peer-comms-interface.hpp"
 #include "records/pdn-registry.hpp"
@@ -38,6 +39,7 @@ public:
         PeerCommsInterface* peerComms = nullptr;
         MqttClientInterface* mqtt = nullptr;
         const PdnRegistry* registry = nullptr;
+        RdnTopics::NodeKind nodeKind = RdnTopics::NodeKind::RDN;
         uint8_t nodeId = 0;
         /** True while the broker session is up. */
         std::function<bool()> isOnline;

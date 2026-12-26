@@ -2251,6 +2251,7 @@ TEST(RdnUplink, countsTheStatusReportsTheSessionTakes) {
     rdnUplinkCountsTheStatusReportsTheSessionTakes();
 }
 TEST(RdnTopics, followTheMissionControlScheme) { rdnTopicsFollowTheMissionControlScheme(); }
+TEST(RdnTopics, anLdnIsAKindOfItsOwn) { ldnTopicsAreAKindOfTheirOwn(); }
 
 // ============================================
 // RDN RECORD FORWARDING TESTS

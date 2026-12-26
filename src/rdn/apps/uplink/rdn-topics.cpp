@@ -4,43 +4,61 @@
 
 namespace RdnTopics {
 
+namespace {
+
+std::string root(NodeKind nodeKind) { return std::string("mc/") + kindSegment(nodeKind); }
+
+/** What comes before the action in a command for this node. */
+std::string commandPrefix(NodeKind nodeKind, uint8_t nodeId) {
+    const char* scope = nodeKind == NodeKind::LDN ? "/cmd/device/" : "/cmd/";
+    return root(nodeKind) + scope + idSegment(nodeId) + "/";
+}
+
+}  // namespace
+
+const char* kindSegment(NodeKind nodeKind) { return nodeKind == NodeKind::LDN ? "ldn" : "rdn"; }
+
 std::string idSegment(uint8_t nodeId) {
     char text[4];
     std::snprintf(text, sizeof(text), "%02u", static_cast<unsigned>(nodeId % 100));
     return text;
 }
 
-std::string status(uint8_t nodeId) { return std::string(ROOT) + "/status/" + idSegment(nodeId); }
-
-std::string statusReport(uint8_t nodeId) { return status(nodeId) + "/pb"; }
-
-std::string commandsForNode(uint8_t nodeId) {
-    return std::string(ROOT) + "/cmd/" + idSegment(nodeId) + "/#";
+std::string status(NodeKind nodeKind, uint8_t nodeId) {
+    return root(nodeKind) + "/status/" + idSegment(nodeId);
 }
 
-std::string commandsForAll() { return std::string(ROOT) + "/cmd/all/#"; }
-
-std::string desiredConfig(uint8_t nodeId) {
-    return std::string(ROOT) + "/desired/device/" + idSegment(nodeId) + "/config";
+std::string statusReport(NodeKind nodeKind, uint8_t nodeId) {
+    return status(nodeKind, nodeId) + "/pb";
 }
 
-std::string registryPrefix() { return std::string(ROOT) + "/desired/registry/"; }
+std::string commandsForNode(NodeKind nodeKind, uint8_t nodeId) {
+    return commandPrefix(nodeKind, nodeId) + "#";
+}
 
-std::string registryAll() { return registryPrefix() + "#"; }
+std::string commandsForAll(NodeKind nodeKind) { return root(nodeKind) + "/cmd/all/#"; }
 
-std::string record(uint8_t nodeId, std::string_view kind) {
-    return std::string(ROOT) + "/record/" + idSegment(nodeId) + "/" + std::string(kind);
+std::string desiredConfig(NodeKind nodeKind, uint8_t nodeId) {
+    return root(nodeKind) + "/desired/device/" + idSegment(nodeId) + "/config";
+}
+
+std::string registryPrefix(NodeKind nodeKind) { return root(nodeKind) + "/desired/registry/"; }
+
+std::string registryAll(NodeKind nodeKind) { return registryPrefix(nodeKind) + "#"; }
+
+std::string record(NodeKind nodeKind, uint8_t nodeId, std::string_view kind) {
+    return root(nodeKind) + "/record/" + idSegment(nodeId) + "/" + std::string(kind);
 }
 
 std::string registrationScan(uint8_t nodeId) {
-    return std::string(ROOT) + "/registration/" + idSegment(nodeId) + "/scan";
+    return root(NodeKind::LDN) + "/registration/" + idSegment(nodeId) + "/scan";
 }
 
 std::string registrationResult(uint8_t nodeId) {
-    return std::string(ROOT) + "/registration/" + idSegment(nodeId) + "/result";
+    return root(NodeKind::LDN) + "/registration/" + idSegment(nodeId) + "/result";
 }
 
-Inbound classify(std::string_view topic, uint8_t nodeId) {
+Inbound classify(std::string_view topic, NodeKind nodeKind, uint8_t nodeId) {
     const auto after = [&](const std::string& prefix) -> std::string_view {
         if (topic.size() > prefix.size() && topic.substr(0, prefix.size()) == prefix) {
             return topic.substr(prefix.size());
@@ -48,12 +66,12 @@ Inbound classify(std::string_view topic, uint8_t nodeId) {
         return {};
     };
     for (const std::string& prefix :
-         {std::string(ROOT) + "/cmd/all/", std::string(ROOT) + "/cmd/" + idSegment(nodeId) + "/"}) {
+         {root(nodeKind) + "/cmd/all/", commandPrefix(nodeKind, nodeId)}) {
         const std::string_view action = after(prefix);
         if (!action.empty()) return {Kind::COMMAND, action};
     }
-    if (topic == desiredConfig(nodeId)) return {Kind::CONFIG, {}};
-    const std::string_view mac = after(registryPrefix());
+    if (topic == desiredConfig(nodeKind, nodeId)) return {Kind::CONFIG, {}};
+    const std::string_view mac = after(registryPrefix(nodeKind));
     if (!mac.empty()) return {Kind::REGISTRY, mac};
     return {};
 }

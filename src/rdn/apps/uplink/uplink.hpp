@@ -7,6 +7,7 @@
 #include "state/state-machine.hpp"
 #include "device/drivers/mqtt-client-interface.hpp"
 #include "apps/backhaul/backhaul-context.hpp"
+#include "apps/uplink/rdn-topics.hpp"
 
 // The RDN's MQTT session with Mission Control's broker. It follows the backhaul:
 // with no route there is nothing to connect over, and when the route changes the
@@ -21,6 +22,7 @@ struct UplinkContext {
     MqttClientInterface* mqtt = nullptr;
     /** Read only: whether there is a route, and which one. */
     const BackhaulContext* backhaul = nullptr;
+    RdnTopics::NodeKind nodeKind = RdnTopics::NodeKind::RDN;
     uint8_t nodeId = 0;
     std::string brokerUri;
     std::function<uint32_t()> nowMs;

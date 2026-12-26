@@ -53,7 +53,7 @@ typedef struct _alleycat_rdn_RdnStatus_RecordCounters {
 
  Each RDN publishes one, retained, about every 5 s while its broker session is
  up. Presence is not part of it: that stays the plain "online" / "offline"
- status and Last Will on mc/rdn/status/{node}.
+ status and Last Will on mc/{kind}/status/{node}.
 
  Counters run from boot and wrap at their type's limit. A consumer works out
  rates from the difference between two reports and treats a change of

@@ -12,8 +12,9 @@ void UplinkConnectingState::onStateMounted(RDN*) {
     context->sessionEpoch = context->backhaul->routeEpoch;
     MqttSessionConfig config;
     config.brokerUri = context->brokerUri;
-    config.clientId = "rdn-" + RdnTopics::idSegment(context->nodeId);
-    config.willTopic = RdnTopics::status(context->nodeId);
+    config.clientId = std::string(RdnTopics::kindSegment(context->nodeKind)) + "-" +
+                      RdnTopics::idSegment(context->nodeId);
+    config.willTopic = RdnTopics::status(context->nodeKind, context->nodeId);
     config.willPayload = "offline";
     refused = !context->mqtt->start(config);
     context->sessionOpen = !refused;

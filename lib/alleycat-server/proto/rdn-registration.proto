@@ -18,7 +18,7 @@ enum PdnState {
   PDN_STATE_HAS_PLAYER = 2;
 }
 
-// Station to Mission Control, on mc/rdn/registration/{node}/scan: what is on the
+// Station to Mission Control, on mc/ldn/registration/{node}/scan: what is on the
 // station now. Sent whenever that changes, and again after a reconnect.
 message BandScan {
   // Names this placement; never 0. The reply echoes it.
@@ -44,7 +44,7 @@ message BandScan {
   bool band_unreadable = 8;
 }
 
-// Mission Control to station, on mc/rdn/cmd/{node}/registration: write this
+// Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
 // player. Send it only once the server has linked the band to the player.
 message RegistrationApply {
   // The scan being answered. The station writes nothing when it is not the
@@ -58,7 +58,7 @@ message RegistrationApply {
   bool write_pdn = 3;
 }
 
-// Station to Mission Control, on mc/rdn/registration/{node}/result: how an
+// Station to Mission Control, on mc/ldn/registration/{node}/result: how an
 // apply went. Every apply that decodes gets one, unless a different apply for the
 // same scan replaces it before the band is written.
 message RegistrationResult {

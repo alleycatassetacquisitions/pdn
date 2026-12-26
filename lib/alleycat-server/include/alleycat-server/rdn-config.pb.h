@@ -14,7 +14,7 @@ typedef PB_BYTES_ARRAY_T(16) alleycat_rdn_RdnConfig_event_id_t;
 /* How one RDN should currently behave.
 
  The backend publishes one per node, retained, on
- mc/rdn/desired/device/{node}/config, where {node} is the node id as two
+ mc/{kind}/desired/device/{node}/config, where {node} is the node id as two
  digits.
 
  The message is the whole truth. The backend sends every setting every time,

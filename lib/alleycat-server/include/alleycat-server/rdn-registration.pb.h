@@ -32,7 +32,7 @@ typedef enum _alleycat_rdn_RegistrationResult_Outcome {
 typedef PB_BYTES_ARRAY_T(10) alleycat_rdn_BandScan_band_id_t;
 typedef PB_BYTES_ARRAY_T(6) alleycat_rdn_BandScan_band_event_tag_t;
 typedef PB_BYTES_ARRAY_T(6) alleycat_rdn_BandScan_pdn_mac_t;
-/* Station to Mission Control, on mc/rdn/registration/{node}/scan: what is on the
+/* Station to Mission Control, on mc/ldn/registration/{node}/scan: what is on the
  station now. Sent whenever that changes, and again after a reconnect. */
 typedef struct _alleycat_rdn_BandScan {
     /* Names this placement; never 0. The reply echoes it. */
@@ -52,7 +52,7 @@ typedef struct _alleycat_rdn_BandScan {
     bool band_unreadable;
 } alleycat_rdn_BandScan;
 
-/* Mission Control to station, on mc/rdn/cmd/{node}/registration: write this
+/* Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
  player. Send it only once the server has linked the band to the player. */
 typedef struct _alleycat_rdn_RegistrationApply {
     /* The scan being answered. The station writes nothing when it is not the
@@ -65,7 +65,7 @@ typedef struct _alleycat_rdn_RegistrationApply {
 } alleycat_rdn_RegistrationApply;
 
 typedef PB_BYTES_ARRAY_T(10) alleycat_rdn_RegistrationResult_band_id_t;
-/* Station to Mission Control, on mc/rdn/registration/{node}/result: how an
+/* Station to Mission Control, on mc/ldn/registration/{node}/result: how an
  apply went. Every apply that decodes gets one, unless a different apply for the
  same scan replaces it before the band is written. */
 typedef struct _alleycat_rdn_RegistrationResult {

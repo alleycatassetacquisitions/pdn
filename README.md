@@ -79,7 +79,7 @@ You can find the developer wiki [here](https://deepwiki.com/alleycatassetacquisi
    - `esp32-s3_pdn_debug` - Standard Development build
    - `esp32-s3_rdn_release` - Relay Data Node release build. Set `RDN_NODE_ID` (2-99) in the environment to stamp the board's node id; leave it unset to keep the id the board already has
    - `esp32-s3_rdn_debug` - Relay Data Node development build
-   - `esp32-s3_ldn_release` - Linking Data Node (LDN), the registration station: an RDN on a reused PDN brain board, with a PN532 NFC reader in place of the screen
+   - `esp32-s3_ldn_release` - Linking Data Node (LDN), the registration station: a node in the RDN tree on a reused PDN brain board, with a PN532 NFC reader in place of the screen. Its MQTT topics are under `mc/ldn`
    - `native_cli` - Build the native CLI tool for simulated development (Unix/WSL only)
 
 6. Flash the PDN firmware to your device:
