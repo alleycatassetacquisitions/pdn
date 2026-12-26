@@ -18,6 +18,7 @@ using ::testing::Return;
 // parser, then the ESP-NOW context exchange completed to commit the link.
 class PosseManagerTests : public testing::Test {
 public:
+    /** Creates a player and captures radio callbacks for the posse. */
     void SetUp() override {
         fakeClock = new FakePlatformClock();
         SimpleTimer::setPlatformClock(fakeClock);
@@ -27,7 +28,7 @@ public:
         device.serialManager->setOutputJack(&outJack);
         device.serialManager->setInputJack(&inJack);
         ON_CALL(*device.mockPeerComms,
-                setPacketHandler(testing::Eq(PktType::kPdnConnectionContext), _, _))
+                setPacketHandler(testing::Eq(PktType::PDN_CONNECTION_CONTEXT), _, _))
         .WillByDefault(
         testing::DoAll(testing::SaveArg<1>(&contextHandler), testing::SaveArg<2>(&contextCtx)));
         // Role announces have no reply packet: the radio's send result is the
@@ -47,6 +48,7 @@ public:
         EXPECT_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillRepeatedly(Return(1));
     }
 
+    /** Releases managers before their device. */
     void TearDown() override {
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
@@ -63,6 +65,7 @@ public:
         contextHandler(peerMac, bytes.data(), bytes.size(), contextCtx);
     }
 
+    /** Simulates a cable connection to the specified peer. */
     void connectJackTo(NativeSerialDriver& jack, const uint8_t* peerMac,
                        const uint8_t* advertisedHead = nullptr, bool isHunter = false) {
         deliverFrame(jack, chainHelloFrame(peerMac, advertisedHead));
@@ -1322,7 +1325,7 @@ inline void posseGameEventCountdownIsFireAndForget(PosseManagerTests* suite) {
     .WillRepeatedly([&](const uint8_t*, PktType, const uint8_t* data, const size_t) {
         ChainGameEventPayload p;
         memcpy(&p, data, sizeof(p));
-        if (p.event_type == (uint8_t)ChainGameEventType::COUNTDOWN) {
+        if (p.eventType == (uint8_t)ChainGameEventType::COUNTDOWN) {
             seqId = p.seqId;
             countdownSends++;
         }
@@ -1354,7 +1357,7 @@ inline void posseGameEventWinIsTrackedAndRetried(PosseManagerTests* suite) {
         if (memcmp(mac, MockDevice::BROADCAST_MAC, 6) == 0) {
             ChainGameEventPayload p;
             memcpy(&p, data, sizeof(p));
-            if (p.event_type == (uint8_t)ChainGameEventType::WIN) {
+            if (p.eventType == (uint8_t)ChainGameEventType::WIN) {
                 winSeqId = p.seqId;
                 captured = p;
                 winSends++;
@@ -1386,7 +1389,7 @@ inline void posseGameEventAckClearsPending(PosseManagerTests* suite) {
         if (memcmp(mac, MockDevice::BROADCAST_MAC, 6) == 0) {
             ChainGameEventPayload p;
             memcpy(&p, data, sizeof(p));
-            if (p.event_type == (uint8_t)ChainGameEventType::LOSS) winSeqId = p.seqId;
+            if (p.eventType == (uint8_t)ChainGameEventType::LOSS) winSeqId = p.seqId;
         }
         return 1;
     });

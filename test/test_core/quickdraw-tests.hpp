@@ -2035,7 +2035,7 @@ public:
     /** Delivers a chain game event from `challenger` the way the radio does. */
     void sendChainGameEvent(ChainGameEventType type, uint8_t seqId) {
         ChainGameEventPayload event{};
-        event.event_type = static_cast<uint8_t>(type);
+        event.eventType = static_cast<uint8_t>(type);
         event.seqId = seqId;
         memcpy(event.challengerMac, challenger, 6);
         chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&event), sizeof(event),
@@ -2091,7 +2091,7 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
 
     ASSERT_NE(suite->chainGameEventHandler, nullptr);
     ChainGameEventPayload countdown{};
-    countdown.event_type = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
+    countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
     countdown.seqId = 0;
     // The frame is broadcast and the challenger it names is what admits it, so an
     // unset challengerMac here would be dropped before the reset under test runs.

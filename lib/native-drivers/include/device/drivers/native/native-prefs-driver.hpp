@@ -111,7 +111,7 @@ private:
 
     void requireRegisteredNamespace(const std::string& ns) const {
         if (registeredNamespaces.find(ns) == registeredNamespaces.end()) {
-            throw UnknownStorageNamespaceException(ns);  // catastrophic: caller used an unregistered namespace
+            throw UnknownStorageNamespaceException(ns);  // catastrophic: unknown namespace
         }
     }
 

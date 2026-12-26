@@ -190,7 +190,7 @@ private:
     nvs_handle_t requireHandle(const std::string& ns) {
         auto it = namespaceHandles.find(ns);
         if (it == namespaceHandles.end()) {
-            throw UnknownStorageNamespaceException(ns);  // catastrophic: caller used an unregistered namespace
+            throw UnknownStorageNamespaceException(ns);  // catastrophic: unknown namespace
         }
         return it->second;
     }

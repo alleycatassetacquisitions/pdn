@@ -132,8 +132,8 @@ public:
     }
 
     uint8_t* getMacAddress() override {
-        esp_read_mac(macAddress_, ESP_MAC_WIFI_STA);
-        return macAddress_;
+        esp_read_mac(macAddress, ESP_MAC_WIFI_STA);
+        return macAddress;
     }
 
     void setHttpClientState(HttpClientState state) override {
@@ -578,7 +578,7 @@ private:
 
     // Configuration
     WifiConfig* wifiConfig = nullptr;
-    uint8_t macAddress_[6];
+    uint8_t macAddress[6];
 
     // WiFi connection state
     bool wifiConnected = false;

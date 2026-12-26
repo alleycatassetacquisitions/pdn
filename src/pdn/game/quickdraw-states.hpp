@@ -62,6 +62,7 @@ enum QuickdrawStateId {
 
 class Sleep : public TypedState<PDN> {
 public:
+    /** Binds the player whose device is sleeping. */
     explicit Sleep(const GameContext& ctx);
     ~Sleep();
 
@@ -79,6 +80,7 @@ private:
 
 class AwakenSequence : public TypedState<PDN> {
 public:
+    /** Prepares the wake sequence for this session. */
     explicit AwakenSequence(const GameContext& ctx);
     ~AwakenSequence() override;
     void onStateMounted(PDN* pdn) override;
@@ -97,6 +99,7 @@ private:
 
 class Idle : public ConnectState<PDN> {
 public:
+    /** Binds the idle screen to the current game session. */
     explicit Idle(const GameContext& ctx);
     ~Idle();
 
@@ -133,6 +136,7 @@ private:
 
 class SupporterReady : public ConnectState<PDN> {
 public:
+    /** Prepares a supporter to confirm for the challenger. */
     explicit SupporterReady(const GameContext& ctx);
     ~SupporterReady();
 
@@ -141,8 +145,8 @@ public:
     void onStateDismounted(PDN* pdn) override;
     bool transitionToIdle();
 
-    // Called by GameSession's chain-game-event packet handler.
-    void onChainGameEventReceived(uint8_t event_type, const uint8_t* senderMac);
+    /** Handles a chain event from the identified sender. */
+    void onChainGameEventReceived(uint8_t eventType, const uint8_t* senderMac);
 
 public:
     // Button callback in onStateMounted uses these via `this` capture.
@@ -385,6 +389,7 @@ private:
 
 class Win : public TypedState<PDN> {
 public:
+    /** Binds the victory display to the current match. */
     explicit Win(const GameContext& ctx);
     ~Win();
 
@@ -404,6 +409,7 @@ private:
 
 class Lose : public TypedState<PDN> {
 public:
+    /** Binds the loss display to the current match. */
     explicit Lose(const GameContext& ctx);
     ~Lose();
 
@@ -423,6 +429,7 @@ private:
 
 class ShootoutProposal : public TypedState<PDN> {
 public:
+    /** Prepares the shootout invitation. */
     explicit ShootoutProposal(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -438,6 +445,7 @@ private:
 
 class ShootoutBracketReveal : public TypedState<PDN> {
 public:
+    /** Prepares to display the tournament bracket. */
     explicit ShootoutBracketReveal(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -456,6 +464,7 @@ private:
 
 class ShootoutSpectator : public TypedState<PDN> {
 public:
+    /** Tracks the tournament while other players compete. */
     explicit ShootoutSpectator(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -475,20 +484,23 @@ private:
 
 class ShootoutEliminated : public TypedState<PDN> {
 public:
+    /** Prepares the eliminated player's view. */
     explicit ShootoutEliminated(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
 
-    bool transitionToFinalStandings();
+    /** True when the tournament has ended for all players. */
+    bool transitionToFinalStandings() const;
 
 private:
-    ShootoutManager* shootout_;
-    bool shouldGoToFinalStandings_ = false;
+    ShootoutManager* shootout;
+    bool shouldGoToFinalStandings = false;
 };
 
 class ShootoutFinalStandings : public TypedState<PDN> {
 public:
+    /** Prepares the final tournament standings. */
     explicit ShootoutFinalStandings(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -498,13 +510,14 @@ public:
     bool transitionToSleep();
 
 private:
-    ShootoutManager* shootout_;
+    ShootoutManager* shootout;
     RemoteDeviceCoordinator* remoteDeviceCoordinator;
     bool shouldGoToSleep_ = false;
 };
 
 class ShootoutAborted : public TypedState<PDN> {
 public:
+    /** Prepares the view for an interrupted shootout. */
     explicit ShootoutAborted(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -513,7 +526,7 @@ public:
     bool transitionToIdle();
 
 private:
-    ShootoutManager* shootout_;
+    ShootoutManager* shootout;
     SimpleTimer displayTimer_;
     bool shouldGoToIdle_ = false;
     static constexpr unsigned long ABORTED_DISPLAY_MS = 2000;
@@ -521,6 +534,7 @@ private:
 
 class SymbolState : public ConnectState<PDN> {
 public:
+    /** Binds symbol selection to the wireless exchange. */
     explicit SymbolState(const GameContext& ctx);
     ~SymbolState();
 
@@ -566,6 +580,7 @@ private:
 
 class SymbolMatched : public ConnectState<PDN> {
 public:
+    /** Prepares the display for a matched symbol. */
     explicit SymbolMatched(const GameContext& ctx);
     ~SymbolMatched();
 

@@ -150,7 +150,7 @@ public:
      * packet with the MAC-layer SEND_SUCCESS/FAIL verdict; drives the reliable
      * transport's ack in place of a round-trip ack packet.
      */
-    void setEspNowSendStatusHandler(PktType packetType, PeerCommsInterface::SendStatusCallback callback, void* ctx) {
+    void setEspNowSendStatusHandler(PktType packetType, const PeerCommsInterface::SendStatusCallback& callback, void* ctx) {
         peerComms->setSendStatusHandler(packetType, callback, ctx);
     }
 

@@ -220,7 +220,7 @@ public:
     /** Drops the packet type's handler. */
     void clearPacketHandler(PktType packetType) override { handlers.erase(packetType); }
     /** One send-status handler per packet type. */
-    void setSendStatusHandler(PktType packetType, SendStatusCallback callback, void* ctx) override {
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback, void* ctx) override {
         statusHandlers[packetType] = {std::move(callback), ctx};
     }
     /** Drops the packet type's send-status handler. */

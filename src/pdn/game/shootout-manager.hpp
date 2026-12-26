@@ -59,7 +59,9 @@ public:
     /** Overrides the ring member roster for tests (empty clears). */
     void setRingMembersForTest(const std::vector<std::array<uint8_t, 6>>& members);
 
+    /** Handles local detection of a closed cable ring. */
     void onRingClosed();
+    /** Processes a ring closure reported by another device. */
     void onRingClosedReceived(const uint8_t* fromMac,
                               const std::vector<std::array<uint8_t, 6>>& members);
     /**
@@ -106,6 +108,7 @@ public:
      */
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> getCurrentMatchPair() const;
 
+    /** Processes the proposed bracket from the sending peer. */
     void onBracketReceived(const uint8_t* fromMac,
                            const std::vector<std::array<uint8_t, 6>>& offeredBracket,
                            uint8_t seqId);

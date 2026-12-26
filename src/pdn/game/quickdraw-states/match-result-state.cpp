@@ -6,11 +6,7 @@
 #define MATCH_RESULT_TAG "MATCH_RESULT"
 
 MatchResult::MatchResult(const GameContext& ctx)
-    : TypedState<PDN>(QuickdrawStateId::MATCH_RESULT) {
-    this->player = ctx.player;
-    this->matchManager = ctx.matchManager;
-    this->shootoutManager = ctx.shootoutManager;
-}
+    : TypedState<PDN>(QuickdrawStateId::MATCH_RESULT), player(ctx.player), matchManager(ctx.matchManager), shootoutManager(ctx.shootoutManager) {}
 
 MatchResult::~MatchResult() {
     LOG_I(MATCH_RESULT_TAG, "Match result state destroyed");

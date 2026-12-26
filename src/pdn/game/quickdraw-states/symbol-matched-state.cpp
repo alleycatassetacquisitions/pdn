@@ -7,10 +7,7 @@
 static const char* TAG = "SymbolMatched";
 
 SymbolMatched::SymbolMatched(const GameContext& ctx)
-    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, SYMBOL_MATCHED) {
-    this->player = ctx.player;
-    this->symbolWirelessManager = ctx.symbolWirelessManager;
-}
+    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, SYMBOL_MATCHED), player(ctx.player), symbolWirelessManager(ctx.symbolWirelessManager) {}
 
 SymbolMatched::~SymbolMatched() {
     this->player = nullptr;

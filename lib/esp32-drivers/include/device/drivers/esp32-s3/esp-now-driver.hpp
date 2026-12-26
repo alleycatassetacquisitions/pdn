@@ -303,7 +303,7 @@ public:
      * SEND_SUCCESS or a final SEND_FAIL for a packet of this type. Drives the
      * reliable-transport ack.
      */
-    void setSendStatusHandler(PktType packetType, SendStatusCallback callback, void* ctx) override {
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback, void* ctx) override {
         sendStatusHandlers[(int)packetType].first = callback;
         sendStatusHandlers[(int)packetType].second = ctx;
     }

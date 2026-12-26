@@ -335,7 +335,7 @@ inline void rdcContextSendClearedBySendSuccess(RDCHelloTests* suite) {
     // fed back through onSendResult, exactly as the driver's send callback does.
     std::vector<uint8_t> sentPayload;
     ON_CALL(*suite->device.mockPeerComms,
-            sendData(_, PktType::kPdnConnectionContext, _, _))
+            sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::Invoke([&sentPayload](const uint8_t*, PktType, const uint8_t* data,
                                            size_t len) {
@@ -349,7 +349,7 @@ inline void rdcContextSendClearedBySendSuccess(RDCHelloTests* suite) {
     ASSERT_EQ(sentPayload.size(), sizeof(PdnConnectionContext));
 
     suite->transport()->onSendResult(
-        PktType::kPdnConnectionContext, peer, sentPayload.data(), sentPayload.size(), true);
+        PktType::PDN_CONNECTION_CONTEXT, peer, sentPayload.data(), sentPayload.size(), true);
 
     EXPECT_FALSE(suite->rdc.isContextSendPending(peer));
 }
@@ -384,7 +384,7 @@ inline void rdcContextReceiveConnectsJack(RDCHelloTests* suite) {
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/2, /*userId=*/4242, /*seqId=*/9);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);  // commit Connecting->Connected
 
     EXPECT_EQ(cbCount, 1);
@@ -417,7 +417,7 @@ inline void rdcContextInputJackInitiates(RDCHelloTests* suite) {
     // Receiving the peer's context completes the input jack; nothing is sent back.
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);  // commit Connecting->Connected
 
     EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
@@ -432,7 +432,7 @@ inline void rdcContextCompletesBothJacksForSamePeer(RDCHelloTests* suite) {
 
     ON_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
     int contextSends = 0;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::InvokeWithoutArgs([&contextSends]() { contextSends++; }), Return(1)));
 
@@ -448,7 +448,7 @@ inline void rdcContextCompletesBothJacksForSamePeer(RDCHelloTests* suite) {
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
 
     EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
@@ -470,7 +470,7 @@ inline void rdcContextBeforeConnectingIsBufferedAndApplied(RDCHelloTests* suite)
               RemoteDeviceCoordinator::HelloLinkState::IDLE);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::IDLE);
@@ -494,13 +494,13 @@ inline void rdcContextEvictionOrdersByAgeAcrossRollover(RDCHelloTests* suite) {
     for (uint8_t firstByte = 0xC1; firstByte <= 0xC8; ++firstByte) {
         const uint8_t peer[6] = {firstByte, 0x02, 0x03, 0x04, 0x05, 0x06};
         suite->transport()->deliverIncoming(
-            PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+            PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
         suite->fakeClock->advance(10);
     }
 
     const uint8_t ninth[6] = {0xC9, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, ninth, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, ninth, ctx.data(), ctx.size());
 
     suite->deliverHello(suite->outJack, suite->helloFrame(0xC1));
     suite->deliverHello(suite->inJack, suite->helloFrame(0xC6));
@@ -543,7 +543,7 @@ inline void rdcCachedContextCompletesBoth2NodeRingJacks(RDCHelloTests* suite) {
               RemoteDeviceCoordinator::HelloLinkState::IDLE);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
 
     // Both HELLOs arrive from the same peer; one sync drives both jacks Idle->Connecting
     // (OUTPUT first). OUTPUT drains the cache, and INPUT — connecting right after — must
@@ -624,7 +624,7 @@ inline void rdcLinkDeathCancelsPendingContextSend(RDCHelloTests* suite) {
     const uint8_t peer[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     int contextSends = 0;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::InvokeWithoutArgs([&contextSends]() { contextSends++; }), Return(1)));
 
@@ -656,7 +656,7 @@ inline void rdcReplugAfterFailedExchangeRecovers(RDCHelloTests* suite) {
     const uint8_t peer[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     int contextSends = 0;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::InvokeWithoutArgs([&contextSends]() { contextSends++; }), Return(1)));
 
@@ -678,7 +678,7 @@ inline void rdcReplugAfterFailedExchangeRecovers(RDCHelloTests* suite) {
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -693,7 +693,7 @@ inline void rdcConnectedPeerRetryTriggersContextResend(RDCHelloTests* suite) {
 
     int contextSends = 0;
     std::vector<uint8_t> sentPayload;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::Invoke([&](const uint8_t*, PktType, const uint8_t* data, size_t len) {
                 contextSends++;
@@ -706,12 +706,12 @@ inline void rdcConnectedPeerRetryTriggersContextResend(RDCHelloTests* suite) {
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(contextSends, 1);
     suite->transport()->onSendResult(
-        PktType::kPdnConnectionContext, peer, sentPayload.data(), sentPayload.size(), true);
+        PktType::PDN_CONNECTION_CONTEXT, peer, sentPayload.data(), sentPayload.size(), true);
     ASSERT_FALSE(suite->rdc.isContextSendPending(peer));
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -720,7 +720,7 @@ inline void rdcConnectedPeerRetryTriggersContextResend(RDCHelloTests* suite) {
     // The peer retries (fresh seqId): we resend our context and stay CONNECTED.
     std::vector<uint8_t> retry = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/4);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, retry.data(), retry.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, retry.data(), retry.size());
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(contextSends, 2);
     EXPECT_TRUE(suite->rdc.isContextSendPending(peer));
@@ -730,7 +730,7 @@ inline void rdcConnectedPeerRetryTriggersContextResend(RDCHelloTests* suite) {
     // A context from a MAC no jack tracks is buffered only — no resend to strangers.
     std::vector<uint8_t> unknown = pdnContextBytes(/*chainRole=*/1, /*userId=*/9, /*seqId=*/5);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, stranger, unknown.data(), unknown.size());
+        PktType::PDN_CONNECTION_CONTEXT, stranger, unknown.data(), unknown.size());
     EXPECT_EQ(contextSends, 2);
 }
 
@@ -742,7 +742,7 @@ inline void rdcConnectedRetryResendThrottled(RDCHelloTests* suite) {
 
     int contextSends = 0;
     std::vector<uint8_t> sentPayload;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::Invoke([&](const uint8_t*, PktType, const uint8_t* data, size_t len) {
                 contextSends++;
@@ -755,10 +755,10 @@ inline void rdcConnectedRetryResendThrottled(RDCHelloTests* suite) {
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(contextSends, 1);
     suite->transport()->onSendResult(
-        PktType::kPdnConnectionContext, peer, sentPayload.data(), sentPayload.size(), true);
+        PktType::PDN_CONNECTION_CONTEXT, peer, sentPayload.data(), sentPayload.size(), true);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -766,23 +766,23 @@ inline void rdcConnectedRetryResendThrottled(RDCHelloTests* suite) {
     // First retry resends; ack it so pending cannot mask the throttle.
     std::vector<uint8_t> retry1 = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/4);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, retry1.data(), retry1.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, retry1.data(), retry1.size());
     ASSERT_EQ(contextSends, 2);
     suite->transport()->onSendResult(
-        PktType::kPdnConnectionContext, peer, sentPayload.data(), sentPayload.size(), true);
+        PktType::PDN_CONNECTION_CONTEXT, peer, sentPayload.data(), sentPayload.size(), true);
     ASSERT_FALSE(suite->rdc.isContextSendPending(peer));
 
     // Second retry inside the window: throttled, exactly one resend total.
     std::vector<uint8_t> retry2 = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/5);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, retry2.data(), retry2.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, retry2.data(), retry2.size());
     EXPECT_EQ(contextSends, 2);
 
     // Window expired: a genuine still-CONNECTING peer's next cycle resends again.
     suite->fakeClock->advance(RemoteDeviceCoordinator::CONTEXT_EXCHANGE_TIMEOUT_MS + 1);
     std::vector<uint8_t> retry3 = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/6);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, retry3.data(), retry3.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, retry3.data(), retry3.size());
     EXPECT_EQ(contextSends, 3);
 }
 
@@ -796,7 +796,7 @@ inline void rdcLinkDeathClearsPeerChainRole(RDCHelloTests* suite) {
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/2, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -824,9 +824,9 @@ inline void rdcDuplicateContextSameTickFiresCallbackOnce(RDCHelloTests* suite) {
     std::vector<uint8_t> first = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3, /*gameRole=*/0);
     std::vector<uint8_t> second = pdnContextBytes(/*chainRole=*/2, /*userId=*/99, /*seqId=*/4, /*gameRole=*/1);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, first.data(), first.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, first.data(), first.size());
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, second.data(), second.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, second.data(), second.size());
     EXPECT_EQ(callbacks, 1);
 
     suite->rdc.sync(&suite->device);
@@ -1578,7 +1578,7 @@ inline void rdcJoinAnnouncesToHeadAndGatesConfirmed(RDCHelloTests* suite) {
     const uint8_t head[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
 
     RosterSendCapture announce;
-    captureSends(suite, PktType::kConnectionAnnounce, announce);
+    captureSends(suite, PktType::CONNECTION_ANNOUNCE, announce);
 
     // Upstream HELLO arrives: head adopted, but the exchange is incomplete, so
     // no announce yet.
@@ -1589,7 +1589,7 @@ inline void rdcJoinAnnouncesToHeadAndGatesConfirmed(RDCHelloTests* suite) {
     // Upstream context lands: the join moment.
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, upstream, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, upstream, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(announce.count, 1);
     EXPECT_EQ(0, memcmp(announce.lastDst.data(), head, 6));
@@ -1603,7 +1603,7 @@ inline void rdcJoinAnnouncesToHeadAndGatesConfirmed(RDCHelloTests* suite) {
     suite->rdc.emitHello();
     EXPECT_EQ(parseEmittedHello(suite->outJack.getOutput()).flags & HELLO_FLAG_CONFIRMED, 0);
 
-    suite->transport()->onSendResult(PktType::kConnectionAnnounce, head,
+    suite->transport()->onSendResult(PktType::CONNECTION_ANNOUNCE, head,
                                      announce.lastPayload.data(),
                                      announce.lastPayload.size(), true);
     suite->outJack.clearOutput();
@@ -1620,16 +1620,16 @@ inline void rdcHeadChangeDropsConfirmedAndReannounces(RDCHelloTests* suite) {
     const uint8_t newHead[6] = {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5};
 
     RosterSendCapture announce;
-    captureSends(suite, PktType::kConnectionAnnounce, announce);
+    captureSends(suite, PktType::CONNECTION_ANNOUNCE, announce);
 
     suite->deliverHello(suite->inJack, chainHelloFrame(upstream, head));
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, upstream, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, upstream, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(announce.count, 1);
-    suite->transport()->onSendResult(PktType::kConnectionAnnounce, head,
+    suite->transport()->onSendResult(PktType::CONNECTION_ANNOUNCE, head,
                                      announce.lastPayload.data(),
                                      announce.lastPayload.size(), true);
     suite->outJack.clearOutput();
@@ -1645,7 +1645,7 @@ inline void rdcHeadChangeDropsConfirmedAndReannounces(RDCHelloTests* suite) {
     suite->rdc.emitHello();
     EXPECT_EQ(parseEmittedHello(suite->outJack.getOutput()).flags & HELLO_FLAG_CONFIRMED, 0);
 
-    suite->transport()->onSendResult(PktType::kConnectionAnnounce, newHead,
+    suite->transport()->onSendResult(PktType::CONNECTION_ANNOUNCE, newHead,
                                      announce.lastPayload.data(),
                                      announce.lastPayload.size(), true);
     suite->outJack.clearOutput();
@@ -1662,7 +1662,7 @@ inline void rdcHeadChangeStopsTheAnnounceToTheOldHead(RDCHelloTests* suite) {
     const uint8_t oldHead[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
     const uint8_t newHead[6] = {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5};
     RosterSendCapture announce;
-    captureSends(suite, PktType::kConnectionAnnounce, announce);
+    captureSends(suite, PktType::CONNECTION_ANNOUNCE, announce);
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, oldHead));
     ASSERT_EQ(announce.count, 1);
@@ -1702,20 +1702,20 @@ inline void rdcHeadBuildsAndPrunesRoster(RDCHelloTests* suite) {
     std::vector<uint8_t> a1 = announceBytes(suite->localMac, 1);
     std::vector<uint8_t> a2 = announceBytes(c1, 1);
     std::vector<uint8_t> a3 = announceBytes(c2, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, c1, a1.data(), a1.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, c2, a2.data(), a2.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, c3, a3.data(), a3.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, c1, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, c2, a2.data(), a2.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, c3, a3.data(), a3.size());
     EXPECT_EQ(membershipChanges, 3);
     EXPECT_EQ(suite->rdc.getChainMembers().size(), 3u);
 
     // A re-announce with identical content is not a membership change.
     std::vector<uint8_t> dup = announceBytes(c1, 2);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, c2, dup.data(), dup.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, c2, dup.data(), dup.size());
     EXPECT_EQ(membershipChanges, 3);
 
     // c2 departs: c3 hangs off c2, so both go.
     std::vector<uint8_t> report = disconnectReportBytes(c2, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, c1, report.data(), report.size());
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, c1, report.data(), report.size());
     EXPECT_EQ(membershipChanges, 4);
     std::vector<std::array<uint8_t, 6>> members = suite->rdc.getChainMembers();
     ASSERT_EQ(members.size(), 1u);
@@ -1730,7 +1730,7 @@ inline void rdcChildReportsDownstreamLossToHead(RDCHelloTests* suite) {
     const uint8_t downstream[6] = {0xD1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
     int membershipChanges = 0;
     suite->rdc.setOnMembershipChange([&]() { membershipChanges++; });
 
@@ -1742,7 +1742,7 @@ inline void rdcChildReportsDownstreamLossToHead(RDCHelloTests* suite) {
 
     // Not the head: an announce reaching this device must not grow a roster.
     std::vector<uint8_t> stray = announceBytes(head, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, downstream,
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, downstream,
                                         stray.data(), stray.size());
     EXPECT_EQ(membershipChanges, 0);
     EXPECT_TRUE(suite->rdc.getChainMembers().empty());
@@ -1770,8 +1770,8 @@ inline void rdcRingLatchedNeverAnnouncesOrReportsToSelf(RDCHelloTests* suite) {
 
     RosterSendCapture announce;
     RosterSendCapture report;
-    captureSends(suite, PktType::kConnectionAnnounce, announce);
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::CONNECTION_ANNOUNCE, announce);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
     int membershipChanges = 0;
     suite->rdc.setOnMembershipChange([&]() { membershipChanges++; });
 
@@ -1783,13 +1783,13 @@ inline void rdcRingLatchedNeverAnnouncesOrReportsToSelf(RDCHelloTests* suite) {
     // nothing: this device holds no head above itself.
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/9);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, lowNeighbour, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, lowNeighbour, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(announce.count, 0);
 
     // The ring's members announce to it like to any head.
     std::vector<uint8_t> join = announceBytes(suite->localMac, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, downstream,
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, downstream,
                                         join.data(), join.size());
     ASSERT_EQ(membershipChanges, 1);
     EXPECT_EQ(suite->rdc.getChainMembers().size(), 1u);
@@ -1812,7 +1812,7 @@ inline void rdcDemotedHeadTransfersRoster(RDCHelloTests* suite) {
     const uint8_t newHead[6] = {0x11, 0x11, 0x11, 0x11, 0x11, 0x11};
 
     RosterSendCapture transfer;
-    captureSends(suite, PktType::kHeadTransfer, transfer);
+    captureSends(suite, PktType::HEAD_TRANSFER, transfer);
     int membershipChanges = 0;
     suite->rdc.setOnMembershipChange([&]() { membershipChanges++; });
 
@@ -1820,8 +1820,8 @@ inline void rdcDemotedHeadTransfersRoster(RDCHelloTests* suite) {
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::HEAD);
     std::vector<uint8_t> a1 = announceBytes(suite->localMac, 1);
     std::vector<uint8_t> a2 = announceBytes(memberA, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberA, a1.data(), a1.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberB, a2.data(), a2.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberA, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberB, a2.data(), a2.size());
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 2u);
     ASSERT_EQ(membershipChanges, 2);
 
@@ -1854,7 +1854,7 @@ inline void rdcOutputLossOfOwnHeadSendsNoReport(RDCHelloTests* suite) {
     const uint8_t head[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
 
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, head));
@@ -1887,13 +1887,13 @@ inline void rdcHeadIgnoresSelfDisconnectReport(RDCHelloTests* suite) {
 
     std::vector<uint8_t> a1 = announceBytes(suite->localMac, 1);
     std::vector<uint8_t> a2 = announceBytes(c1, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, c1, a1.data(), a1.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, c2, a2.data(), a2.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, c1, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, c2, a2.data(), a2.size());
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 2u);
     ASSERT_EQ(membershipChanges, 2);
 
     std::vector<uint8_t> selfReport = disconnectReportBytes(suite->localMac, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, c1,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, c1,
                                         selfReport.data(), selfReport.size());
     EXPECT_EQ(suite->rdc.getChainMembers().size(), 2u);
     EXPECT_EQ(membershipChanges, 2);
@@ -1912,7 +1912,7 @@ inline void rdcHeadTransferDoesNotOverwriteAnnouncedUpstream(RDCHelloTests* suit
 
     // The member's announce lands first, recording its true upstream (b1).
     std::vector<uint8_t> a1 = announceBytes(b1, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, member, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, member, a1.data(), a1.size());
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 1u);
 
     // The demoted head's transfer arrives late, listing the same member under
@@ -1922,13 +1922,13 @@ inline void rdcHeadTransferDoesNotOverwriteAnnouncedUpstream(RDCHelloTests* suit
     memcpy(m.data(), member, 6);
     memcpy(staleUpstream.data(), oldHead, 6);
     std::vector<uint8_t> handoff = headTransferBytes({{m, staleUpstream}}, 5);
-    suite->transport()->deliverIncoming(PktType::kHeadTransfer, oldHead,
+    suite->transport()->deliverIncoming(PktType::HEAD_TRANSFER, oldHead,
                                         handoff.data(), handoff.size());
 
     // The demoted head departing must not take the member with it: the member's
     // recorded upstream is still b1.
     std::vector<uint8_t> report = disconnectReportBytes(oldHead, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, b1,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, b1,
                                         report.data(), report.size());
     std::vector<std::array<uint8_t, 6>> members = suite->rdc.getChainMembers();
     ASSERT_EQ(members.size(), 1u);
@@ -1945,14 +1945,14 @@ inline void rdcDemotedDeviceForwardsDisconnectReport(RDCHelloTests* suite) {
     const uint8_t reporter[6] = {0xC1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture forwarded;
-    captureSends(suite, PktType::kDisconnectReport, forwarded);
+    captureSends(suite, PktType::DISCONNECT_REPORT, forwarded);
 
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, head));
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::CHILD);
 
     std::vector<uint8_t> report = disconnectReportBytes(lost, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, reporter,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, reporter,
                                         report.data(), report.size());
     ASSERT_EQ(forwarded.count, 1);
     EXPECT_EQ(0, memcmp(forwarded.lastDst.data(), head, 6));
@@ -1974,13 +1974,13 @@ inline void rdcStandaloneIgnoresLateRosterTraffic(RDCHelloTests* suite) {
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::STANDALONE);
 
     std::vector<uint8_t> late = announceBytes(oldHead, 3);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, m1, late.data(), late.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, m1, late.data(), late.size());
     std::array<uint8_t, 6> m{};
     std::array<uint8_t, 6> mUpstream{};
     memcpy(m.data(), m2, 6);
     memcpy(mUpstream.data(), oldHead, 6);
     std::vector<uint8_t> handoff = headTransferBytes({{m, mUpstream}}, 4);
-    suite->transport()->deliverIncoming(PktType::kHeadTransfer, oldHead,
+    suite->transport()->deliverIncoming(PktType::HEAD_TRANSFER, oldHead,
                                         handoff.data(), handoff.size());
     EXPECT_EQ(membershipChanges, 0);
 
@@ -2003,8 +2003,8 @@ inline void rdcHeadDirectChildLossClearsWholeRoster(RDCHelloTests* suite) {
 
     std::vector<uint8_t> a1 = announceBytes(suite->localMac, 1);
     std::vector<uint8_t> a2 = announceBytes(unknownUpstream, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, b1, a1.data(), a1.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, gapped, a2.data(), a2.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, b1, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, gapped, a2.data(), a2.size());
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 2u);
 
     // The direct child's cable dies.
@@ -2028,13 +2028,13 @@ inline void rdcStaleAnnounceDeliveryDoesNotConfirm(RDCHelloTests* suite) {
     const uint8_t h2[6] = {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5};
 
     RosterSendCapture announce;
-    captureSends(suite, PktType::kConnectionAnnounce, announce);
+    captureSends(suite, PktType::CONNECTION_ANNOUNCE, announce);
 
     suite->deliverHello(suite->inJack, chainHelloFrame(upstream, h1));
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, upstream, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, upstream, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(announce.count, 1);
     std::vector<uint8_t> staleAnnounce = announce.lastPayload;
@@ -2045,13 +2045,13 @@ inline void rdcStaleAnnounceDeliveryDoesNotConfirm(RDCHelloTests* suite) {
     ASSERT_EQ(announce.count, 3);
 
     // The first announce's SEND_SUCCESS straggles in: same destination, stale seqId.
-    suite->transport()->onSendResult(PktType::kConnectionAnnounce, h1,
+    suite->transport()->onSendResult(PktType::CONNECTION_ANNOUNCE, h1,
                                      staleAnnounce.data(), staleAnnounce.size(), true);
     suite->outJack.clearOutput();
     suite->rdc.emitHello();
     EXPECT_EQ(parseEmittedHello(suite->outJack.getOutput()).flags & HELLO_FLAG_CONFIRMED, 0);
 
-    suite->transport()->onSendResult(PktType::kConnectionAnnounce, h1,
+    suite->transport()->onSendResult(PktType::CONNECTION_ANNOUNCE, h1,
                                      announce.lastPayload.data(),
                                      announce.lastPayload.size(), true);
     suite->outJack.clearOutput();
@@ -2095,7 +2095,7 @@ inline void rdcBackToBackReportsBothRetryToHead(RDCHelloTests* suite) {
     const uint8_t reporter2[6] = {0xC2, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture forwarded;
-    captureSends(suite, PktType::kDisconnectReport, forwarded);
+    captureSends(suite, PktType::DISCONNECT_REPORT, forwarded);
 
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, head));
@@ -2103,9 +2103,9 @@ inline void rdcBackToBackReportsBothRetryToHead(RDCHelloTests* suite) {
 
     std::vector<uint8_t> r1 = disconnectReportBytes(lost1, 1);
     std::vector<uint8_t> r2 = disconnectReportBytes(lost2, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, reporter1,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, reporter1,
                                         r1.data(), r1.size());
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, reporter2,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, reporter2,
                                         r2.data(), r2.size());
     ASSERT_EQ(forwarded.count, 2);
 
@@ -2126,7 +2126,7 @@ inline void rdcReturningDownstreamRetractsItsReport(RDCHelloTests* suite) {
     const uint8_t nextHead[6] = {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, head));
     connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xD1));
@@ -2155,7 +2155,7 @@ inline void rdcReturningDownstreamRetractsADisplacedReport(RDCHelloTests* suite)
     const uint8_t upstream[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     const uint8_t head[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
     std::vector<uint8_t> namedFirstBytes;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kDisconnectReport, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::DISCONNECT_REPORT, _, _))
     .WillByDefault([&namedFirstBytes](const uint8_t*, PktType, const uint8_t* data, size_t) {
         DisconnectReportPayload report{};
         memcpy(&report, data, sizeof(report));
@@ -2197,7 +2197,7 @@ inline void rdcNewDownstreamLeavesReportPending(RDCHelloTests* suite) {
     const uint8_t head[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, head));
     connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xD1));
@@ -2229,7 +2229,7 @@ inline void rdcPendingReportResentOnHeadChange(RDCHelloTests* suite) {
     const uint8_t downstream[6] = {0xD1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
 
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, h1));
@@ -2254,7 +2254,7 @@ inline void rdcPendingReportResentOnHeadChange(RDCHelloTests* suite) {
     EXPECT_EQ(0, memcmp(resent.disconnectedMac, downstream, 6));
 
     // Delivery lands; a later head change must NOT re-send the settled report.
-    suite->transport()->onSendResult(PktType::kDisconnectReport, h2,
+    suite->transport()->onSendResult(PktType::DISCONNECT_REPORT, h2,
                                      report.lastPayload.data(),
                                      report.lastPayload.size(), true);
     suite->deliverHello(suite->inJack, chainHelloFrame(upstream, h3));
@@ -2273,7 +2273,7 @@ inline void rdcPendingReportVoidedByBecomingHead(RDCHelloTests* suite) {
     const uint8_t downstream[6] = {0xD1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
 
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, h1));
@@ -2317,7 +2317,7 @@ inline void rdcRingClosureVoidsThePendingReport(RDCHelloTests* suite) {
     const uint8_t lowerHead[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, formingHead));
     connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xD1));
@@ -2350,7 +2350,7 @@ inline void rdcReportFromHeldHeadNotForwardedBack(RDCHelloTests* suite) {
     const uint8_t lost[6] = {0xD1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture forwarded;
-    captureSends(suite, PktType::kDisconnectReport, forwarded);
+    captureSends(suite, PktType::DISCONNECT_REPORT, forwarded);
 
     // The INPUT peer advertises no head, so it IS the head this device holds.
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
@@ -2358,7 +2358,7 @@ inline void rdcReportFromHeldHeadNotForwardedBack(RDCHelloTests* suite) {
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::CHILD);
 
     std::vector<uint8_t> report = disconnectReportBytes(lost, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, head,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, head,
                                         report.data(), report.size());
     EXPECT_EQ(forwarded.count, 0);
 }
@@ -2388,14 +2388,14 @@ inline void rdcHeadTransferReceiveMergesAndPrunes(RDCHelloTests* suite) {
     memcpy(b.data(), memberB, 6);
     memcpy(c.data(), memberC, 6);
     std::vector<uint8_t> handoff = headTransferBytes({{a, old}, {b, a}, {c, b}}, 5);
-    suite->transport()->deliverIncoming(PktType::kHeadTransfer, oldHead,
+    suite->transport()->deliverIncoming(PktType::HEAD_TRANSFER, oldHead,
                                         handoff.data(), handoff.size());
     EXPECT_EQ(membershipChanges, 1);
     EXPECT_EQ(suite->rdc.getChainMembers().size(), 3u);
 
     // Mid-chain B departs: C hangs off B and goes too; A stays.
     std::vector<uint8_t> report = disconnectReportBytes(memberB, 1);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, memberA,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, memberA,
                                         report.data(), report.size());
     EXPECT_EQ(membershipChanges, 2);
     std::vector<std::array<uint8_t, 6>> members = suite->rdc.getChainMembers();
@@ -2404,7 +2404,7 @@ inline void rdcHeadTransferReceiveMergesAndPrunes(RDCHelloTests* suite) {
 
     // The demoted head departs: the rest of its transferred subtree follows.
     std::vector<uint8_t> headLoss = disconnectReportBytes(oldHead, 2);
-    suite->transport()->deliverIncoming(PktType::kDisconnectReport, memberA,
+    suite->transport()->deliverIncoming(PktType::DISCONNECT_REPORT, memberA,
                                         headLoss.data(), headLoss.size());
     EXPECT_EQ(membershipChanges, 3);
     EXPECT_TRUE(suite->rdc.getChainMembers().empty());
@@ -2424,14 +2424,14 @@ inline void rdcAnnounceEvictsStaleUpstreamClaimant(RDCHelloTests* suite) {
     // Roster: C hangs off b1, E hangs off C.
     std::vector<uint8_t> a1 = announceBytes(b1, 1);
     std::vector<uint8_t> a2 = announceBytes(memberC, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberC, a1.data(), a1.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberE, a2.data(), a2.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberC, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberE, a2.data(), a2.size());
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 2u);
 
     // D now claims b1: C was unplugged (its report may still be in flight), so
     // C and its subtree leave and D is the sole downstream of b1.
     std::vector<uint8_t> a3 = announceBytes(b1, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberD, a3.data(), a3.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberD, a3.data(), a3.size());
     std::vector<std::array<uint8_t, 6>> members = suite->rdc.getChainMembers();
     ASSERT_EQ(members.size(), 1u);
     EXPECT_EQ(0, memcmp(members[0].data(), memberD, 6));
@@ -2452,14 +2452,14 @@ inline void rdcFullRosterEvictsStaleThenAdmits(RDCHelloTests* suite) {
         uint8_t member[6] = {static_cast<uint8_t>(0x30 + i), 0x02, 0x03, 0x04, 0x05, 0x06};
         uint8_t upstream[6] = {static_cast<uint8_t>(0x80 + i), 0x02, 0x03, 0x04, 0x05, 0x06};
         std::vector<uint8_t> a = announceBytes(upstream, 1);
-        suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, member, a.data(), a.size());
+        suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, member, a.data(), a.size());
     }
     ASSERT_EQ(suite->rdc.getChainMembers().size(), static_cast<size_t>(MAX_CHAIN_MEMBERS));
 
     // A new member claims the stale member's upstream at a full roster.
     uint8_t newMember[6] = {0xFE, 0x02, 0x03, 0x04, 0x05, 0x06};
     std::vector<uint8_t> a = announceBytes(staleUpstream, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, newMember, a.data(), a.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, newMember, a.data(), a.size());
 
     std::vector<std::array<uint8_t, 6>> members = suite->rdc.getChainMembers();
     EXPECT_EQ(members.size(), static_cast<size_t>(MAX_CHAIN_MEMBERS));
@@ -2488,12 +2488,12 @@ inline void rdcDuplicateReannounceDoesNotEvict(RDCHelloTests* suite) {
 
     std::vector<uint8_t> a1 = announceBytes(b1, 1);
     std::vector<uint8_t> a2 = announceBytes(memberC, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberC, a1.data(), a1.size());
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberE, a2.data(), a2.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberC, a1.data(), a1.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberE, a2.data(), a2.size());
     ASSERT_EQ(membershipChanges, 2);
 
     std::vector<uint8_t> dup = announceBytes(b1, 2);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberC, dup.data(), dup.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberC, dup.data(), dup.size());
     EXPECT_EQ(membershipChanges, 2);
     EXPECT_EQ(suite->rdc.getChainMembers().size(), 2u);
 }
@@ -2514,7 +2514,7 @@ inline void rdcStaleTransferDoesNotReforkClaimedUpstream(RDCHelloTests* suite) {
 
     // Y is the current, fresher claimant of b1.
     std::vector<uint8_t> ay = announceBytes(b1, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, memberY, ay.data(), ay.size());
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, memberY, ay.data(), ay.size());
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 1u);
 
     // A stale transfer arrives listing X on the same upstream b1.
@@ -2523,7 +2523,7 @@ inline void rdcStaleTransferDoesNotReforkClaimedUpstream(RDCHelloTests* suite) {
     memcpy(x.data(), memberX, 6);
     memcpy(up.data(), b1, 6);
     std::vector<uint8_t> handoff = headTransferBytes({{x, up}}, 5);
-    suite->transport()->deliverIncoming(PktType::kHeadTransfer, oldHead,
+    suite->transport()->deliverIncoming(PktType::HEAD_TRANSFER, oldHead,
                                         handoff.data(), handoff.size());
 
     // b1 still has exactly one downstream, and it is Y not X.
@@ -2577,7 +2577,7 @@ inline void rdcPeerUserIdLiftedFromContext(RDCHelloTests* suite) {
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/4242, /*seqId=*/9);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
 
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
@@ -2681,11 +2681,11 @@ inline void rdcUnprovenUpstreamIsNeverAdopted(RDCHelloTests* suite) {
     const uint8_t member[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
     RosterSendCapture transfer;
-    captureSends(suite, PktType::kHeadTransfer, transfer);
+    captureSends(suite, PktType::HEAD_TRANSFER, transfer);
 
     connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xB1));
     std::vector<uint8_t> join = announceBytes(suite->localMac, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, member,
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, member,
                                         join.data(), join.size());
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::HEAD);
     ASSERT_EQ(suite->rdc.getChainMembers().size(), 1u);
@@ -2744,7 +2744,7 @@ inline void rdcFdnLeavingTheOutputJackIsNotReportedToTheHead(RDCHelloTests* suit
     const uint8_t head[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
     const uint8_t fdn[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
     RosterSendCapture report;
-    captureSends(suite, PktType::kDisconnectReport, report);
+    captureSends(suite, PktType::DISCONNECT_REPORT, report);
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(upstream, head));
     connectFdnOnOutput(suite, fdn);
@@ -2764,7 +2764,7 @@ inline void rdcContextOfAnotherKindDoesNotRetypeAConnectedPeer(RDCHelloTests* su
     suite->rdc.sync(&suite->device);
     PdnConnectionContext real{};
     real.seqId = 1;
-    suite->transport()->deliverIncoming(PktType::kPdnConnectionContext, pdn,
+    suite->transport()->deliverIncoming(PktType::PDN_CONNECTION_CONTEXT, pdn,
                                         reinterpret_cast<const uint8_t*>(&real), sizeof(real));
     FdnConnectionContext forged{};
     suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, pdn,
@@ -2802,7 +2802,7 @@ inline void rdcFdnOnOneJackLetsAPdnConnectOnTheOther(RDCHelloTests* suite) {
     suite->deliverHello(suite->inJack, chainHelloFrame(upstream, nullptr));
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
-    suite->transport()->deliverIncoming(PktType::kPdnConnectionContext, upstream, ctx.data(),
+    suite->transport()->deliverIncoming(PktType::PDN_CONNECTION_CONTEXT, upstream, ctx.data(),
                                         ctx.size());
     suite->rdc.sync(&suite->device);
 
@@ -2879,7 +2879,7 @@ inline uint8_t chainRoleFromContextBytes(const std::vector<uint8_t>& bytes) {
 // Captures every outbound PdnConnectionContext frame's exact bytes, and lets the
 // caller vary the profile the RDC reads at send time.
 inline void captureContextSends(RDCHelloTests* suite, std::vector<std::vector<uint8_t>>* sends) {
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::Invoke([sends](const uint8_t*, PktType, const uint8_t* data, size_t len) {
                 sends->push_back(std::vector<uint8_t>(data, data + len));
@@ -2903,7 +2903,7 @@ inline void rdcResendContextPushesCurrentProfile(RDCHelloTests* suite) {
     });
 
     std::vector<std::vector<uint8_t>> contextSends;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::Invoke([&contextSends](const uint8_t*, PktType, const uint8_t* data,
                                             size_t len) {
@@ -2918,12 +2918,12 @@ inline void rdcResendContextPushesCurrentProfile(RDCHelloTests* suite) {
     ASSERT_EQ(contextSends.size(), 1u);
     EXPECT_EQ(profileFromContextBytes(contextSends[0]).userId, 4242);
     EXPECT_EQ(profileFromContextBytes(contextSends[0]).gameRole, 0);
-    suite->transport()->onSendResult(PktType::kPdnConnectionContext, peer,
+    suite->transport()->onSendResult(PktType::PDN_CONNECTION_CONTEXT, peer,
                                      contextSends[0].data(), contextSends[0].size(), true);
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -2947,7 +2947,7 @@ inline void rdcResendContextSkipsUnconnectedJacks(RDCHelloTests* suite) {
 
     int contextSends = 0;
     std::vector<uint8_t> sentPayload;
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kPdnConnectionContext, _, _))
+    ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::PDN_CONNECTION_CONTEXT, _, _))
         .WillByDefault(testing::DoAll(
             testing::Invoke([&](const uint8_t*, PktType, const uint8_t* data, size_t len) {
                 contextSends++;
@@ -2965,7 +2965,7 @@ inline void rdcResendContextSkipsUnconnectedJacks(RDCHelloTests* suite) {
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(contextSends, 1);
     suite->transport()->onSendResult(
-        PktType::kPdnConnectionContext, peer, sentPayload.data(), sentPayload.size(), true);
+        PktType::PDN_CONNECTION_CONTEXT, peer, sentPayload.data(), sentPayload.size(), true);
     ASSERT_FALSE(suite->rdc.isContextSendPending(peer));
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
@@ -2999,7 +2999,7 @@ inline void rdcResendContextSupersedesUnackedSend(RDCHelloTests* suite) {
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -3027,12 +3027,12 @@ inline void rdcContextCarriesOwnChainRole(RDCHelloTests* suite) {
     ASSERT_EQ(contextSends.size(), 1u);
     EXPECT_EQ(chainRoleFromContextBytes(contextSends[0]),
               static_cast<uint8_t>(ChainRole::STANDALONE));
-    suite->transport()->onSendResult(PktType::kPdnConnectionContext, peer,
+    suite->transport()->onSendResult(PktType::PDN_CONNECTION_CONTEXT, peer,
                                      contextSends[0].data(), contextSends[0].size(), true);
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/0, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::HEAD);
 
@@ -3056,7 +3056,7 @@ inline void rdcResendContextSendsOncePerPeer(RDCHelloTests* suite) {
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -3088,7 +3088,7 @@ inline void rdcConnectedJackUpdatesPeerContextOnResend(RDCHelloTests* suite) {
     std::vector<uint8_t> initial =
         pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3, /*gameRole=*/0);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, initial.data(), initial.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, initial.data(), initial.size());
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
               RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
@@ -3100,7 +3100,7 @@ inline void rdcConnectedJackUpdatesPeerContextOnResend(RDCHelloTests* suite) {
     std::vector<uint8_t> update1 =
         pdnContextBytes(/*chainRole=*/2, /*userId=*/4242, /*seqId=*/4, /*gameRole=*/1);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, update1.data(), update1.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, update1.data(), update1.size());
 
     for (SerialIdentifier jack : {SerialIdentifier::OUTPUT_JACK, SerialIdentifier::INPUT_JACK}) {
         EXPECT_EQ(suite->rdc.getPeerChainRole(jack), 2);
@@ -3119,7 +3119,7 @@ inline void rdcConnectedJackUpdatesPeerContextOnResend(RDCHelloTests* suite) {
     std::vector<uint8_t> update2 =
         pdnContextBytes(/*chainRole=*/3, /*userId=*/5555, /*seqId=*/5, /*gameRole=*/0);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, update2.data(), update2.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, update2.data(), update2.size());
 
     for (SerialIdentifier jack : {SerialIdentifier::OUTPUT_JACK, SerialIdentifier::INPUT_JACK}) {
         EXPECT_EQ(suite->rdc.getPeerChainRole(jack), 3);
@@ -3147,7 +3147,7 @@ inline void rdcRosterHoldsFullEventChain(RDCHelloTests* suite) {
         uint8_t member[6] = {0x30, static_cast<uint8_t>(i), 0x03, 0x04, 0x05, 0x06};
         uint8_t upstream[6] = {0x80, static_cast<uint8_t>(i), 0x03, 0x04, 0x05, 0x06};
         std::vector<uint8_t> a = announceBytes(upstream, 1);
-        suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, member,
+        suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, member,
                                             a.data(), a.size());
     }
     EXPECT_EQ(suite->rdc.getChainMembers().size(), static_cast<size_t>(MAX_CHAIN_MEMBERS));
@@ -3165,7 +3165,7 @@ inline void rdcAnnounceOverCapIsDroppedNotAdmitted(RDCHelloTests* suite) {
         uint8_t member[6] = {0x30, static_cast<uint8_t>(i), 0x03, 0x04, 0x05, 0x06};
         uint8_t upstream[6] = {0x80, static_cast<uint8_t>(i), 0x03, 0x04, 0x05, 0x06};
         std::vector<uint8_t> a = announceBytes(upstream, 1);
-        suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, member,
+        suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, member,
                                             a.data(), a.size());
     }
     ASSERT_EQ(suite->rdc.getChainMembers().size(), static_cast<size_t>(MAX_CHAIN_MEMBERS));
@@ -3175,7 +3175,7 @@ inline void rdcAnnounceOverCapIsDroppedNotAdmitted(RDCHelloTests* suite) {
     const uint8_t overflowMember[6] = {0xFE, 0x02, 0x03, 0x04, 0x05, 0x06};
     const uint8_t freeUpstream[6] = {0xFD, 0x02, 0x03, 0x04, 0x05, 0x06};
     std::vector<uint8_t> a = announceBytes(freeUpstream, 1);
-    suite->transport()->deliverIncoming(PktType::kConnectionAnnounce, overflowMember,
+    suite->transport()->deliverIncoming(PktType::CONNECTION_ANNOUNCE, overflowMember,
                                         a.data(), a.size());
 
     std::vector<std::array<uint8_t, 6>> members = suite->rdc.getChainMembers();
@@ -3201,7 +3201,7 @@ inline void rdcHeadTransferCarriesFullCapRoster(RDCHelloTests* suite) {
         entries.push_back({member, upstream});
     }
     std::vector<uint8_t> handoff = headTransferBytes(entries, 5);
-    suite->transport()->deliverIncoming(PktType::kHeadTransfer, oldHead,
+    suite->transport()->deliverIncoming(PktType::HEAD_TRANSFER, oldHead,
                                         handoff.data(), handoff.size());
 
     EXPECT_EQ(suite->rdc.getChainMembers().size(), static_cast<size_t>(MAX_CHAIN_MEMBERS));
@@ -3318,7 +3318,7 @@ inline void deliverPdnContext(RDCHelloTests* suite, const uint8_t* fromMac,
     PdnConnectionContext ctx{};
     ctx.seqId = 50;
     memcpy(&ctx.player, &profileHead, sizeof(profileHead));
-    suite->transport()->deliverIncoming(PktType::kPdnConnectionContext, fromMac,
+    suite->transport()->deliverIncoming(PktType::PDN_CONNECTION_CONTEXT, fromMac,
                                         reinterpret_cast<const uint8_t*>(&ctx), sizeof(ctx));
 }
 

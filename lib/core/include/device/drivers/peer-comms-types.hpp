@@ -17,13 +17,13 @@ enum class PktType : uint8_t {
     kShootoutCommandAck = 12,
     kSymbolMatchCommand = 13,
     kFdnConnect = 14,
-    kPdnConnectionContext = 15,
+    PDN_CONNECTION_CONTEXT = 15,
     // Deployed devices listen on 16 for wireless upgrades.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFirmwareUpdate = 16,
-    kConnectionAnnounce = 17,
-    kDisconnectReport = 18,
-    kHeadTransfer = 19,
+    CONNECTION_ANNOUNCE = 17,
+    DISCONNECT_REPORT = 18,
+    HEAD_TRANSFER = 19,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kChainJoin = 20,
     // NOLINTNEXTLINE(readability-identifier-naming)
@@ -36,7 +36,7 @@ enum class PktType : uint8_t {
 };
 
 // These numbers must agree across independently built firmware images.
-static_assert(static_cast<uint8_t>(PktType::kPdnConnectionContext) == 15);
+static_assert(static_cast<uint8_t>(PktType::PDN_CONNECTION_CONTEXT) == 15);
 static_assert(static_cast<uint8_t>(PktType::kFirmwareUpdate) == 16);
 static_assert(static_cast<uint8_t>(PktType::kRdnBeat) == 26);
 static_assert(static_cast<uint8_t>(PktType::kFdnConnectionContext) == 27);

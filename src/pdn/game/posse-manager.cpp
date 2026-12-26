@@ -95,7 +95,7 @@ void PosseManager::recordMac(MacSlots& slots, std::atomic<size_t>& count,
 }
 
 bool PosseManager::isSupporter() const {
-    auto opponentRole = peerIsHunter(opponentJack());
+    std::optional<bool> opponentRole = peerIsHunter(opponentJack());
     if (!opponentRole.has_value()) return false;
     if (*opponentRole != player->isHunter()) return false;
     return !rdc->isInRing();
@@ -156,7 +156,7 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
     if (peers.empty()) return;
 
     ChainGameEventPayload payload{};
-    payload.event_type = static_cast<uint8_t>(eventType);
+    payload.eventType = static_cast<uint8_t>(eventType);
     memcpy(payload.challengerMac, selfMac, 6);
 
     // WIN/LOSS get a seqId and retries; COUNTDOWN/DRAW stay seqId 0 because a

@@ -139,7 +139,7 @@ inline void connectOutJack(RDCHelloTests* suite, uint8_t chainRole, uint16_t use
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(chainRole, userId, seqId);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
 }
 
@@ -344,7 +344,7 @@ inline void rdcHelloPeerDeviceTypeIsTheCablesKind(RDCHelloTests* suite) {
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/4, /*userId=*/1234, /*seqId=*/9);
     suite->transport()->deliverIncoming(
-        PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
+        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN)
     << "a PDN context typed a jack whose HELLO said FDN";

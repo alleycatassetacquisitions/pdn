@@ -147,6 +147,7 @@ public:
         appThree = new MockStateMachine(APP_THREE.id);
     }
 
+    /** Releases the test apps before their device. */
     void TearDown() override {
         delete appOne;
         delete appTwo;
@@ -226,7 +227,7 @@ public:
     }
 
     /** Records the binding, then binds as the native driver does. */
-    void setSendStatusHandler(PktType packetType, SendStatusCallback callback, void* ctx) override {
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback, void* ctx) override {
         sendStatusTypes.insert(packetType);
         NativePeerCommsDriver::setSendStatusHandler(packetType, callback, ctx);
     }

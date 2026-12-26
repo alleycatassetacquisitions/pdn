@@ -33,9 +33,9 @@ public:
      * sizes, not different types of equal size.
      */
     template <class P>
-    ReliableChannel<P>* channel(PktType type,
+    auto channel(PktType type,
                                 ReliableChannelBase::OnAbandon onAbandon = {},
-                                Resender::SendMode sendMode = Resender::SendMode::SUPERSEDE_PER_TARGET) {
+                                Resender::SendMode sendMode = Resender::SendMode::SUPERSEDE_PER_TARGET) -> ReliableChannel<P>* {
         std::map<PktType, ReliableChannelBase*>::iterator it = registry.find(type);
         if (it != registry.end()) {
             if (it->second->payloadSize() != sizeof(P)) {

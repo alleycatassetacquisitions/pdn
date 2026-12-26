@@ -17,7 +17,7 @@
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
-#include <memory>
+#include <deque>
 #include <vector>
 #include <queue>
 #include <cstring>
@@ -40,13 +40,13 @@ using ::testing::WithArgs;
 
 // A single node in the multi-device harness.
 struct MultiDeviceNode {
-    std::unique_ptr<MockDevice> device;
+    MockDevice device{};
     // Declared before the RDC so they outlive it: ~RDC clears the byte callbacks
     // it installed on them, as it does on hardware where the drivers are global.
     NativeSerialDriver out{"md-out"};
     NativeSerialDriver in{"md-in"};
-    std::unique_ptr<RemoteDeviceCoordinator> rdc;
-    std::unique_ptr<Player> player;
+    RemoteDeviceCoordinator rdc{};
+    Player player{};
     PosseManager* posse = nullptr;
     ShootoutManager* shootout = nullptr;
 
@@ -88,12 +88,14 @@ public:
         std::vector<uint8_t> data;
     };
 
+    /** Starts all nodes on the same simulated clock. */
     void SetUp() override {
         fakeClock = new FakePlatformClock();
         SimpleTimer::setPlatformClock(fakeClock);
         fakeClock->setTime(1000);
     }
 
+    /** Destroys nodes before removing the clock. */
     void TearDown() override {
         // Destroy nodes before the platform clock so any SimpleTimer dtors
         // that touch the clock still find it valid.
@@ -102,15 +104,12 @@ public:
         delete fakeClock;
     }
 
-    // Spawn N devices. Each gets a unique MAC. Physical connectivity is NOT
-    // established here — call connectLinearHunterChain() or drive
-    // connections manually via connectOutputToPrev(i).
+    /** Creates disconnected nodes with distinct radio addresses. */
     void spawnDevices(size_t count) {
         cables.clear();
         nodes.clear();
-        nodes.reserve(count);
         for (size_t i = 0; i < count; ++i) {
-            auto node = std::make_unique<MultiDeviceNode>();
+            MultiDeviceNode* node = &nodes.emplace_back();
             node->mac[0] = 0x02;
             node->mac[1] = 0x00;
             node->mac[2] = 0x00;
@@ -118,28 +117,25 @@ public:
             node->mac[4] = 0x00;
             node->mac[5] = static_cast<uint8_t>(0x10 + i);
 
-            node->device = std::make_unique<MockDevice>();
-            node->rdc = std::make_unique<RemoteDeviceCoordinator>();
-            node->player = std::make_unique<Player>();
 
-            wirePeerCommsMock(*node);
+            wirePeerCommsMock(*node, i);
 
-            node->device->serialManager->setOutputJack(&node->out);
-            node->device->serialManager->setInputJack(&node->in);
+            node->device.serialManager->setOutputJack(&node->out);
+            node->device.serialManager->setInputJack(&node->in);
             // Single-threaded: the fixture emits HELLO itself instead of letting
             // the RDC spawn its cadence task.
-            node->rdc->setExternalConnectivityTask(true);
-            node->rdc->initialize(node->device->wirelessManager, node->device->serialManager,
-                                  node->device.get());
+            node->rdc.setExternalConnectivityTask(true);
+            node->rdc.initialize(node->device.wirelessManager, node->device.serialManager,
+                                  &node->device);
 
             // PosseManager and chain-event handlers register after RDC so they don't
             // compete with RDC's own setPacketHandler calls.
             node->posse =
-            new PosseManager(node->player.get(), node->device->wirelessManager, node->rdc.get());
+            new PosseManager(&node->player, node->device.wirelessManager, &node->rdc);
             node->shootout =
-            new ShootoutManager(node->player.get(), node->device->wirelessManager, node->rdc.get());
-            Player* p = node->player.get();
-            RemoteDeviceCoordinator* r = node->rdc.get();
+            new ShootoutManager(&node->player, node->device.wirelessManager, &node->rdc);
+            Player* p = &node->player;
+            RemoteDeviceCoordinator* r = &node->rdc;
             PosseManager* c = node->posse;
             r->setSelfProfileProvider([p]() -> PlayerProfile { return p->toProfile(); });
             p->setOnRoleChanged([r, c]() {
@@ -149,27 +145,23 @@ public:
             wireChainEventHandlers(*node);
             wireShootoutHandlers(*node);
 
-            nodes.push_back(std::move(node));
         }
     }
 
-    // Convenience: set all players to hunters.
+    /** Assigns the Hunter role to every player. */
     void setAllHunters() {
         for (auto& n : nodes)
-            n->player->setIsHunter(true);
+            n.player.setIsHunter(true);
     }
 
-    // Device i OUTPUT <-> device (i-1) INPUT for i in 1..N-1, so device 0 is the
-    // challenger of a homogeneous hunter chain.
+    /** Connects adjacent Hunters with node zero at the head. */
     void connectLinearHunterChain() {
         for (size_t i = 1; i < nodes.size(); ++i) {
             connectOutputToPrev(i);
         }
     }
 
-    // Plugs a cable from device i's OUTPUT into device (i-1)'s INPUT, then runs
-    // the links until they settle. Both sides end CONNECTED via the real HELLO
-    // + ESP-NOW context exchange.
+    /** Connects output i to input i - 1 and settles the link. */
     void connectOutputToPrev(size_t i) {
         ASSERT_LT(i, nodes.size());
         ASSERT_GT(i, 0u);
@@ -185,19 +177,19 @@ public:
      */
     void pumpHelloCycle() {
         for (auto& n : nodes)
-            n->rdc->emitHello();
+            n.rdc.emitHello();
         for (const auto& cable : cables) {
-            MultiDeviceNode& upper = *nodes[cable.first];
-            MultiDeviceNode& lower = *nodes[cable.second];
+            MultiDeviceNode& upper = nodes[cable.first];
+            MultiDeviceNode& lower = nodes[cable.second];
             pumpCable(upper.out, lower.in);
             pumpCable(lower.in, upper.out);
         }
         for (auto& n : nodes) {
-            n->out.clearOutput();
-            n->in.clearOutput();
+            n.out.clearOutput();
+            n.in.clearOutput();
         }
         for (auto& n : nodes)
-            n->rdc->sync(n->device.get());
+            n.rdc.sync(&n.device);
         deliverAllPackets();
     }
 
@@ -221,14 +213,14 @@ public:
      * Claims on whichever node latched, which `closeRing()` makes the last-indexed
      * one. Production fires onRingClosed() only from that RDC callback, so a
      * self-claim on any other node is a state no device can reach. The roster is
-     * injected because `dispatch()` has no kConnectionAnnounce case, so the
+     * injected because `dispatch()` has no CONNECTION_ANNOUNCE case, so the
      * announces the RDC really sends fall through to `default:` and no roster
      * ever reaches a head here.
      */
     void claimRing() {
         size_t headIndex = nodes.size();
         for (size_t i = 0; i < nodes.size(); ++i) {
-            if (nodes[i]->rdc->getChainRole() == ChainRole::RING) {
+            if (nodes[i].rdc.getChainRole() == ChainRole::RING) {
                 headIndex = i;
                 break;
             }
@@ -238,35 +230,36 @@ public:
         std::vector<std::array<uint8_t, 6>> roster;
         for (auto& n : nodes) {
             std::array<uint8_t, 6> mac;
-            memcpy(mac.data(), n->mac, 6);
+            memcpy(mac.data(), n.mac, 6);
             roster.push_back(mac);
         }
-        nodes[headIndex]->shootout->setRingMembersForTest(roster);
-        nodes[headIndex]->shootout->onRingClosed();
+        nodes[headIndex].shootout->setRingMembersForTest(roster);
+        nodes[headIndex].shootout->onRingClosed();
         deliverAllPackets();
         for (auto& n : nodes) {
-            if (n->shootout->shouldEnterProposal()) n->shootout->startProposal();
+            if (n.shootout->shouldEnterProposal()) n.shootout->startProposal();
         }
     }
 
     /** Advances the clock on all devices in lockstep. */
     void advanceClock(unsigned long ms) { fakeClock->advance(ms); }
 
+    /** Advances the simulated devices and their links. */
     void syncAll() {
         pumpHelloCycle();
         for (auto& n : nodes) {
-            n->posse->sync();
-            n->shootout->sync();
+            n.posse->sync();
+            n.shootout->sync();
         }
     }
 
     /** Pumps one HELLO cycle, dropping one conductor on cable (upperIdx, lowerIdx). */
     void pumpHelloCycleDropping(size_t upperIdx, size_t lowerIdx, bool dropUpperToLower = false) {
         for (auto& n : nodes)
-            n->rdc->emitHello();
+            n.rdc.emitHello();
         for (const auto& cable : cables) {
-            MultiDeviceNode& upper = *nodes[cable.first];
-            MultiDeviceNode& lower = *nodes[cable.second];
+            MultiDeviceNode& upper = nodes[cable.first];
+            MultiDeviceNode& lower = nodes[cable.second];
             const bool targetCable = (cable.first == upperIdx && cable.second == lowerIdx);
             if (!targetCable || !dropUpperToLower) {
                 pumpCable(upper.out, lower.in);
@@ -276,20 +269,19 @@ public:
             }
         }
         for (auto& n : nodes) {
-            n->out.clearOutput();
-            n->in.clearOutput();
+            n.out.clearOutput();
+            n.in.clearOutput();
         }
         for (auto& n : nodes)
-            n->rdc->sync(n->device.get());
+            n.rdc.sync(&n.device);
         deliverAllPackets();
         for (auto& n : nodes) {
-            n->posse->sync();
-            n->shootout->sync();
+            n.posse->sync();
+            n.shootout->sync();
         }
     }
 
-    // Close a linear chain into a ring with the last cable: device 0's OUTPUT
-    // into the tail's INPUT.
+    /** Joins the two ends of the chain. */
     void closeRing() {
         ASSERT_GE(nodes.size(), 2u);
         cables.push_back({0, nodes.size() - 1});
@@ -301,22 +293,20 @@ public:
 
     /**
      * Seeds every node's ring roster directly because dispatch() drops
-     * kConnectionAnnounce before it reaches the head.
+     * CONNECTION_ANNOUNCE before it reaches the head.
      */
     void seedRingRoster() {
         std::vector<std::array<uint8_t, 6>> members;
         for (auto& n : nodes) {
             std::array<uint8_t, 6> mac;
-            memcpy(mac.data(), n->mac, 6);
+            memcpy(mac.data(), n.mac, 6);
             members.push_back(mac);
         }
         for (auto& n : nodes)
-            n->shootout->setRingMembersForTest(members);
+            n.shootout->setRingMembersForTest(members);
     }
 
-    // Pump all captured outgoing packets into the intended recipient's handlers
-    // until the queue is empty. Safe to call iteratively — any new packets
-    // produced by receivers get queued and pumped in subsequent passes.
+    /** Delivers queued radio traffic up to the round limit. */
     void deliverAllPackets(int maxRounds = 32) {
         int rounds = 0;
         while (!pending.empty() && rounds++ < maxRounds) {
@@ -336,11 +326,13 @@ public:
         }
     }
 
-    MultiDeviceNode& node(size_t i) { return *nodes[i]; }
+    /** Returns the node at the given fixture index. */
+    MultiDeviceNode& node(size_t i) { return nodes[i]; }
+    /** Returns the number of simulated devices. */
     size_t nodeCount() const { return nodes.size(); }
 
 protected:
-    std::vector<std::unique_ptr<MultiDeviceNode>> nodes;
+    std::deque<MultiDeviceNode> nodes;
     // Plugged cables as (upper, lower): upper's OUTPUT into lower's INPUT.
     std::vector<std::pair<size_t, size_t>> cables;
     std::queue<PendingPacket> pending;
@@ -348,7 +340,7 @@ protected:
 
     size_t indexOfMac(const uint8_t* mac) const {
         for (size_t i = 0; i < nodes.size(); ++i) {
-            if (memcmp(nodes[i]->mac, mac, 6) == 0) return i;
+            if (memcmp(nodes[i].mac, mac, 6) == 0) return i;
         }
         return SIZE_MAX;
     }
@@ -360,7 +352,7 @@ protected:
             for (size_t i = 0; i < nodes.size(); ++i) {
                 if (i == p.fromIndex) continue;
                 PendingPacket unicast = p;
-                memcpy(unicast.toMac.data(), nodes[i]->mac, 6);
+                memcpy(unicast.toMac.data(), nodes[i].mac, 6);
                 dispatch(unicast);
             }
             return;
@@ -368,13 +360,13 @@ protected:
         size_t toIdx = indexOfMac(p.toMac.data());
         if (toIdx == SIZE_MAX) return;  // MAC unknown — drop (mirrors real ESP-NOW gating).
 
-        MultiDeviceNode& target = *nodes[toIdx];
-        MultiDeviceNode& source = *nodes[p.fromIndex];
+        MultiDeviceNode& target = nodes[toIdx];
+        MultiDeviceNode& source = nodes[p.fromIndex];
 
         PeerCommsInterface::PacketCallback handler = nullptr;
         void* ctx = nullptr;
         switch (p.type) {
-            case PktType::kPdnConnectionContext:
+            case PktType::PDN_CONNECTION_CONTEXT:
                 handler = target.contextHandler;
                 ctx = target.contextCtx;
                 break;
@@ -410,7 +402,7 @@ protected:
         // SEND_SUCCESS is replayed for the context and role-announce channels
         // only, and only after the receiver's handler ran; confirm/join sends go
         // unreported.
-        if (p.type == PktType::kPdnConnectionContext && source.contextSendStatus) {
+        if (p.type == PktType::PDN_CONNECTION_CONTEXT && source.contextSendStatus) {
             source.contextSendStatus(p.toMac.data(), p.data.data(), p.data.size(),
                                      /*success=*/true, source.contextSendStatusCtx);
         }
@@ -420,14 +412,13 @@ protected:
         }
     }
 
-    void wirePeerCommsMock(MultiDeviceNode& n) {
-        auto* pc = n.device->mockPeerComms;
+    void wirePeerCommsMock(MultiDeviceNode& n, size_t selfIdx) {
+        MockPeerComms* pc = n.device.mockPeerComms;
 
         ON_CALL(*pc, getMacAddress()).WillByDefault(Return(n.mac));
         ON_CALL(*pc, getPeerCommsState()).WillByDefault(Return(PeerCommsState::ENABLED));
 
         // Capture every outgoing packet into the shared queue.
-        size_t selfIdx = nodes.size();  // this node's index once push_back completes
         ON_CALL(*pc, sendData(_, _, _, _))
         .WillByDefault([this, selfIdx](const uint8_t* dst, PktType type, const uint8_t* data,
                                        const size_t len) -> int {
@@ -442,12 +433,12 @@ protected:
 
         // Capture packet handlers as they are registered (RDC, then PosseManager-side
         // shims below). Each PktType saves into its own slot.
-        ON_CALL(*pc, setPacketHandler(testing::Eq(PktType::kPdnConnectionContext), _, _))
+        ON_CALL(*pc, setPacketHandler(testing::Eq(PktType::PDN_CONNECTION_CONTEXT), _, _))
         .WillByDefault([&n](PktType, PeerCommsInterface::PacketCallback cb, void* ctx) {
             n.contextHandler = cb;
             n.contextCtx = ctx;
         });
-        ON_CALL(*pc, setSendStatusHandler(testing::Eq(PktType::kPdnConnectionContext), _, _))
+        ON_CALL(*pc, setSendStatusHandler(testing::Eq(PktType::PDN_CONNECTION_CONTEXT), _, _))
         .WillByDefault([&n](PktType, PeerCommsInterface::SendStatusCallback cb, void* ctx) {
             n.contextSendStatus = cb;
             n.contextSendStatusCtx = ctx;
@@ -500,14 +491,14 @@ protected:
         // would leave a supporter's spent press standing into the next round.
         // The challenger gate has to be mirrored too: without it a foreign chain's
         // broadcast clears confirmSent here where hardware discards the frame.
-        n.device->wirelessManager->setEspNowPacketHandler(
+        n.device.wirelessManager->setEspNowPacketHandler(
         PktType::kChainGameEvent,
         [](const uint8_t*, const uint8_t* data, const size_t dataLen, void* ctx) {
             if (dataLen != sizeof(ChainGameEventPayload)) return;
             const ChainGameEventPayload* p = reinterpret_cast<const ChainGameEventPayload*>(data);
             PosseManager* manager = static_cast<PosseManager*>(ctx);
             if (!manager->isEventFromOwnChallenger(p->challengerMac)) return;
-            manager->onChainGameEventReceived(p->event_type);
+            manager->onChainGameEventReceived(p->eventType);
         },
         posse);
     }
@@ -518,7 +509,7 @@ protected:
     void wireShootoutHandlers(MultiDeviceNode& n) {
         ShootoutManager* mgr = n.shootout;
 
-        n.device->wirelessManager->setEspNowPacketHandler(
+        n.device.wirelessManager->setEspNowPacketHandler(
         PktType::kShootoutCommand,
         [](const uint8_t* fromMac, const uint8_t* data, const size_t dataLen, void* ctx) {
             auto* m = static_cast<ShootoutManager*>(ctx);
@@ -570,7 +561,7 @@ protected:
         },
         mgr);
 
-        n.device->wirelessManager->setEspNowPacketHandler(
+        n.device.wirelessManager->setEspNowPacketHandler(
         PktType::kShootoutCommandAck,
         [](const uint8_t* fromMac, const uint8_t* data, const size_t dataLen, void* ctx) {
             // Same routing as GameSession::onShootoutCommandAckPacket: the
@@ -742,7 +733,7 @@ inline void posseMultiDeviceGameEventReachesDistantSupporter(PosseMultiDeviceFix
     for (size_t i = 0; i < suite->nodeCount(); ++i) {
         MultiDeviceNode& n = suite->node(i);
         int* counter = &accepted[i];
-        n.device->wirelessManager->setEspNowPacketHandler(
+        n.device.wirelessManager->setEspNowPacketHandler(
         PktType::kChainGameEvent,
         [](const uint8_t*, const uint8_t* data, const size_t dataLen, void* ctx) {
             if (dataLen != sizeof(ChainGameEventPayload)) return;
@@ -782,7 +773,7 @@ inline void shootoutFourDeviceConsensusAndMatchStart(PosseMultiDeviceFixture* su
 
     // Every device should now see the ring as closed.
     for (size_t i = 0; i < suite->nodeCount(); ++i) {
-        ASSERT_TRUE(suite->node(i).rdc->isInRing()) << "node " << i << " does not see the ring";
+        ASSERT_TRUE(suite->node(i).rdc.isInRing()) << "node " << i << " does not see the ring";
     }
 
     suite->claimRing();
@@ -898,9 +889,9 @@ inline void shootoutFourDeviceFullTournament(PosseMultiDeviceFixture* suite) {
     std::array<uint8_t, 6> winner{};
     bool winnerSet = false;
     for (size_t i = 0; i < suite->nodeCount(); ++i) {
-        auto phase = suite->node(i).shootout->getPhase();
+        ShootoutManager::Phase phase = suite->node(i).shootout->getPhase();
         EXPECT_EQ(phase, ShootoutManager::Phase::ENDED) << "node " << i << " phase not ENDED";
-        auto wArr = suite->node(i).shootout->getTournamentWinner();
+        std::array<uint8_t, 6> wArr = suite->node(i).shootout->getTournamentWinner();
         if (!winnerSet) {
             winner = wArr;
             winnerSet = true;
@@ -928,7 +919,7 @@ inline void shootoutEightDeviceFullTournament(PosseMultiDeviceFixture* suite) {
     static const char* kNames[8] = {"alice", "bob",   "carol", "dave",
                                     "erin",  "frank", "gina",  "hank"};
     for (size_t i = 0; i < suite->nodeCount(); ++i) {
-        suite->node(i).player->setName(kNames[i]);
+        suite->node(i).player.setName(kNames[i]);
     }
 
     suite->claimRing();
@@ -1058,7 +1049,7 @@ inline void shootoutFourDeviceTwoTournamentsBackToBack(PosseMultiDeviceFixture* 
 
     // The ring must still be intact for tournament 2.
     for (size_t i = 0; i < suite->nodeCount(); ++i) {
-        ASSERT_TRUE(suite->node(i).rdc->isInRing()) << "post-reset ring broken on node " << i;
+        ASSERT_TRUE(suite->node(i).rdc.isInRing()) << "post-reset ring broken on node " << i;
     }
 
     // Run tournament 2. runOne re-claims the ring, which is what re-seeds the
@@ -1107,8 +1098,8 @@ inline void posseMultiDeviceOneSidedHelloDropoutRecoversChain(PosseMultiDeviceFi
         suite->pumpHelloCycleDropping(/*upperIdx=*/1, /*lowerIdx=*/0);
     }
 
-    ASSERT_EQ(d0.rdc->getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
-    ASSERT_EQ(d1.rdc->getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::DISCONNECTED);
+    ASSERT_EQ(d0.rdc.getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
+    ASSERT_EQ(d1.rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::DISCONNECTED);
     ASSERT_TRUE(d1.posse->isChallenger());
 
     suite->settleLinks();
@@ -1134,8 +1125,8 @@ inline void posseMultiDeviceOneSidedHelloDropoutRecoversChain(PosseMultiDeviceFi
         suite->advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
         suite->pumpHelloCycleDropping(/*upperIdx=*/1, /*lowerIdx=*/0, /*dropUpperToLower=*/true);
     }
-    ASSERT_EQ(d0.rdc->getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::DISCONNECTED);
-    ASSERT_EQ(d1.rdc->getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
+    ASSERT_EQ(d0.rdc.getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::DISCONNECTED);
+    ASSERT_EQ(d1.rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
     ASSERT_EQ(d0.posse->getConfirmedSupporterCount(), 0u);
 
     suite->settleLinks();
@@ -1161,7 +1152,7 @@ posseMultiDeviceLiveRoleFlipAndOneSidedDropoutRecoverMatchGate(PosseMultiDeviceF
 
     EXPECT_FALSE(d1.posse->canInitiateMatch());
 
-    d0.player->setIsHunter(false);
+    d0.player.setIsHunter(false);
     suite->deliverAllPackets();
     EXPECT_TRUE(d1.posse->canInitiateMatch());
 
@@ -1170,8 +1161,8 @@ posseMultiDeviceLiveRoleFlipAndOneSidedDropoutRecoverMatchGate(PosseMultiDeviceF
         suite->advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
         suite->pumpHelloCycleDropping(/*upperIdx=*/1, /*lowerIdx=*/0);
     }
-    ASSERT_EQ(d0.rdc->getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
-    ASSERT_EQ(d1.rdc->getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::DISCONNECTED);
+    ASSERT_EQ(d0.rdc.getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
+    ASSERT_EQ(d1.rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::DISCONNECTED);
     EXPECT_FALSE(d1.posse->canInitiateMatch());
 
     suite->settleLinks();

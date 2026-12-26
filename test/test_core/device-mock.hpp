@@ -198,7 +198,7 @@ public:
     MOCK_METHOD(PeerCommsState, getPeerCommsState, (), (override));
     /** Mocked so tests can capture the handler and replay a radio SEND_SUCCESS;
      *  on channels with no reply packet that result IS the delivery signal. */
-    MOCK_METHOD(void, setSendStatusHandler, (PktType, SendStatusCallback, void*), (override));
+    MOCK_METHOD(void, setSendStatusHandler, (PktType, const SendStatusCallback&, void*), (override));
     /** Paired with setSendStatusHandler; dropped when an owner goes away. */
     MOCK_METHOD(void, clearSendStatusHandler, (PktType), (override));
 };

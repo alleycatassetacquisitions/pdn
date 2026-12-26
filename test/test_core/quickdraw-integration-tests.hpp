@@ -178,12 +178,14 @@ public:
         ON_CALL(bountyPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
     }
 
+    /** Delivers outgoing Hunter traffic to the Bounty. */
     void hunterSendsToBounty() {
         uint8_t macAddr[6] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
         bountyWirelessManager->deliverFrameFrom(
             macAddr, hunterWirelessManager->lastFrame());
     }
 
+    /** Delivers outgoing Bounty traffic to the Hunter. */
     void bountySendsToHunter() {
         uint8_t macAddr[6] = {0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB};
         hunterWirelessManager->deliverFrameFrom(

@@ -25,7 +25,7 @@ public:
 
         wireRadioDefaults(device, localMac);
         ON_CALL(*device.mockPeerComms,
-                setPacketHandler(testing::Eq(PktType::kPdnConnectionContext), testing::_, testing::_))
+                setPacketHandler(testing::Eq(PktType::PDN_CONNECTION_CONTEXT), testing::_, testing::_))
             .WillByDefault(testing::DoAll(testing::SaveArg<1>(&contextHandler),
                                           testing::SaveArg<2>(&contextCtx)));
 
@@ -721,7 +721,7 @@ inline void bracketSizeAndByeMatchMemberCount(ShootoutManagerTests* suite) {
         suite->shootout->startProposal();
         suite->shootout->confirmLocal();
         for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
-        auto bracket = suite->shootout->getBracket();
+        std::vector<std::array<uint8_t, 6>> bracket = suite->shootout->getBracket();
         EXPECT_EQ(bracket.size(), memberCount);
         EXPECT_EQ(suite->shootout->hasBye(), expectBye);
     };
@@ -849,7 +849,7 @@ inline void matchStartWaitsOutTheBracketRevealWindow(ShootoutManagerTests* suite
     for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
     suite->shootout->confirmLocal();
 
-    auto bracket = suite->shootout->getBracket();
+    std::vector<std::array<uint8_t, 6>> bracket = suite->shootout->getBracket();
     uint8_t bracketSeq = suite->shootout->getLastBracketSeqId();
 
     // Ack from only one peer, kept inside the fan-out's span: past it the silent
@@ -882,7 +882,7 @@ inline void matchStartWaitsOutTheBracketRevealWindow(ShootoutManagerTests* suite
     }
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
     EXPECT_EQ(suite->shootout->getCurrentMatchIndex(), 0);
-    auto pair = suite->shootout->getCurrentMatchPair();
+    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair = suite->shootout->getCurrentMatchPair();
     EXPECT_EQ(pair.first, bracket[0]);
     EXPECT_EQ(pair.second, bracket[1]);
 }
@@ -1637,7 +1637,7 @@ inline void duplicateMatchResultDoesNotDoubleAdvance(ShootoutManagerTests* suite
     // shuffles {01,02,03,04} to {04,03,01,02}, so match 0 = {04,03}. Guard
     // against silent seed drift — if this fires, fix the MACs above so match
     // 0 excludes the coordinator rather than masking the regression.
-    auto pair = suite->shootout->getCurrentMatchPair();
+    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair = suite->shootout->getCurrentMatchPair();
     ASSERT_NE(memcmp(pair.first.data(), me.data(), 6), 0)
         << "coordinator unexpectedly in match 0 — shuffle seed drifted";
     ASSERT_NE(memcmp(pair.second.data(), me.data(), 6), 0)

@@ -257,10 +257,12 @@ public:
         stateMap.push_back(terminalState);
     }
 
+    /** Reports whether the test machine has a pending transition. */
     bool getTransitionReadyFlag() {
         return pendingTransition != nullptr;
     }
 
+    /** Returns the pending destination or null if no transition is ready. */
     State* getNewState() {
         return pendingTransition ? pendingTransition->getNextState() : nullptr;
     }

@@ -68,17 +68,17 @@ public:
     int sendData(const uint8_t*, PktType,
                  const uint8_t*, const size_t) override { return 1; }
     void setPacketHandler(PktType, PacketCallback cb, void* ctx) override {
-        handlerCb_ = cb;
-        handlerCtx_ = ctx;
+        handlerCb = cb;
+        handlerCtx = ctx;
     }
     void clearPacketHandler(PktType) override {
-        handlerCb_ = nullptr;
-        handlerCtx_ = nullptr;
+        handlerCb = nullptr;
+        handlerCtx = nullptr;
     }
 
     void deliver(PktType, const uint8_t* src, const uint8_t* data, size_t len) {
-        if (handlerCb_ != nullptr) {
-            handlerCb_(src, data, len, handlerCtx_);
+        if (handlerCb != nullptr) {
+            handlerCb(src, data, len, handlerCtx);
         }
     }
     const uint8_t* getGlobalBroadcastAddress() override { return broadcast_; }
@@ -89,8 +89,8 @@ public:
     void disable() override {}
 
 private:
-    PacketCallback handlerCb_ = nullptr;
-    void* handlerCtx_ = nullptr;
+    PacketCallback handlerCb = nullptr;
+    void* handlerCtx = nullptr;
     uint8_t mac_[6] = {0};
     uint8_t broadcast_[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 };

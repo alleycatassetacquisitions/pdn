@@ -22,16 +22,16 @@ class NativePeerCommsDriver : public PeerCommsDriverInterface {
 public:
     explicit NativePeerCommsDriver(const std::string& name) : PeerCommsDriverInterface(name) {
         // Get unique MAC from broker
-        NativePeerBroker::getInstance().generateUniqueMac(macAddress_);
+        NativePeerBroker::getInstance().generateUniqueMac(macAddress);
     }
 
     ~NativePeerCommsDriver() override {
-        NativePeerBroker::getInstance().unregisterPeer(macAddress_);
+        NativePeerBroker::getInstance().unregisterPeer(macAddress);
     }
 
     int initialize() override {
         // Register with the broker
-        NativePeerBroker::getInstance().registerPeer(this, macAddress_);
+        NativePeerBroker::getInstance().registerPeer(this, macAddress);
         return 0;
     }
 
@@ -106,7 +106,7 @@ public:
         entry.length = length;
         addToHistory(entry);
         
-        NativePeerBroker::getInstance().sendPacket(macAddress_, dst, packetType, data, length);
+        NativePeerBroker::getInstance().sendPacket(macAddress, dst, packetType, data, length);
 
         // Report SEND_SUCCESS on the next exec() (never inline: that would
         // re-enter Resender::send mid-transmit). The sim's broker delivery is
@@ -133,7 +133,7 @@ public:
      * Registers the SEND_SUCCESS/SEND_FAIL observer for a PktType; the sim
      * reports success for every send on the next exec().
      */
-    void setSendStatusHandler(PktType packetType, SendStatusCallback callback, void* ctx) override {
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback, void* ctx) override {
         sendStatusHandlers[packetType] = {callback, ctx};
     }
 
@@ -142,12 +142,14 @@ public:
         sendStatusHandlers.erase(packetType);
     }
 
+    /** Returns the broadcast destination shared by all native peers. */
     const uint8_t* getGlobalBroadcastAddress() override {
         return NativePeerBroker::getInstance().getBroadcastAddress();
     }
 
+    /** Returns the address assigned by the native broker. */
     uint8_t* getMacAddress() override {
-        return macAddress_;
+        return macAddress;
     }
 
     /**
@@ -175,8 +177,8 @@ public:
     std::string getMacString() const {
         char buf[18];
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
-                 macAddress_[0], macAddress_[1], macAddress_[2],
-                 macAddress_[3], macAddress_[4], macAddress_[5]);
+                 macAddress[0], macAddress[1], macAddress[2],
+                 macAddress[3], macAddress[4], macAddress[5]);
         return std::string(buf);
     }
 
@@ -223,7 +225,7 @@ private:
     std::queue<DeferredSendResult> sendResultQueue;
     std::mutex recvMutex_;
     std::queue<DeferredPacket> recvQueue_;
-    uint8_t macAddress_[6];
+    uint8_t macAddress[6];
     PeerCommsState peerCommsState = PeerCommsState::DISABLED;
     std::deque<PacketHistoryEntry> packetHistory_;
     static const size_t MAX_HISTORY = 5;

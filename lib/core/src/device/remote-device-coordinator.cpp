@@ -70,7 +70,7 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // profile bytes opaquely, reading only FdnProfile::utcUnixMs for the clock.
     transport = new ReliableTransport(wirelessManager);
     pdnContextChannel = transport->channel<PdnConnectionContext>(
-        PktType::kPdnConnectionContext);
+        PktType::PDN_CONNECTION_CONTEXT);
     if (pdnContextChannel != nullptr) {
         pdnContextChannel->onReceive(
             [this](const uint8_t* fromMac, const PdnConnectionContext& ctx) {
@@ -96,7 +96,7 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // chain state changes and re-triggers the send — the accepted residual of the
     // no-ack design.
     connectionAnnounceChannel = transport->channel<ConnectionAnnouncePayload>(
-        PktType::kConnectionAnnounce);
+        PktType::CONNECTION_ANNOUNCE);
     if (connectionAnnounceChannel != nullptr) {
         connectionAnnounceChannel->onReceive(
             [this](const uint8_t* fromMac, const ConnectionAnnouncePayload& announce) {
@@ -119,7 +119,7 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // demoted device routinely forwards two children's reports to the same head
     // in one tick; per-target supersede would erase the first one's retry slot.
     disconnectReportChannel = transport->channel<DisconnectReportPayload>(
-        PktType::kDisconnectReport, {}, Resender::SendMode::KEEP_DISTINCT);
+        PktType::DISCONNECT_REPORT, {}, Resender::SendMode::KEEP_DISTINCT);
     if (disconnectReportChannel != nullptr) {
         disconnectReportChannel->onReceive(
             [this](const uint8_t* fromMac, const DisconnectReportPayload& report) {
@@ -133,7 +133,7 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
         });
     }
     headTransferChannel = transport->channel<HeadTransferPayload>(
-        PktType::kHeadTransfer);
+        PktType::HEAD_TRANSFER);
     if (headTransferChannel != nullptr) {
         headTransferChannel->onReceive(
             [this](const uint8_t* fromMac, const HeadTransferPayload& transfer) {
@@ -146,14 +146,14 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     enableHelloConnectivity();
 }
 
-void RemoteDeviceCoordinator::sync(Device* PDN) {
+void RemoteDeviceCoordinator::sync(Device* device) {
     // Platform-loop-owns-the-pump: drive reliable-transport retransmits/abandon
     // here every tick. Game managers must not pump it.
     if (transport != nullptr) transport->sync();
 
     for (SerialIdentifier jack : HELLO_JACKS) {
         HelloLinkMachine* machine = helloByJack[jackIndex(jack)].machine;
-        if (machine) machine->onStateLoop(PDN);
+        if (machine) machine->onStateLoop(device);
     }
     // The role can move in the loop above or during HELLO parsing between ticks; poll once
     // per tick. onRingClosed fires at its own site, up to a tick earlier.
@@ -306,8 +306,8 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
 
 #ifndef NATIVE_BUILD
     if (!externalConnectivityTask && connectivityTaskHandle == nullptr) {
-        xTaskCreate(connectivityTaskEntry, "rdc-hello", kConnectivityTaskStack, this,
-                    kConnectivityTaskPriority, &connectivityTaskHandle);
+        xTaskCreate(connectivityTaskEntry, "rdc-hello", CONNECTIVITY_TASK_STACK, this,
+                    CONNECTIVITY_TASK_PRIORITY, &connectivityTaskHandle);
     }
 #endif
 }

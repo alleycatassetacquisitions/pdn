@@ -149,9 +149,9 @@ void SupporterReady::onStateDismounted(PDN* pdn) {
 // Runs on the ESP-NOW WiFi task on hardware. Touch only atomic fields here;
 // onStateLoop (main task) observes lastResult transitions and manages the
 // non-atomic resultClearTimer.
-void SupporterReady::onChainGameEventReceived(uint8_t event_type, const uint8_t* senderMac) {
+void SupporterReady::onChainGameEventReceived(uint8_t eventType, const uint8_t* senderMac) {
     (void)senderMac;
-    ChainGameEventType et = static_cast<ChainGameEventType>(event_type);
+    ChainGameEventType et = static_cast<ChainGameEventType>(eventType);
     switch (et) {
         case ChainGameEventType::COUNTDOWN:
             buttonArmed = true;

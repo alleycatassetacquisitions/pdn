@@ -20,8 +20,10 @@ public:
     virtual int sendData(const uint8_t* dst, PktType packetType, const uint8_t* data, const size_t length) = 0;
     virtual void setPacketHandler(PktType packetType, PacketCallback callback, void* ctx) = 0;
     virtual void clearPacketHandler(PktType packetType) = 0;
-    virtual void setSendStatusHandler(PktType packetType, SendStatusCallback callback, void* ctx) { (void)packetType; (void)callback; (void)ctx; }
-    virtual void clearSendStatusHandler(PktType packetType) { (void)packetType; }
+    /** Registers a per-type send report when the transport supports it. */
+    virtual void setSendStatusHandler(PktType, const SendStatusCallback&, void*) {}
+    /** Stops send reports for this packet type. */
+    virtual void clearSendStatusHandler(PktType) {}
 
     /** True when no frame is queued or awaiting its send report; transports without send reports answer true. */
     virtual bool isSendQueueEmpty() { return true; }
@@ -38,7 +40,7 @@ public:
     // No reading for this peer; below every real dBm so a miss reads as the weakest signal.
     static constexpr int RSSI_UNKNOWN = -128;
 
-    // Returns the last observed RSSI for a peer, or RSSI_UNKNOWN if none.
+    /** Returns the last observed signal strength in dBm or RSSI_UNKNOWN. */
     virtual int getRssiForPeer(const uint8_t* macAddr) {
         (void)macAddr;
         return RSSI_UNKNOWN;

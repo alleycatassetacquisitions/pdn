@@ -37,7 +37,7 @@ public:
 
     void clearPacketHandler(PktType type) override { rxHandlers.erase(type); }
 
-    void setSendStatusHandler(PktType type, SendStatusCallback callback, void* ctx) override {
+    void setSendStatusHandler(PktType type, const SendStatusCallback& callback, void* ctx) override {
         txStatusHandlers[type] = SendStatusEntry{callback, ctx};
     }
 

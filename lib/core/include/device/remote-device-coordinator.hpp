@@ -74,7 +74,7 @@ public:
      * Must be called every loop tick. Pumps the reliable transport and drives
      * each jack's HELLO link machine.
      */
-    void sync(Device* PDN);
+    void sync(Device* device);
 
     /**
      * Connection state of one jack (device-level chain facts live in
@@ -167,8 +167,9 @@ public:
 
     // Sized to the larger of the two context profiles so a stored profile is never
     // truncated; both are packed wire structs, so sizeof is the wire length.
-    static constexpr size_t MAX_PEER_PROFILE_BYTES =
-        std::max(sizeof(PlayerProfile), sizeof(FdnProfile));
+    static constexpr size_t PDN_PROFILE_BYTES = sizeof(PlayerProfile);
+    static constexpr size_t FDN_PROFILE_BYTES = sizeof(FdnProfile);
+    static constexpr size_t MAX_PEER_PROFILE_BYTES = std::max(PDN_PROFILE_BYTES, FDN_PROFILE_BYTES);
 
     /**
      * Hands a received peer context to the game layer opaquely: the jack it
@@ -339,6 +340,7 @@ private:
         size_t len = 0;
         unsigned long arrivedAtMs = 0;
         bool valid = false;
+        /** Checks the cached entry against the supplied clock reading. */
         bool isExpiredAt(unsigned long now) const {
             return now - arrivedAtMs > CONTEXT_BUFFER_TTL_MS;
         }
@@ -378,8 +380,8 @@ private:
     // vTaskDelete that could truncate an in-flight emit or strand the UART lock.
     std::atomic<bool> connectivityTaskStopRequested{false};
     std::atomic<bool> connectivityTaskExited{false};
-    static constexpr uint32_t kConnectivityTaskStack = 4096;
-    static constexpr unsigned kConnectivityTaskPriority = 1;
+    static constexpr uint32_t CONNECTIVITY_TASK_STACK = 4096;
+    static constexpr unsigned CONNECTIVITY_TASK_PRIORITY = 1;
 #endif
 
     /**

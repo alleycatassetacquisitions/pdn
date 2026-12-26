@@ -102,6 +102,7 @@ public:
 
     virtual void populateStateMap() = 0;
 
+    /** Stores the next transition selected by the current state. */
     void checkStateTransitions() {
         pendingTransition = currentState->checkTransitions();
     };

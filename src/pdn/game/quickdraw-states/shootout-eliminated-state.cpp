@@ -3,7 +3,7 @@
 
 ShootoutEliminated::ShootoutEliminated(const GameContext& ctx)
     : TypedState<PDN>(SHOOTOUT_ELIMINATED)
-    , shootout_(ctx.shootoutManager) {}
+    , shootout(ctx.shootoutManager) {}
 
 void ShootoutEliminated::onStateMounted(PDN* pdn) {
     pdn->getPrimaryButton()->removeButtonCallbacks();
@@ -18,12 +18,12 @@ void ShootoutEliminated::onStateMounted(PDN* pdn) {
 }
 
 void ShootoutEliminated::onStateLoop(PDN* pdn) {
-    auto p = shootout_->getPhase();
-    if (p == ShootoutManager::Phase::ENDED) shouldGoToFinalStandings_ = true;
+    ShootoutManager::Phase phase = shootout->getPhase();
+    if (phase == ShootoutManager::Phase::ENDED) shouldGoToFinalStandings = true;
 }
 
 void ShootoutEliminated::onStateDismounted(PDN* pdn) {
-    shouldGoToFinalStandings_ = false;
+    shouldGoToFinalStandings = false;
 }
 
-bool ShootoutEliminated::transitionToFinalStandings() { return shouldGoToFinalStandings_; }
+bool ShootoutEliminated::transitionToFinalStandings() const { return shouldGoToFinalStandings; }

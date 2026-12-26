@@ -84,6 +84,7 @@ public:
         uint32_t retries = 0;
         uint32_t abandons = 0;
     };
+    /** Returns the live counters for this resender. */
     const Stats& getStats() const { return stats; }
 
     /**

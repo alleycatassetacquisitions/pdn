@@ -30,7 +30,7 @@ enum class ChainGameEventType : uint8_t {
 // broadcast frame, so the sender's MAC says nothing about which chain the event
 // belongs to; this field is what each supporter filters on.
 struct ChainGameEventPayload {
-    uint8_t event_type;
+    uint8_t eventType;
     uint8_t seqId;
     uint8_t challengerMac[6];
 } __attribute__((packed));
@@ -44,7 +44,9 @@ public:
 
     /** True when this device is the Challenger at the head of its Posse chain. */
     bool isChallenger() const;
+    /** Checks whether this player supports a challenger. */
     bool isSupporter() const;
+    /** Checks whether the current chain role permits a match. */
     bool canInitiateMatch() const;
     /**
      * This challenger's supporter chain at any depth: the direct supporter-jack
@@ -53,7 +55,9 @@ public:
      */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
+    /** Relays the event to this challenger's supporters. */
     void sendGameEventToSupporters(ChainGameEventType eventType);
+    /** Sends this supporter's confirmation to the challenger. */
     void sendConfirm();
 
     /**
@@ -71,12 +75,10 @@ public:
      */
     void onChainGameEventReceived(uint8_t eventType);
 
-    // Supporter-side: ACK a received WIN/LOSS game event back to the
-    // challenger so it stops retransmitting.
+    /** Acknowledges the specified event sequence to its sender. */
     void sendGameEventAck(const uint8_t* toMac, uint8_t seqId);
 
-    // Challenger-side: called when a supporter's ACK arrives. Clears the
-    // matching pending game event so retransmission stops.
+    /** Processes a supporter's acknowledgment of an event. */
     void onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
     /**
@@ -94,10 +96,14 @@ public:
     void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChallengerMac);
     /** Records a supporter press from originatorMac; chain membership is filtered when read. */
     void onConfirmReceived(const uint8_t* originatorMac);
+    /** Updates posse state after a change in chain membership. */
     void onChainStateChanged();
 
+    /** Returns the supporter bonus in milliseconds. */
     unsigned long getBoostMs() const;
+    /** Counts supporters whose confirmations are active. */
     size_t getConfirmedSupporterCount() const;
+    /** Resets confirmations for the next match. */
     void clearSupporterConfirms();
 
     /** Returns the MAC of the Challenger this device follows, or nullptr if none. */
@@ -108,6 +114,7 @@ public:
     /** Sends the cached Challenger MAC to the connected supporter-jack peer. */
     void broadcastRoleAndChallenger();
 
+    /** Advances outstanding posse messages and their timers. */
     void sync();
 
     static constexpr unsigned long BOOST_PER_SUPPORTER_MS = 15;

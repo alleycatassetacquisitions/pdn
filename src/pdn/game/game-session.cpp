@@ -161,12 +161,12 @@ void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* 
     // challenger's roll call whether or not this device is watching for it, and a
     // confirm still held here would then re-register a press for a round the
     // supporter has not answered.
-    posseManager->onChainGameEventReceived(payload->event_type);
+    posseManager->onChainGameEventReceived(payload->eventType);
 
     // Out-of-state events dropped silently; challenger's retry machine bounds traffic cost.
     SupporterReady* supporterReady = getMountedSupporterReady();
     if (supporterReady != nullptr) {
-        supporterReady->onChainGameEventReceived(payload->event_type, fromMac);
+        supporterReady->onChainGameEventReceived(payload->eventType, fromMac);
     }
 
     // ACK regardless of whether we were in SupporterReady. Not ACKing after
