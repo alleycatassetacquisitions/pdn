@@ -106,12 +106,16 @@ bool RegistrationStation::receive(const std::string& payload) {
     // The broker may deliver one twice; the write under way answers both.
     if ((work == Work::WRITE || work == Work::WRITE_PDN) && message.scan_id == apply.scan_id &&
         std::strcmp(message.player_code, apply.player_code) == 0 &&
-        message.write_pdn == apply.write_pdn) {
+        message.write_pdn == apply.write_pdn && message.player.size == apply.player.size &&
+        std::memcmp(message.player.bytes, apply.player.bytes, message.player.size) == 0) {
         return true;
     }
-    if (message.scan_id != scanId || band.uidLength == 0) {
+    // With no band an apply can still be for the PDN, which only loop() can give it to.
+    const bool hasTarget = band.uidLength != 0 || (message.write_pdn && config.nfc != nullptr);
+    if (message.scan_id != scanId || !hasTarget) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
-    } else if (!BandRecord::isCode(message.player_code)) {
+    } else if (!BandRecord::isCode(message.player_code) ||
+               (message.write_pdn && message.player.size == 0)) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
     } else if (config.node == nullptr || !config.node->current().hasEvent) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_NO_EVENT);
@@ -120,8 +124,12 @@ bool RegistrationStation::receive(const std::string& payload) {
         apply = message;
         wanted.code = message.player_code;
         wanted.eventTag = BandRecord::tagOf(config.node->current().eventId);
-        work = Work::WRITE;
-        tries = 0;
+        if (band.uidLength != 0) {
+            work = Work::WRITE;
+            tries = 0;
+        } else {
+            startPdnWrite();
+        }
     }
     return true;
 }
@@ -148,17 +156,27 @@ void RegistrationStation::writeBand(uint32_t nowMs) {
     record = wanted;
     if (!apply.write_pdn) {
         finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
-    } else if (config.pdn == nullptr || !config.pdn->isPresent()) {
-        finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
     } else {
-        work = Work::WRITE_PDN;
-        tries = 0;
-        writingPdn = config.pdn->current().mac;
-        pdnWriteAtMs = nowMs;
+        startPdnWrite();
     }
 }
 
+void RegistrationStation::startPdnWrite() {
+    if (config.pdn == nullptr || !config.pdn->isPresent()) {
+        finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+        return;
+    }
+    work = Work::WRITE_PDN;
+    tries = 0;
+    writingPdn = config.pdn->current().mac;
+}
+
 void RegistrationStation::writePdn(uint32_t nowMs) {
+    // Timed from the first pass: an apply arrives between passes, with no time of its own.
+    if (tries == 0) {
+        tries = 1;
+        pdnWriteAtMs = nowMs;
+    }
     const PdnLink::Pdn& pdn = config.pdn->current();
     if (!config.pdn->isPresent() || pdn.mac != writingPdn) {
         finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
@@ -170,7 +188,9 @@ void RegistrationStation::writePdn(uint32_t nowMs) {
     } else if (nowMs - pdnWriteAtMs >= PDN_WRITE_MS) {
         finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED);
     } else {
-        config.pdn->offer(wanted.code);
+        config.pdn->offer(
+        wanted.code,
+        std::string(reinterpret_cast<const char*>(apply.player.bytes), apply.player.size));
     }
 }
 

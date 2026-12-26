@@ -44,6 +44,18 @@ The station SHALL write the player code and event tag in one block and read them
 - **WHEN** an apply for an earlier band arrives while the current one is being read or written
 - **THEN** it is refused, and the work on the current band goes on
 
+### Requirement: A PDN can be written without a band
+
+With no band on the reader, the station SHALL write the PDN alone when an apply for the current scan asks for the PDN, and SHALL refuse any other apply. It SHALL NOT write the reader.
+
+#### Scenario: Only a PDN is plugged in
+- **WHEN** an apply with a player and `write_pdn` answers a scan with no band
+- **THEN** the PDN receives the player, and the result names no band
+
+#### Scenario: A band is placed during the write
+- **WHEN** a band is placed on the reader while the PDN is being written
+- **THEN** the PDN's result is sent with the original `scan_id`, and then the band is announced with a new one
+
 ### Requirement: One submission makes one player
 
 Retrying a registration SHALL NOT create a second player.
@@ -58,4 +70,4 @@ A band the server links to a player in the current event SHALL complete with no 
 
 #### Scenario: A returning player
 - **WHEN** a player with a linked band plugs in a PDN with no player and taps
-- **THEN** the PDN receives the player's code and Mission Control shows "Registration complete"
+- **THEN** the PDN receives the player and Mission Control shows "Registration complete"

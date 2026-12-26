@@ -45,7 +45,8 @@ message BandScan {
 }
 
 // Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
-// player. Send it only once the server has linked the band to the player.
+// player. Send it only once the server has linked the band to the player. With no band on
+// the reader it can still be for the PDN alone: write_pdn, answering a scan with no band_id.
 message RegistrationApply {
   // The scan being answered. The station writes nothing when it is not the
   // placement on the reader now.
@@ -56,21 +57,25 @@ message RegistrationApply {
 
   // True to put the player on the PDN as well. False in BAND ONLY.
   bool write_pdn = 3;
+
+  // The player, for the PDN: the DevicePlayerResponse body the server gives for
+  // GET /device/players/by-pin/{player_code}, byte for byte. Required with write_pdn.
+  bytes player = 4;
 }
 
 // Station to Mission Control, on mc/ldn/registration/{node}/result: how an
 // apply went. Every apply that decodes gets one, unless a different apply for the
-// same scan replaces it before the band is written.
+// same scan replaces it first.
 message RegistrationResult {
   enum Outcome {
     OUTCOME_UNKNOWN = 0;
     OUTCOME_DONE = 1;               // written and read back
-    OUTCOME_BAND_REMOVED = 2;       // that placement is no longer on the reader
+    OUTCOME_BAND_REMOVED = 2;       // that placement is over, or no band and no write_pdn
     OUTCOME_BAND_WRITE_FAILED = 3;
-    OUTCOME_PDN_REMOVED = 4;        // the band is written
-    OUTCOME_PDN_WRITE_FAILED = 5;   // the band is written
+    OUTCOME_PDN_REMOVED = 4;        // no PDN there; a band, if band_id names one, is written
+    OUTCOME_PDN_WRITE_FAILED = 5;   // not confirmed; a band, if band_id names one, is written
     OUTCOME_NO_EVENT = 6;           // the station has no event set; nothing written
-    OUTCOME_BAD_REQUEST = 7;        // the code is not four digits; nothing written
+    OUTCOME_BAD_REQUEST = 7;        // not four digits, or write_pdn with no player; nothing written
   }
 
   uint32 scan_id = 1;

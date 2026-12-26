@@ -1,5 +1,6 @@
 #include "apps/player-fetch/player-fetch-states.hpp"
 #include "apps/player-fetch/station-link.hpp"
+#include "alleycat-server/device-player-codec.hpp"
 #include "device/device.hpp"
 #include "game/quickdraw-resources.hpp"
 #include "device/drivers/logger.hpp"
@@ -20,10 +21,11 @@ PinEntryState::~PinEntryState() {
     stationLink = nullptr;
 }
 
-bool PinEntryState::takeStationCode(const char* code) {
+bool PinEntryState::takeStationPlayer(const char* code, const std::string& encodedPlayer) {
     if (playerProvider->hasRegistrationPin()) return false;
+    if (!DevicePlayerCodec::decode(encodedPlayer, *playerProvider->getPlayer())) return false;
     storeCode(code);
-    stationReplyTimer.setTimer(STATION_REPLY_MS);
+    transitionToWelcomeFromStation = true;
     return true;
 }
 
@@ -33,19 +35,12 @@ void PinEntryState::storeCode(const char* code) {
     playerProvider->applyRngSeedFromRegistrationPin();
 }
 
-void PinEntryState::leaveWithCode() {
-    if (std::strcmp(playerProvider->getRegistrationPin(), DEMO_PIN) == 0) {
-        transitionToChooseTeamState = true;
-    } else {
-        transitionToFetchUserState = true;
-    }
-}
-
 void PinEntryState::onStateMounted(PDN* pdn) {
     playerProvider->clear();
-    stationReplyTimer.invalidate();
     if (stationLink != nullptr) {
-        stationLink->setCodeHandler([this](const char* code) { return takeStationCode(code); });
+        stationLink->setPlayerHandler([this](const char* code, const std::string& encodedPlayer) {
+            return takeStationPlayer(code, encodedPlayer);
+        });
     }
     sinceMount.setTimer(0);
     firmwareUpdateManager = pdn->getFirmwareUpdateManager();
@@ -87,7 +82,11 @@ void PinEntryState::onStateMounted(PDN* pdn) {
             snprintf(playerId, sizeof(playerId), "%d%d%d%d", pinEntry->inputId[0],
                      pinEntry->inputId[1], pinEntry->inputId[2], pinEntry->inputId[3]);
             pinEntry->storeCode(playerId);
-            pinEntry->leaveWithCode();
+            if (std::strcmp(playerId, DEMO_PIN) == 0) {
+                pinEntry->transitionToChooseTeamState = true;
+            } else {
+                pinEntry->transitionToFetchUserState = true;
+            }
         } else {
             pinEntry->shouldRender = true;
         }
@@ -96,10 +95,6 @@ void PinEntryState::onStateMounted(PDN* pdn) {
 }
 
 void PinEntryState::onStateLoop(PDN* pdn) {
-    if (stationReplyTimer.isRunning()) {
-        if (stationReplyTimer.expired()) leaveWithCode();
-        return;
-    }
     const unsigned long heldMs = pdn->getSecondaryButton()->longPressedMillis();
     if (heldMs >= PLAYER_FETCH_FIRMWARE_HOLD_MS && heldMs <= sinceMount.getElapsedTime()) {
         transitionToFirmwareUpdateState = true;
@@ -152,11 +147,11 @@ void PinEntryState::onStateDismounted(PDN* pdn) {
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     pdn->getPrimaryButton()->removeButtonCallbacks();
     pdn->getSecondaryButton()->removeButtonCallbacks();
-    if (stationLink != nullptr) stationLink->setCodeHandler(nullptr);
-    stationReplyTimer.invalidate();
+    if (stationLink != nullptr) stationLink->setPlayerHandler(nullptr);
     currentDigitIndex = 0;
     currentDigit = 0;
     transitionToFetchUserState = false;
+    transitionToWelcomeFromStation = false;
     transitionToChooseTeamState = false;
     transitionToFirmwareUpdateState = false;
     if (firmwareUpdateManager != nullptr) {
@@ -165,6 +160,8 @@ void PinEntryState::onStateDismounted(PDN* pdn) {
 }
 
 bool PinEntryState::transitionToFetchUser() const { return transitionToFetchUserState; }
+
+bool PinEntryState::transitionToWelcome() const { return transitionToWelcomeFromStation; }
 
 bool PinEntryState::transitionToChooseTeam() const { return transitionToChooseTeamState; }
 

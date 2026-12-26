@@ -23,13 +23,11 @@ constexpr unsigned long PLAYER_FETCH_FIRMWARE_HOLD_MS = 5000;
 constexpr int USER_DATA_FETCH_TIMEOUT_MS = 10000;
 constexpr int FETCH_FAILURE_PAGE_TIMEOUT_MS = 3000;
 constexpr int WELCOME_MESSAGE_TIMEOUT_MS = 5000;
-/** How long a PDN given a code by a station stays put to say so: the fetch takes the radio. */
-constexpr unsigned long STATION_REPLY_MS = 300;
 
 class PinEntryState : public TypedState<PDN> {
 public:
     /** Pairing-code entry for PlayerFetch. With a @p stationLink, a registration station can
-     * give the code instead. */
+     * give the player instead. */
     explicit PinEntryState(PlayerProvider* playerProvider, StationLink* stationLink = nullptr);
     /** @copydoc TypedState::~TypedState */
     ~PinEntryState() override;
@@ -44,19 +42,19 @@ public:
     bool transitionToFetchUser() const;
     /** @return true when PIN @ref DEMO_PIN was entered. */
     bool transitionToChooseTeam() const;
+    /** @return true when a station gave the player, so there is nothing to fetch. */
+    bool transitionToWelcome() const;
     /** @return true when secondary-button OTA hold completed on pin entry. */
     bool transitionToFirmwareUpdate() const;
 
 private:
-    bool takeStationCode(const char* code);
+    bool takeStationPlayer(const char* code, const std::string& encodedPlayer);
     /** Stores a complete code, typed or given. */
     void storeCode(const char* code);
-    /** Leaves for the fetch, or the team picker for @ref DEMO_PIN. */
-    void leaveWithCode();
 
     StationLink* stationLink = nullptr;
-    SimpleTimer stationReplyTimer;
     bool transitionToFetchUserState = false;
+    bool transitionToWelcomeFromStation = false;
     bool transitionToChooseTeamState = false;
     bool transitionToFirmwareUpdateState = false;
     FirmwareUpdateManager* firmwareUpdateManager = nullptr;

@@ -2350,6 +2350,14 @@ TEST(StationPdn, reportsAPdnThatLeavesOrNeverAnswers) {
 TEST(StationPdn, pdnTakesACodeOnlyFromTheStationOnItsCable) {
     pdnTakesACodeOnlyFromTheStationOnItsCable();
 }
+TEST(StationPdn, needsAPlayerThePdnCanRead) { stationNeedsAPlayerThePdnCanRead(); }
+TEST(StationPdn, writesAPdnWithNoBand) { stationWritesAPdnWithNoBand(); }
+TEST(StationPdn, refusesWhatItCannotDoWithNoBand) { stationRefusesWhatItCannotDoWithNoBand(); }
+TEST(StationPdn, givesUpOnAPdnWithNoBand) { stationGivesUpOnAPdnWithNoBand(); }
+TEST(StationPdn, answersARepeatedPdnApplyOnce) { stationAnswersARepeatedPdnApplyOnce(); }
+TEST(StationPdn, finishesThePdnBeforeANewBand) { stationFinishesThePdnBeforeANewBand(); }
+TEST(StationPdn, passesOnTheLongestPlayer) { stationPassesOnTheLongestPlayer(); }
+TEST(StationPdn, pdnTakesTheTimeWithItsPlayer) { pdnTakesTheTimeWithItsPlayer(); }
 TEST(StationPdn, findsAPdnOnAnyWiring) { stationFindsAPdnOnAnyWiring(); }
 TEST(StationPdn, pdnOpensNoLinkToAStation) { pdnOpensNoLinkToAStation(); }
 

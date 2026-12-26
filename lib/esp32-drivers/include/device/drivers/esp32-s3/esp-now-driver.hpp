@@ -46,6 +46,8 @@ constexpr size_t MAX_PKT_DATA_SIZE = ESP_NOW_MAX_DATA_LEN_V2 - sizeof(DataPktHdr
 static_assert(sizeof(HeadTransferPayload) <= MAX_PKT_DATA_SIZE,
               "HeadTransferPayload exceeds the reliable-payload budget; "
               "lower MAX_CHAIN_MEMBERS or split the transfer across frames");
+static_assert(sizeof(StationQueryPayload) + STATION_PLAYER_MAX_BYTES <= MAX_PKT_DATA_SIZE,
+              "a station's player must fit one frame");
 static_assert(sizeof(FirmwareChunkHeader) + FIRMWARE_CHUNK_SIZE <= MAX_PKT_DATA_SIZE,
               "a firmware chunk must fit one ESP-NOW v2 frame");
 

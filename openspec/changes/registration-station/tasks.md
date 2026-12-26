@@ -28,5 +28,6 @@
 
 - [x] 5.1 Station: either jack, either way round, and cable handshake
 - [x] 5.2 PDN: `kStationQuery` and `kPdnPlayerState`, native tests
-- [ ] 5.3 Bench: a code from the panel to a real PDN; Mission Control must send `write_pdn`
-- [ ] 5.4 Bench: unplug and lift at every step, server down, Mission Control down
+- [x] 5.3 Bench: a player from the panel to a real PDN with no band
+- [ ] 5.4 Bench: band and PDN together; the other jacks
+- [ ] 5.5 Bench: unplug and lift at every step, server down, Mission Control down

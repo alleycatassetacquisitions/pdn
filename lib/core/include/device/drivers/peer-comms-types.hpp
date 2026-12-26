@@ -94,14 +94,19 @@ static_assert(sizeof(DataPktHdr) == 1, "older builds parse firmware frames with 
 // ---- Registration station (LDN) and the PDN on its cable ----
 
 /** A side that hears another version ignores the frame. */
-constexpr uint8_t STATION_PROTOCOL_VERSION = 1;
+constexpr uint8_t STATION_PROTOCOL_VERSION = 2;
 /** ASCII digits, with no terminator on the wire. */
 constexpr size_t PLAYER_CODE_LENGTH = 4;
+/** The longest player a station passes on, as the server encoded it. */
+constexpr size_t STATION_PLAYER_MAX_BYTES = 1024;
 
+/** With a code, the player follows: the server's DevicePlayerResponse, to the end of the frame. */
 struct StationQueryPayload {
     uint8_t version;
     /** The player to take; all zero bytes to only ask. */
     char code[PLAYER_CODE_LENGTH];
+    /** The time now, for a PDN that has not been online; 0 when the station does not know it. */
+    int64_t utcUnixMs;
 } __attribute__((packed));
 
 enum class PdnPlayerState : uint8_t {

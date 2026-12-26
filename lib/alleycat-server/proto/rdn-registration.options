@@ -8,5 +8,6 @@ alleycat.rdn.BandScan.band_event_tag          max_size:6
 alleycat.rdn.BandScan.pdn_mac                 max_size:6
 alleycat.rdn.BandScan.pdn_code                max_length:4
 alleycat.rdn.RegistrationApply.player_code    max_length:4
+alleycat.rdn.RegistrationApply.player         max_size:1024   # STATION_PLAYER_MAX_BYTES
 alleycat.rdn.RegistrationResult.band_id       max_size:10
 alleycat.rdn.RegistrationResult.player_code   max_length:4

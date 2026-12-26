@@ -3,6 +3,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <map>
@@ -30,6 +31,10 @@ public:
     /** Delivers to the other radio, when both are on and it is the one addressed. */
     int sendData(const uint8_t* dst, PktType type, const uint8_t* data,
                  const size_t length) override {
+        if (type == PktType::kStationQuery && length > sizeof(StationQueryPayload)) {
+            players.emplace_back(reinterpret_cast<const char*>(data) + sizeof(StationQueryPayload),
+                                 length - sizeof(StationQueryPayload));
+        }
         if (!isOn || isMuted || other == nullptr || !other->isOn) return -1;
         if (std::memcmp(dst, other->mac.data(), 6) == 0)
             other->hear(mac.data(), type, data, length);
@@ -69,10 +74,22 @@ public:
     bool isOn = true;
     /** Loses everything it sends. */
     bool isMuted = false;
+    /** Every player it was asked to send, as encoded. */
+    std::vector<std::string> players;
 
 private:
     std::map<PktType, std::pair<PacketCallback, void*>> handlers;
 };
+
+/** What the server answers for one player: Nova Static, on the Bounty side. */
+inline std::string serverPlayer() {
+    return std::string("\x0a\x10\x10\x00\x00\x00\x00\x00\x40\x00\x80\x00\x00\x00\x00\x00\x00\x05"
+                       "\x22\x0bNova Static"
+                       "\x32\x10\x30\x00\x00\x00\x00\x00\x40\x00\x80\x00\x00\x00\x00\x00\x00\x02"
+                       "\x3a\x06"
+                       "Bounty",
+                       57);
+}
 
 /** A station's jack with four wirings, of which the cable makes one. */
 class StationJack : public NativeSerialDriver {
@@ -179,12 +196,14 @@ struct Rig {
             coordinator.sync(&device);
             if (isPairing) {
                 pinEntry.onStateLoop(&device);
-                if (pinEntry.transitionToFetchUser()) leavePairing();
+                EXPECT_FALSE(pinEntry.transitionToFetchUser())
+                << "a station's player needs no fetch";
+                if (pinEntry.transitionToWelcome()) leavePairing();
             }
             station.loop(static_cast<uint32_t>(clock.milliseconds()));
         }
     }
-    /** Dismounts the Pairing Code screen, as the fetch does. */
+    /** Dismounts the Pairing Code screen, as the next one does. */
     void leavePairing() {
         isPairing = false;
         pinEntry.onStateDismounted(&device);
@@ -208,18 +227,42 @@ struct Rig {
         EXPECT_TRUE(newest("mc/ldn/registration/07/scan", alleycat_rdn_BandScan_fields, message));
         return message;
     }
-    /** The newest outcome; OUTCOME_UNKNOWN when none was sent. */
-    alleycat_rdn_RegistrationResult_Outcome outcome() {
+    /** The newest result; all zero when none was sent. */
+    alleycat_rdn_RegistrationResult result() {
         alleycat_rdn_RegistrationResult message = alleycat_rdn_RegistrationResult_init_zero;
         newest("mc/ldn/registration/07/result", alleycat_rdn_RegistrationResult_fields, message);
-        return message.outcome;
+        return message;
+    }
+    /** The newest outcome; OUTCOME_UNKNOWN when none was sent. */
+    alleycat_rdn_RegistrationResult_Outcome outcome() { return result().outcome; }
+    /** The topics published since the test last cleared them, in order. */
+    std::vector<std::string> topics() const {
+        std::vector<std::string> names;
+        for (const auto& message : mqtt.published)
+            names.push_back(message.topic.substr(message.topic.rfind('/') + 1));
+        return names;
+    }
+    /** Takes the band away and forgets what was said before. */
+    void clearReader() {
+        nfc.lift();
+        run(1000);
+        ASSERT_EQ(scan().band_id.size, 0);
+        ASSERT_EQ(scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_NO_PLAYER);
+        nfc.writes = 0;
+        nfc.reads = 0;
     }
     /** Mission Control's answer to the newest scan: this player, on the band and the PDN. */
-    void apply(const char* code) {
+    void apply(const char* code, const std::string& player = serverPlayer()) {
+        applyTo(scan().scan_id, code, player, true);
+    }
+    /** Any apply. */
+    void applyTo(uint32_t scanId, const char* code, const std::string& player, bool writePdn) {
         alleycat_rdn_RegistrationApply message = alleycat_rdn_RegistrationApply_init_zero;
-        message.scan_id = scan().scan_id;
+        message.scan_id = scanId;
         std::strncpy(message.player_code, code, sizeof(message.player_code) - 1);
-        message.write_pdn = true;
+        message.write_pdn = writePdn;
+        message.player.size = static_cast<pb_size_t>(player.size());
+        std::memcpy(message.player.bytes, player.data(), player.size());
         std::array<uint8_t, alleycat_rdn_RegistrationApply_size> buffer{};
         pb_ostream_t stream = pb_ostream_from_buffer(buffer.data(), buffer.size());
         EXPECT_TRUE(pb_encode(&stream, alleycat_rdn_RegistrationApply_fields, &message));
@@ -245,7 +288,10 @@ inline void stationGivesThePdnItsPlayer() {
     EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
     EXPECT_EQ(rig.bandCode(), "0042");
     EXPECT_STREQ(rig.provider.getRegistrationPin(), "0042");
-    EXPECT_FALSE(rig.isPairing) << "it goes on to fetch the player, as after a typed code";
+    EXPECT_FALSE(rig.isPairing);
+    ASSERT_TRUE(rig.provider.hasPlayer());
+    EXPECT_STREQ(rig.provider.getPlayer()->getServerPlayerName(), "Nova Static");
+    EXPECT_FALSE(rig.provider.getPlayer()->isHunter());
     EXPECT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_HAS_PLAYER);
     EXPECT_STREQ(rig.scan().pdn_code, "0042");
     EXPECT_EQ(rig.scan().scan_id, scanId) << "the band has not moved";
@@ -264,11 +310,9 @@ inline void stationFinishesAPdnWhoseAnswerWasLost() {
     EXPECT_STREQ(rig.provider.getRegistrationPin(), "0042");
     EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_UNKNOWN);
 
-    // Off the air for the fetch, with the band taken away meanwhile, then back.
-    rig.pdnRadio.isOn = false;
+    // The band is taken away before the PDN is heard again.
     rig.nfc.lift();
-    rig.run(9000);
-    rig.pdnRadio.isOn = true;
+    rig.run(1000);
     rig.pdnRadio.isMuted = false;
     rig.run(1000);
     EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
@@ -278,8 +322,12 @@ inline void stationFinishesAPdnWhoseAnswerWasLost() {
 inline void stationLeavesAPdnWithAPlayerAlone() {
     using namespace StationPdnTest;
     Rig rig;
+    // A code typed by hand is not a player until the server has answered.
     rig.provider.setRegistrationPin("0007");
     rig.leavePairing();
+    rig.run(2000);
+    EXPECT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_ABSENT);
+    ASSERT_TRUE(DevicePlayerCodec::decode(serverPlayer(), *rig.provider.getPlayer()));
     rig.run(2000);
     EXPECT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_HAS_PLAYER);
     EXPECT_STREQ(rig.scan().pdn_code, "0007");
@@ -287,6 +335,204 @@ inline void stationLeavesAPdnWithAPlayerAlone() {
     rig.run(1000);
     EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED);
     EXPECT_STREQ(rig.provider.getRegistrationPin(), "0007");
+}
+
+inline void stationNeedsAPlayerThePdnCanRead() {
+    using namespace StationPdnTest;
+    Rig rig;
+    rig.apply("0042", "");
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
+    EXPECT_NE(rig.bandCode(), "0042") << "nothing is written";
+
+    rig.apply("0042", serverPlayer().substr(0, 30));
+    rig.run(RegistrationStation::PDN_WRITE_MS + 1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED);
+    EXPECT_FALSE(rig.provider.hasRegistrationPin());
+    EXPECT_FALSE(rig.provider.hasPlayer());
+    EXPECT_TRUE(rig.isPairing) << "still there to take a good one";
+
+    rig.apply("0042");
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+}
+
+inline void stationWritesAPdnWithNoBand() {
+    using namespace StationPdnTest;
+    Rig rig;
+    rig.clearReader();
+    const uint32_t scanId = rig.scan().scan_id;
+    rig.apply("0505");
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    EXPECT_EQ(rig.result().scan_id, scanId);
+    EXPECT_EQ(rig.result().band_id.size, 0);
+    ASSERT_FALSE(rig.stationRadio.players.empty());
+    EXPECT_EQ(rig.stationRadio.players.back(), serverPlayer()) << "passed on unchanged";
+    EXPECT_STREQ(rig.provider.getRegistrationPin(), "0505");
+    EXPECT_STREQ(rig.provider.getPlayer()->getServerPlayerName(), "Nova Static");
+    EXPECT_EQ(rig.nfc.writes + rig.nfc.reads, 0) << "the reader is left alone";
+    EXPECT_EQ(rig.scan().scan_id, scanId);
+    EXPECT_STREQ(rig.scan().band_code, "") << "no band to have a code";
+    EXPECT_STREQ(rig.scan().pdn_code, "0505");
+}
+
+inline void stationRefusesWhatItCannotDoWithNoBand() {
+    using namespace StationPdnTest;
+    Rig rig;
+    const uint32_t staleId = rig.scan().scan_id;
+    rig.clearReader();
+    const uint32_t scanId = rig.scan().scan_id;
+    const auto outcomeOf = [&rig](uint32_t id, const char* code, const std::string& player,
+                                  bool writePdn) {
+        rig.mqtt.published.clear();
+        rig.applyTo(id, code, player, writePdn);
+        rig.run(500);
+        EXPECT_EQ(rig.result().band_id.size, 0);
+        return rig.outcome();
+    };
+    EXPECT_EQ(outcomeOf(scanId, "0505", serverPlayer(), false),
+              alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
+    EXPECT_EQ(outcomeOf(staleId, "0505", serverPlayer(), true),
+              alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
+    EXPECT_EQ(outcomeOf(scanId, "0505", "", true),
+              alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
+    EXPECT_EQ(outcomeOf(scanId, "505", serverPlayer(), true),
+              alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
+    rig.isPlugged = false;
+    rig.run(1000);
+    EXPECT_EQ(outcomeOf(scanId, "0505", serverPlayer(), true),
+              alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+    rig.isPlugged = true;
+    rig.run(1000);
+
+    // A second station on the same reader and PDN, whose node has no event.
+    RdnConfigTest::Rig noEvent;
+    RegistrationStation::Config config = rig.configOf();
+    config.node = &noEvent.keeper;
+    RegistrationStation station(config);
+    alleycat_rdn_RegistrationApply message = alleycat_rdn_RegistrationApply_init_zero;
+    message.scan_id = (config.bootCount << 16) | 1;
+    std::strcpy(message.player_code, "0505");
+    message.write_pdn = true;
+    message.player.size = 1;
+    std::array<uint8_t, alleycat_rdn_RegistrationApply_size> buffer{};
+    pb_ostream_t stream = pb_ostream_from_buffer(buffer.data(), buffer.size());
+    ASSERT_TRUE(pb_encode(&stream, alleycat_rdn_RegistrationApply_fields, &message));
+    rig.mqtt.published.clear();
+    ASSERT_TRUE(station.receive(
+    std::string(reinterpret_cast<const char*>(buffer.data()), stream.bytes_written)));
+    station.loop(static_cast<uint32_t>(rig.clock.milliseconds()));
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_NO_EVENT);
+
+    EXPECT_TRUE(rig.stationRadio.players.empty()) << "none of them offers the PDN anything";
+    EXPECT_FALSE(rig.provider.hasRegistrationPin());
+    EXPECT_EQ(rig.nfc.writes, 0);
+}
+
+inline void stationGivesUpOnAPdnWithNoBand() {
+    using namespace StationPdnTest;
+    Rig unplugged;
+    unplugged.clearReader();
+    unplugged.pdnRadio.isMuted = true;
+    unplugged.apply("0505");
+    unplugged.run(500);
+    EXPECT_EQ(unplugged.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_UNKNOWN);
+    unplugged.isPlugged = false;
+    unplugged.run(1000);
+    EXPECT_EQ(unplugged.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+
+    Rig silent;
+    silent.clearReader();
+    silent.pdnRadio.isMuted = true;
+    silent.apply("0505");
+    silent.run(RegistrationStation::PDN_WRITE_MS - 100);
+    EXPECT_EQ(silent.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_UNKNOWN);
+    silent.run(200);
+    EXPECT_EQ(silent.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED);
+    EXPECT_EQ(silent.nfc.writes + unplugged.nfc.writes, 0);
+}
+
+inline void stationAnswersARepeatedPdnApplyOnce() {
+    using namespace StationPdnTest;
+    Rig rig;
+    rig.clearReader();
+    rig.pdnRadio.isMuted = true;
+    const uint32_t scanId = rig.scan().scan_id;
+    rig.mqtt.published.clear();
+    rig.applyTo(scanId, "0505", serverPlayer(), true);
+    rig.run(300);
+    rig.applyTo(scanId, "0505", serverPlayer(), true);
+    rig.run(300);
+    rig.pdnRadio.isMuted = false;
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    const std::vector<std::string> topics = rig.topics();
+    EXPECT_EQ(std::count(topics.begin(), topics.end(), "result"), 1);
+}
+
+inline void stationFinishesThePdnBeforeANewBand() {
+    using namespace StationPdnTest;
+    Rig rig;
+    rig.clearReader();
+    const uint32_t scanId = rig.scan().scan_id;
+    rig.pdnRadio.isMuted = true;
+    rig.apply("0505");
+    rig.run(300);
+    rig.mqtt.published.clear();
+    rig.nfc.place(9);
+    rig.run(500);
+    EXPECT_TRUE(rig.topics().empty()) << "the band waits";
+    rig.pdnRadio.isMuted = false;
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    EXPECT_EQ(rig.result().scan_id, scanId);
+    EXPECT_EQ(rig.result().band_id.size, 0);
+    ASSERT_GE(rig.topics().size(), 2U);
+    EXPECT_EQ(rig.topics().front(), "result");
+    EXPECT_NE(rig.scan().scan_id, scanId);
+    ASSERT_EQ(rig.scan().band_id.size, 4);
+    EXPECT_EQ(rig.scan().band_id.bytes[3], 9);
+    EXPECT_EQ(rig.nfc.writes, 0) << "the new band does not get the PDN's player";
+}
+
+inline void stationPassesOnTheLongestPlayer() {
+    using namespace StationPdnTest;
+    Rig rig;
+    // An unknown field (15, bytes) fills it up, as one from a newer server would.
+    std::string longest = serverPlayer();
+    const size_t filler = STATION_PLAYER_MAX_BYTES - longest.size() - 3;
+    longest += "\x7a";
+    longest += static_cast<char>(0x80 | (filler & 0x7f));
+    longest += static_cast<char>(filler >> 7);
+    longest.append(filler, 'x');
+    ASSERT_EQ(longest.size(), STATION_PLAYER_MAX_BYTES);
+    rig.apply("0042", longest);
+    rig.run(1000);
+    EXPECT_EQ(rig.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    EXPECT_STREQ(rig.provider.getPlayer()->getServerPlayerName(), "Nova Static");
+}
+
+inline void pdnTakesTheTimeWithItsPlayer() {
+    using namespace StationPdnTest;
+    Rig rig;
+    const auto give = [&rig](int64_t utcUnixMs) {
+        StationQueryPayload query = {};
+        query.version = STATION_PROTOCOL_VERSION;
+        std::memcpy(query.code, "0042", PLAYER_CODE_LENGTH);
+        query.utcUnixMs = utcUnixMs;
+        const std::string frame =
+        std::string(reinterpret_cast<const char*>(&query), sizeof(query)) + serverPlayer();
+        rig.pdnRadio.hear(rig.stationRadio.mac.data(), PktType::kStationQuery,
+                          reinterpret_cast<const uint8_t*>(frame.data()), frame.size());
+        EXPECT_TRUE(rig.provider.hasPlayer());
+    };
+    constexpr int64_t NOW = MIN_VALID_UTC_UNIX_MS + 12345;
+    give(NOW);
+    EXPECT_EQ(rig.clock.unixMilliseconds(), NOW);
+    rig.provider.clear();
+    give(0);
+    EXPECT_EQ(rig.clock.unixMilliseconds(), NOW) << "a station that does not know the time";
 }
 
 inline void stationReportsAPdnThatLeavesOrNeverAnswers() {
@@ -324,8 +570,10 @@ inline void pdnTakesACodeOnlyFromTheStationOnItsCable() {
     query.version = STATION_PROTOCOL_VERSION;
     std::memcpy(query.code, "0042", PLAYER_CODE_LENGTH);
     const auto hearFrom = [&](const std::array<uint8_t, 6>& mac) {
+        const std::string frame =
+        std::string(reinterpret_cast<const char*>(&query), sizeof(query)) + serverPlayer();
         rig.pdnRadio.hear(mac.data(), PktType::kStationQuery,
-                          reinterpret_cast<const uint8_t*>(&query), sizeof(query));
+                          reinterpret_cast<const uint8_t*>(frame.data()), frame.size());
         return rig.provider.hasRegistrationPin();
     };
     EXPECT_FALSE(hearFrom({0x02, 0, 0, 0, 0, 0x52})) << "a station somewhere else";

@@ -7,7 +7,7 @@ Status: flow and decisions set 2026-12-25. The server routes and the MQTT topics
 ## What Changes
 
 - **Station**, the Linking Data Node or LDN (this repository, `esp32-s3_ldn_*`): reads and writes bands, talks to the PDN in its jack, and reports to Mission Control over the RDN network.
-- **PDN** (this repository): tells a station whether it has a player, and accepts a player code from one as if it had been typed.
+- **PDN** (this repository): tells a station whether it has a player, and accepts a player from one, so it needs no Wi-Fi to register.
 - **Mission Control** (MissionControl-Recoded): owns the registration session and the operator's screens, and makes every server call.
 - **Server** (alleycat-rs): stores bands and links them to players.
 
@@ -22,7 +22,7 @@ Status: flow and decisions set 2026-12-25. The server routes and the MQTT topics
 | Returning player | Keeps the code from the past event; the band is rewritten with the same code and the current event tag |
 | Player codes across events | A code used at any event is never given to someone else. An older band is looked up by event tag and code together |
 | Current code, no server link | The operator confirms the player, as for an older band |
-| Complete | When the band is written and the PDN has the code. It does not wait for the PDN's own fetch |
+| Complete | When the band is written and the PDN has the player |
 | Side | The operator picks Hunter or Bounty on the new-player form |
 | No band | Normal registration: the operator enters the player's details, the server assigns a code, and the code is typed into the PDN. The station is not involved |
 

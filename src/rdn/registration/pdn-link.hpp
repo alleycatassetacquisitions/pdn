@@ -11,7 +11,7 @@
 
 /**
  * The PDN in a registration station's jack. HELLO frames on the cable say which
- * PDN it is and tell the PDN that this is a station; the player code then goes
+ * PDN it is and tell the PDN that this is a station; the player then goes
  * over ESP-NOW. While no PDN is there it listens on each of the jack's wirings in
  * turn, and sends nothing until it hears one. Runs on the main loop.
  */
@@ -59,10 +59,14 @@ public:
     /** The PDN there now; all empty for none. */
     const Pdn& current() const { return pdn; }
 
-    /** Sends `code` to the PDN with every question until it is told to stop. */
-    void offer(const std::string& code);
+    /** Sends this player to the PDN with every question until it is told to stop. `player` is the
+     * server's DevicePlayerResponse, passed on unread. */
+    void offer(const std::string& code, const std::string& player);
     /** Goes back to only asking. */
-    void stopOffering() { offered.clear(); }
+    void stopOffering() {
+        offered.clear();
+        offeredPlayer.clear();
+    }
 
 private:
     void onHello(const HelloPayload& hello);
@@ -84,4 +88,5 @@ private:
     size_t wiring = 0;
     bool askNow = false;
     std::string offered;
+    std::string offeredPlayer;
 };

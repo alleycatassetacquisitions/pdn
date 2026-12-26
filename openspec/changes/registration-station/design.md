@@ -50,7 +50,7 @@ Mission Control must therefore follow `mc/ldn/status/#` and publish each station
 
 The messages are defined in `lib/alleycat-server/proto/rdn-registration.proto`. Three rules matter to both sides:
 
-- `scan_id` names one placement of a band. The station writes nothing for an apply whose `scan_id` is not the band on the reader now, so a band swapped at the last moment is never given someone else's player.
+- `scan_id` names one placement of a band. The station writes nothing for an apply whose `scan_id` is not the band on the reader now, so a band swapped at the last moment is never given someone else's player. An empty reader has a `scan_id` too: an apply that answers it with `write_pdn` is for the PDN alone, and one without is refused.
 - `band_unreadable` means a band is there but would not read. Mission Control asks for it to be placed again and does not treat it as blank.
 - After a broker reconnect the station sends the current scan again with the same `scan_id`, so Mission Control must take a repeated scan as the same one.
 
@@ -96,12 +96,14 @@ Either jack of the board works, to either jack of a PDN. Which PDN jack the cabl
 
 | Packet | Direction | Carries |
 | --- | --- | --- |
-| `kStationQuery` (27) | station → PDN | Protocol version; a player code, or none to only ask |
+| `kStationQuery` (27) | station → PDN | Protocol version; a player code, the time and the player, or none to only ask |
 | `kPdnPlayerState` (28) | PDN → station | Not ready, no player, or has a player and its code |
 
-- The PDN counts as having no player while it is on its Pairing Code screen, and only then accepts a code. It then carries on exactly as if the code had been typed.
+- The PDN counts as having no player while it is on its Pairing Code screen, and only then accepts a player. It then goes straight to its Welcome screen, with no Wi-Fi and no server call. A code typed by hand is still looked up on the server.
+- The player is the server's own `DevicePlayerResponse`, byte for byte. Mission Control puts it in the apply and the station passes it on unread, so a new field in it needs no station change. It may be up to 1024 bytes, which fits one ESP-NOW frame.
+- The time goes with it because a PDN otherwise sets its clock from the server's reply, and match records need it.
 - Before that screen and with no player yet, the PDN answers "not ready". The station reports no PDN state until it changes.
-- The PDN's reply with the new code is the read-back. The PDN then waits 300 ms before its fetch, because the fetch turns ESP-NOW off for up to 10 s and a lost reply could not be sent again. The station waits up to 15 s for the code, which covers a fetch that started early.
-- The band is written first, then the PDN.
+- The PDN's reply with the new code is the read-back. The station sends the player every 200 ms until it comes, for up to 3 s.
+- The band is written first, then the PDN. With no band on the reader only the PDN is written, and the result's `band_id` is empty. A band placed meanwhile waits: the PDN's result goes out first, then the band's scan with a new `scan_id`.
 - The random player id a PDN makes at startup is never reported.
-- The station reports success once the PDN holds the code. The PDN's own player fetch, over Wi-Fi today, follows and is not waited for.
+- The station reports success once the PDN holds the player. One that does not decode is not taken, and ends as `OUTCOME_PDN_WRITE_FAILED`.

@@ -9,7 +9,7 @@
 PB_BIND(alleycat_rdn_BandScan, alleycat_rdn_BandScan, AUTO)
 
 
-PB_BIND(alleycat_rdn_RegistrationApply, alleycat_rdn_RegistrationApply, AUTO)
+PB_BIND(alleycat_rdn_RegistrationApply, alleycat_rdn_RegistrationApply, 2)
 
 
 PB_BIND(alleycat_rdn_RegistrationResult, alleycat_rdn_RegistrationResult, AUTO)

@@ -19,7 +19,8 @@
  * every decision; nothing here outlives a restart.
  *
  * An apply that asks for the PDN too writes the band first, then gives the PDN the
- * code. From then on a band lifted off the reader is noticed only once that ends.
+ * player. With no band on the reader it is for the PDN alone. While the PDN is being
+ * given its player, a band lifted or placed is noticed only once that ends.
  *
  * Runs on the main loop. A band read or write holds it for tens of milliseconds.
  */
@@ -43,9 +44,8 @@ public:
     static constexpr uint32_t RETRY_MS = 300;
     /** Tries at reading or writing one band. */
     static constexpr uint8_t MAX_TRIES = 4;
-    /** How long a PDN has to confirm its code. One whose confirmation was lost is off the air
-     * while it fetches the player, up to 10 s, and answers after that. */
-    static constexpr uint32_t PDN_WRITE_MS = 15000;
+    /** How long a PDN has to confirm its player. It is sent again every PdnLink::ASK_MS. */
+    static constexpr uint32_t PDN_WRITE_MS = 3000;
 
     /** Everything `config` points at must outlive the station. */
     explicit RegistrationStation(const Config& config);
@@ -60,6 +60,8 @@ private:
     void followBand();
     void readBand(uint32_t nowMs);
     void writeBand(uint32_t nowMs);
+    /** Begins giving the PDN there its player, or ends the write when there is none. */
+    void startPdnWrite();
     void writePdn(uint32_t nowMs);
     void announce();
     /** The PDN to tell Mission Control of: none until it has said whether it has a player. */

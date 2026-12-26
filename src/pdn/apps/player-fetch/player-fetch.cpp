@@ -27,6 +27,8 @@ void PlayerFetchApp::populateStateMap() {
     new StateTransition([pinEntry]() { return pinEntry->transitionToFetchUser(); }, fetchUser));
     pinEntry->addTransition(
     new StateTransition([pinEntry]() { return pinEntry->transitionToChooseTeam(); }, chooseTeam));
+    pinEntry->addTransition(
+    new StateTransition([pinEntry]() { return pinEntry->transitionToWelcome(); }, welcome));
 
     fetchUser->addTransition(
     new StateTransition([fetchUser]() { return fetchUser->transitionToWelcome(); }, welcome));

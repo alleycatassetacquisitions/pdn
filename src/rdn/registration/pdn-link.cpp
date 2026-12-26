@@ -4,6 +4,8 @@
 
 #include "device/device-type.hpp"
 #include "device/drivers/logger.hpp"
+#include "utils/http-date.hpp"
+#include "utils/simple-timer.hpp"
 
 #define TAG "PDN_LINK"
 
@@ -55,9 +57,10 @@ void PdnLink::loop(uint32_t nowMs) {
     }
 }
 
-void PdnLink::offer(const std::string& code) {
-    if (offered == code) return;
+void PdnLink::offer(const std::string& code, const std::string& player) {
+    if (offered == code && offeredPlayer == player) return;
     offered = code;
+    offeredPlayer = player;
     askNow = true;
 }
 
@@ -117,9 +120,15 @@ void PdnLink::sayHello() {
 void PdnLink::ask() {
     StationQueryPayload query = {};
     query.version = STATION_PROTOCOL_VERSION;
-    if (offered.size() == PLAYER_CODE_LENGTH) {
+    const bool isGiving = offered.size() == PLAYER_CODE_LENGTH;
+    if (isGiving) {
         std::memcpy(query.code, offered.data(), PLAYER_CODE_LENGTH);
+        PlatformClock* clock = SimpleTimer::getPlatformClock();
+        const int64_t now = clock != nullptr ? clock->unixMilliseconds() : 0;
+        if (isValidUtcUnixMs(now)) query.utcUnixMs = now;
     }
+    std::string frame(reinterpret_cast<const char*>(&query), sizeof(query));
+    if (isGiving) frame += offeredPlayer;
     peerComms->sendData(pdn.mac.data(), PktType::kStationQuery,
-                        reinterpret_cast<const uint8_t*>(&query), sizeof(query));
+                        reinterpret_cast<const uint8_t*>(frame.data()), frame.size());
 }
