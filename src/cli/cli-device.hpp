@@ -281,6 +281,16 @@ public:
     }
 };
 
+/** One simulator tick. HELLO goes out here: native builds spawn no FreeRTOS emit task. */
+inline void advanceSimulation(std::vector<DeviceInstance>& devices) {
+    NativePeerBroker::getInstance().deliverPackets();
+    SerialCableBroker::getInstance().transferData();
+    for (DeviceInstance& device : devices) {
+        device.pdn->getRemoteDeviceCoordinator()->emitHello();
+        device.pdn->loop();
+    }
+}
+
 } // namespace cli
 
 #endif // NATIVE_BUILD
