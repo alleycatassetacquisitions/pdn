@@ -138,6 +138,30 @@ public:
     SerialIdentifier lastDisconnectJack = SerialIdentifier::OUTPUT_JACK;
 };
 
+// A cable bounce can cut a HELLO anywhere, even between the preamble bytes.
+// Exercise the native jack and coordinator with a fresh link for each cut.
+class CableBounceTests : public RDCHelloTests, public testing::WithParamInterface<size_t> {};
+
+TEST_P(CableBounceTests, dropsPartialHelloAndAcceptsNextPeer) {
+    constexpr auto jack = SerialIdentifier::OUTPUT_JACK;
+    auto partial = helloFrame(0xE4);
+    partial.resize(GetParam());
+    deliverHello(outJack, partial);
+    rdc.sync(&device);
+    ASSERT_EQ(rdc.getJackStatus(jack), JackStatus::DISCONNECTED);
+    ASSERT_EQ(rdc.getPeerMac(jack), nullptr);
+    EXPECT_EQ(connectCount, 0);
+
+    // No timeout or parser reset between the cut and the next complete HELLO.
+    deliverHello(outJack, helloFrame(0xA2));
+    rdc.sync(&device);
+    ASSERT_EQ(rdc.getJackStatus(jack), JackStatus::CONNECTING);
+    ASSERT_NE(rdc.getPeerMac(jack), nullptr);
+    EXPECT_EQ(rdc.getPeerMac(jack)[0], 0xA2);
+}
+
+INSTANTIATE_TEST_SUITE_P(AllCuts, CableBounceTests, testing::Range(size_t{1}, HELLO_FRAME_LEN));
+
 // Drives a jack Idle -> Connecting -> Connected. Each transition commits on a
 // sync() tick, and the context exchange only advances a Connecting link.
 inline void connectJack(RDCHelloTests* suite, NativeSerialDriver& jack,
@@ -3162,4 +3186,25 @@ inline void rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(RDCHelloTests* suite
     suite->rdc.sync(&suite->device);
 
     EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
+}
+
+// A four-hop RDN heartbeat can be exactly as long as an FDN context.
+// Inject raw wire IDs so changing the enum cannot silently change the test.
+TEST_F(RDCHelloTests, onlyFdnWireIdCompletesFdnHandshake) {
+    constexpr auto jack = SerialIdentifier::OUTPUT_JACK;
+    const uint8_t peer[] = {0xA1, 2, 3, 4, 5, 6};
+    deliverHello(outJack, helloFrame(peer[0]));
+    rdc.sync(&device);
+    FdnConnectionContext ctx{};
+    ctx.seqId = 2;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&ctx);
+    for (int id : {16, 22, 26}) {
+        transport()->deliverIncoming(static_cast<PktType>(id), peer, bytes, sizeof(ctx));
+        rdc.sync(&device);
+        ASSERT_EQ(rdc.getJackStatus(jack), JackStatus::CONNECTING) << id;
+    }
+    transport()->deliverIncoming(static_cast<PktType>(27), peer, bytes, sizeof(ctx));
+    rdc.sync(&device);
+    EXPECT_EQ(rdc.getJackStatus(jack), JackStatus::CONNECTED);
+    EXPECT_EQ(rdc.getPeerDeviceType(jack), DeviceType::FDN);
 }

@@ -31,7 +31,6 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #include "wireless/remote-player-manager.hpp"
 #include "game/match-manager.hpp"
 #include "wireless/wireless-types.hpp"
-#include "wireless/remote-debug-manager.hpp"
 #include "wireless/symbol-wireless-manager.hpp"
 #include "device/drivers/peer-comms-interface.hpp"
 #include "game/quickdraw-resources.hpp"
@@ -46,6 +45,15 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #endif
 #ifndef BASE_URL
 #error "BASE_URL not defined. Please create wifi_credentials.ini from wifi_credentials.ini.example"
+#endif
+
+#ifdef PDN_TEST_PLAYER
+#ifdef PDN_RELEASE_BUILD
+#error "PDN_TEST_PLAYER must never reach a release build"
+#endif
+constexpr bool TEST_PLAYER_IDENTITY = true;
+#else
+constexpr bool TEST_PLAYER_IDENTITY = false;
 #endif
 
 WifiConfig* wifiConfig = nullptr;
@@ -81,18 +89,6 @@ SymbolApp* symbolApp = nullptr;
 
 // Remote player management
 SymbolWirelessManager* symbolWirelessManager = nullptr;
-RemoteDebugManager* remoteDebugManager = nullptr;
-
-void setupEspNow(RemoteDebugManager* remoteDebugManager,
-                 PeerCommsInterface* peerCommsDriver) {
-    // Register packet handlers
-    peerCommsDriver->setPacketHandler(
-        PktType::kDebugPacket,
-        [](const uint8_t* srcAddr, const uint8_t* data, const size_t len, void* userArg) {
-            ((RemoteDebugManager*)userArg)->ProcessDebugPacket(srcAddr, data, len);
-        },
-        remoteDebugManager);
-}
 
 static void setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
@@ -132,7 +128,8 @@ static void setup() {
     wifiConfig = new WifiConfig(WIFI_SSID, WIFI_PASSWORD, BASE_URL);
     peerCommsDriver = EspNowDriver::CreateEspNowManager(PEER_COMMS_DRIVER_NAME);
     httpClientDriver = new Esp32S3HttpClient(HTTP_CLIENT_DRIVER_NAME, wifiConfig);
-    storageDriver = new Esp32S3PrefsDriver(STORAGE_DRIVER_NAME, {MATCHES_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE});
+    storageDriver =
+    new Esp32S3PrefsDriver(STORAGE_DRIVER_NAME, {MATCH_RING_PREFS_NAMESPACE, CRASH_LOG_NAMESPACE});
 
     // Create driver configuration
     DriverConfig pdnConfig = {
@@ -160,26 +157,17 @@ static void setup() {
     pdn->begin();
     // Create wireless managers
     LOG_I("SETUP", "Creating SymbolWirelessManager...");
-    symbolWirelessManager = new SymbolWirelessManager(pdn->getWirelessManager(),
-                                                      pdn->getRemoteDeviceCoordinator());
-    LOG_I("SETUP", "Creating RemoteDebugManager...");
-    remoteDebugManager = new RemoteDebugManager(peerCommsDriver);
-    
-    // WiFi credentials are compile-time constants from build flags
-    remoteDebugManager->Initialize(WIFI_SSID, WIFI_PASSWORD, BASE_URL);
+    symbolWirelessManager =
+    new SymbolWirelessManager(pdn->getWirelessManager(), pdn->getRemoteDeviceCoordinator());
 
-    // Register ESP-NOW packet handlers
-    setupEspNow(remoteDebugManager, peerCommsDriver);
-
-    crashLogger = new CrashLogger(storageDriver, pdn->getWirelessManager());
+    crashLogger = new CrashLogger(storageDriver);
     crashLogger->capture(crashedBootUptimeMs);
-    crashLogger->transmitPending();
 
     gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
 
     GameContext gameContext = gameSession->getContext();
-    playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
-                                        pdn->getFirmwareUpdateManager(), playerProvider);
+    playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(), pdn->getFirmwareUpdateManager(),
+                                        playerProvider, TEST_PLAYER_IDENTITY);
     hubApp = new HubApp(gameContext);
     matchApp = new MatchApp(gameContext);
     shootoutApp = new ShootoutApp(gameContext);
@@ -190,13 +178,7 @@ static void setup() {
         drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::LOGO_LEFT))->
         drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::STAMP))->
         render();
-    // Lets a crash upload finish before the output jack's handshake takes the radio back.
-    SimpleTimer splashTimer;
-    splashTimer.setTimer(SPLASH_HOLD_MS);
-    while (!splashTimer.expired()) {
-        httpClientDriver->exec();
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
+    vTaskDelay(pdMS_TO_TICKS(SPLASH_HOLD_MS));
 
     // Register the swappable state machines and boot into registration
     AppConfig apps = {
@@ -213,13 +195,8 @@ void loop() {
     if (crashLogger != nullptr) {
         CrashLogger::noteUptime();
         crashLogger->pollSerialCommand();
-        crashLogger->restoreEspNowAfterUploads();
     }
     pdn->loop();
-    // After the device loop, so the one offer per boot runs with exec() having
-    // pumped the radio at least once: the channel pin is retried from there, and a
-    // frame sent before it lands goes out where nobody is listening.
-    if (crashLogger != nullptr) crashLogger->transmitPending();
 }
 
 extern "C" void app_main() {

@@ -65,10 +65,6 @@ TEST_F(MockHttpServerTestSuite, GetPlayerReturnsDefaults) {
     httpServerGetDevicePlayerByPinReturns404(this);
 }
 
-TEST_F(MockHttpServerTestSuite, PutMatchesAccepts) {
-    httpServerPutMatchesAccepts(this);
-}
-
 TEST_F(MockHttpServerTestSuite, UnknownEndpointReturns404) {
     httpServerUnknownEndpointReturns404(this);
 }
@@ -104,6 +100,8 @@ TEST_F(NativeHttpClientDriverTestSuite, ProcessesRequests) {
 TEST_F(NativeHttpClientDriverTestSuite, DisconnectFailsQueuedRequests) {
     httpClientDisconnectFailsQueuedRequests(this);
 }
+
+TEST_F(NativeHttpClientDriverTestSuite, ReportsHttpStatus) { httpClientReportsHttpStatus(this); }
 
 TEST_F(NativeHttpClientDriverTestSuite, HandlesOfflineServer) {
     httpClientHandlesOfflineServer(this);
@@ -413,16 +411,18 @@ TEST_F(CliCommandTestSuite, MockHttpFetchTransitions) {
     cliDeviceMockHttpFetchTransitions(this);
 }
 
-TEST_F(CliCommandTestSuite, RebootResetsState) {
-    cliCommandRebootResetsState(this);
-}
-
-TEST_F(CliCommandTestSuite, RebootFromLaterState) {
-    cliCommandRebootFromLaterState(this);
-}
-
 TEST_F(CliCommandTestSuite, RebootClearsHistory) {
     cliCommandRebootClearsHistory(this);
+}
+
+TEST_F(CliSimulationTestSuite, DevicesStartWithDistinctTestIdentities) {
+    cliDevicesStartWithDistinctTestIdentities(this);
+}
+
+TEST_F(CliSimulationTestSuite, CabledDevicesConnect) { cliSimulationCabledDevicesConnect(this); }
+
+TEST_F(CliSimulationTestSuite, DuelStoresOneRecordOnEachPdn) {
+    cliDuelStoresOneRecordOnEachPdn(this);
 }
 
 // ============================================

@@ -18,7 +18,9 @@ enum class PktType : uint8_t {
     kSymbolMatchCommand = 13,
     kFdnConnect = 14,
     kPdnConnectionContext = 15,
-    kFdnConnectionContext = 16,
+    // Deployed devices listen on 16 for wireless upgrades.
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kFirmwareUpdate = 16,
     kConnectionAnnounce = 17,
     kDisconnectReport = 18,
     kHeadTransfer = 19,
@@ -33,9 +35,17 @@ enum class PktType : uint8_t {
     // NOLINTNEXTLINE(readability-identifier-naming)
     kCrashLog = 21,
     // NOLINTNEXTLINE(readability-identifier-naming)
-    kFirmwareUpdate = 22,
+    kRdnBeat = 26,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kFdnConnectionContext = 27,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
+
+// These numbers must agree across independently built firmware images.
+static_assert(static_cast<uint8_t>(PktType::kPdnConnectionContext) == 15);
+static_assert(static_cast<uint8_t>(PktType::kFirmwareUpdate) == 16);
+static_assert(static_cast<uint8_t>(PktType::kRdnBeat) == 26);
+static_assert(static_cast<uint8_t>(PktType::kFdnConnectionContext) == 27);
 
 // A player's identity + game state, exchanged once per jack connection so a
 // neighbour knows who it is plugged into. Packed: the struct layout IS the

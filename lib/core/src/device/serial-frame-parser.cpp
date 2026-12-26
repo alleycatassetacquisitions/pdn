@@ -111,6 +111,8 @@ void SerialFrameParser::consumeByte(uint8_t b) {
         case ParseState::READING_OPCODE:
             if (b != OP_HELLO) {  // HELLO is the sole serial opcode
                 resetParser();
+                // A cable bounce after AA 55 leaves the next frame's AA here.
+                if (b == FRAME_PREAMBLE_0) parser.state = ParseState::GOT_AA;
                 break;
             }
             parser.opcode = b;

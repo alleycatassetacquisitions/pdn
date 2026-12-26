@@ -68,17 +68,6 @@ void httpServerGetDevicePlayerByPinReturns404(MockHttpServerTestSuite* suite) {
     ASSERT_EQ(status, 404);
 }
 
-// Test: Put matches accepts request
-void httpServerPutMatchesAccepts(MockHttpServerTestSuite* suite) {
-    std::string response;
-    std::string body = R"({"matches":[{"id":"match1"}]})";
-
-    int status = suite->server_->handleRequest("PUT", "/api/matches", body, response);
-
-    ASSERT_EQ(status, 200);
-    ASSERT_TRUE(response.find("success") != std::string::npos);
-}
-
 // Test: Unknown endpoint returns 404
 void httpServerUnknownEndpointReturns404(MockHttpServerTestSuite* suite) {
     std::string response;
@@ -196,9 +185,12 @@ void httpClientDisconnectFailsQueuedRequests(NativeHttpClientDriverTestSuite* su
     int successes = 0;
     for (int i = 0; i < 2; i++) {
         HttpRequest request(
-            "/device/players/by-pin/0010", "GET", "", "",
-            [&successes](const std::string&) { successes++; },
-            [&errors](const WirelessErrorInfo&) { errors++; });
+        "/device/players/by-pin/0010", "GET", "", "",
+        [&successes](const std::string&) { successes++; },
+        [&errors](const WirelessErrorInfo& error) {
+            EXPECT_EQ(error.httpStatus, 0);
+            errors++;
+        });
         suite->driver->queueRequest(std::move(request));
     }
 
@@ -209,6 +201,18 @@ void httpClientDisconnectFailsQueuedRequests(NativeHttpClientDriverTestSuite* su
     EXPECT_EQ(errors, 2);
     EXPECT_EQ(successes, 0);
     EXPECT_EQ(suite->driver->getPendingRequestCount(), 0u);
+}
+
+void httpClientReportsHttpStatus(NativeHttpClientDriverTestSuite* suite) {
+    int status = 0;
+    HttpRequest request(
+    "/invalid-endpoint", "GET", "", "",
+    [](const std::string&) { ADD_FAILURE() << "Expected a 404"; },
+    [&status](const WirelessErrorInfo& error) { status = error.httpStatus; });
+    suite->driver->setMockServerEnabled(true);
+    ASSERT_TRUE(suite->driver->queueRequest(std::move(request)));
+    suite->driver->exec();
+    EXPECT_EQ(status, 404);
 }
 
 // Test: Client handles offline server

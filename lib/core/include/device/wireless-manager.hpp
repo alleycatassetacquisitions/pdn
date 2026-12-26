@@ -112,21 +112,11 @@ public:
         return currentMode;
     }
 
-    /** True when WiFi mode is active and the HTTP client is connected. */
-    bool isWifiConnected() {
-        return currentMode == WirelessMode::WIFI &&
-               httpClient->getHttpClientState() == HttpClientState::CONNECTED &&
-               httpClient->isConnected();
-    }
-
     /** True when ESP-NOW mode is active and peer comms is enabled. */
     bool isEspNowReady() {
         return currentMode == WirelessMode::ESPNOW &&
                peerComms->getPeerCommsState() == PeerCommsState::ENABLED;
     }
-
-    /** True while a queued HTTP request has not had its callback. */
-    bool hasQueuedHttpRequests() { return httpClient->hasQueuedRequests(); }
 
     /** Queues an HTTP request, automatically switching to WiFi mode if needed. */
     bool queueHttpRequest(HttpRequest&& request) {
