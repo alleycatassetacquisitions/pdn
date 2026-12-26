@@ -63,8 +63,8 @@ public:
         return 1;
     }
 
-    /** Reads a 32-bit unsigned integer back, or `defaultValue` when the key is unset. */
-    uint32_t readUInt(const std::string& ns, const std::string& key,
+    /** Returns defaultValue for an absent key and nullopt for a storage error. */
+    std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
                       uint32_t defaultValue) override {
         requireRegisteredNamespace(ns);
         auto it = uintStorage.find(compositeKey(ns, key));

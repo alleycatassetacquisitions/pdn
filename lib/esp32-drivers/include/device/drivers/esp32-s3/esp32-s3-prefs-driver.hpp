@@ -108,14 +108,14 @@ public:
         return sizeof(value);
     }
 
-    /** Reads a 32-bit unsigned integer back, or `defaultValue` when the key is unset. */
-    uint32_t readUInt(const std::string& ns, const std::string& key,
+    /** Returns defaultValue for an absent key and nullopt for a storage error. */
+    std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
                       uint32_t defaultValue) override {
         nvs_handle_t handle = requireHandle(ns);
         uint32_t value = 0;
-        if (nvs_get_u32(handle, key.c_str(), &value) != ESP_OK) {
-            return defaultValue;
-        }
+        const esp_err_t status = nvs_get_u32(handle, key.c_str(), &value);
+        if (status == ESP_ERR_NVS_NOT_FOUND) return defaultValue;
+        if (status != ESP_OK) return std::nullopt;
         return value;
     }
 

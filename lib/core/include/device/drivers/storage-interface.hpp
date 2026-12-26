@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 class StorageInterface {
@@ -18,8 +19,8 @@ public:
     virtual uint8_t readUChar(const std::string& ns, const std::string& key, uint8_t defaultValue) = 0;
     /** Stores one byte under `ns`. */
     virtual size_t writeUChar(const std::string& ns, const std::string& key, uint8_t value) = 0;
-    /** Reads a 32-bit unsigned integer back, or `defaultValue` when the key is unset. */
-    virtual uint32_t readUInt(const std::string& ns, const std::string& key,
+    /** Returns defaultValue for an absent key and nullopt for a storage error. */
+    virtual std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
                               uint32_t defaultValue) = 0;
     /** Stores a 32-bit unsigned integer under `ns`. */
     virtual size_t writeUInt(const std::string& ns, const std::string& key, uint32_t value) = 0;

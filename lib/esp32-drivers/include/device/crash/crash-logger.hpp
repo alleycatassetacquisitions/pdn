@@ -88,7 +88,10 @@ public:
 
         copyBuildCommitHash(rec.commitHash);
 
-        persistRecord(rec);
+        if (!persistRecord(rec)) {
+            LOG_W(CRASH_LOG_TAG, "Crash record not committed, retaining core dump");
+            return;
+        }
         LOG_I(CRASH_LOG_TAG, "Captured crash #%lu: reason=%u %s commit=%s",
               static_cast<unsigned long>(rec.crashNumber), rec.resetReason, describeCoreDump(rec.coreDumpDetails).c_str(),
               rec.commitHash);
@@ -305,8 +308,6 @@ private:
 
     uint32_t readWatermark() const { return readUint32Pref(WATERMARK_KEY); }
 
-    void writeCrashSeq(uint32_t value) { writeUint32Pref(SEQ_KEY, value); }
-
     uint32_t readUint32Pref(const char* key) const {
         std::string s = prefsDriver->read(CRASH_LOG_NAMESPACE, std::string(key), "0");
         return static_cast<uint32_t>(strtoul(s.c_str(), nullptr, 10));
@@ -315,10 +316,10 @@ private:
     bool writeUint32Pref(const char* key, uint32_t value) {
         char buf[11];
         snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(value));
-        return prefsDriver->write(CRASH_LOG_NAMESPACE, std::string(key), std::string(buf)) > 0;
+        return prefsDriver->write(CRASH_LOG_NAMESPACE, std::string(key), std::string(buf)) == strlen(buf);
     }
 
-    void persistRecord(CrashRecord& rec) {
+    bool persistRecord(CrashRecord& rec) {
         const uint32_t crashNumber = readCrashSeq() + 1;
         rec.crashNumber = crashNumber;
 
@@ -327,8 +328,8 @@ private:
 
         char jsonBuf[360];
         serializeRecord(rec, jsonBuf, sizeof(jsonBuf));
-        prefsDriver->write(CRASH_LOG_NAMESPACE, std::string(slotKey), std::string(jsonBuf));
-        writeCrashSeq(crashNumber);
+        return prefsDriver->write(CRASH_LOG_NAMESPACE, slotKey, jsonBuf) == strlen(jsonBuf) &&
+               writeUint32Pref(SEQ_KEY, crashNumber);
     }
 
     bool loadRecordByNumber(uint32_t crashNumber, CrashRecord& out) const {

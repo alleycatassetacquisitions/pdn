@@ -1161,6 +1161,11 @@ TEST_F(MatchManagerTestSuite, markAboveTheNewestRecordStillStoresTheNextMatch) {
     storage.writeUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 20);
 
     ASSERT_TRUE(playHunterWin()) << "the stale mark refused the match";
+    EXPECT_EQ(storage.readUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 20), 0u);
+    uint32_t pending = 0;
+    uint8_t bytes[MATCH_BINARY_SIZE];
+    ASSERT_TRUE(matchManager->readLowestPending(pending, bytes));
+    EXPECT_EQ(pending, 1u);
     EXPECT_EQ(storedMatch(matchManager->getMatchSequenceNumber()).getBountyPlayerId(),
               makeTestUuid(OPPONENT_PLAYER_UUID));
 }
@@ -1326,4 +1331,32 @@ TEST_F(MatchManagerTestSuite, shootoutNeverPressedNamesTheMatchSlot) {
     ASSERT_NE(radioTap.lastFrame(), nullptr);
     EXPECT_EQ(radioTap.lastFrame()->command, MatchCmd::NEVER_PRESSED);
     EXPECT_FALSE(radioTap.lastFrame()->isHunter) << "the NEVER_PRESSED named the standing role";
+}
+
+TEST_F(MatchManagerTestSuite, metadataReadFailurePreservesPendingMatch) {
+    struct FailingPrefs : NativePrefsDriver {
+        using NativePrefsDriver::NativePrefsDriver;
+        std::string failKey;
+        std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
+                                         uint32_t def) override {
+            if (key == failKey) return std::nullopt;
+            return NativePrefsDriver::readUInt(ns, key, def);
+        }
+    } prefs{"fault", {MATCH_RING_PREFS_NAMESPACE, LEGACY_MATCHES_NAMESPACE}};
+    matchManager->initialize(player, &prefs);
+    ASSERT_TRUE(playHunterWin());
+    MatchRecord before{}, after{};
+    ASSERT_TRUE(matchManager->readRecord(1, before));
+    for (auto key : {"seq", "collectedSeq"}) {
+        prefs.failKey = key;
+        EXPECT_FALSE(playHunterWin());
+        EXPECT_FALSE(matchManager->markCollected(1));
+        prefs.failKey.clear();
+        EXPECT_EQ(matchManager->getMatchSequenceNumber(), 1u);
+        ASSERT_TRUE(matchManager->readRecord(1, after));
+        EXPECT_EQ(memcmp(&before, &after, sizeof(before)), 0);
+    }
+    EXPECT_TRUE(playHunterWin());
+    EXPECT_EQ(matchManager->getMatchSequenceNumber(), 2u);
+    matchManager->initialize(player, &storage);
 }

@@ -294,19 +294,21 @@ static void matchSlotKey(uint32_t sequenceNumber, char (&key)[16]) {
 }
 
 uint32_t MatchManager::getMatchSequenceNumber() {
-    return storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_SEQ_KEY, 0);
+    return storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_SEQ_KEY, 0).value_or(0);
 }
 
 uint32_t MatchManager::getCollectedHighWaterMark() {
-    return std::min(storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, 0),
-                    getMatchSequenceNumber());
+    const auto mark = storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, 0);
+    return mark && *mark <= getMatchSequenceNumber() ? *mark : 0;
 }
 
 bool MatchManager::readLowestPending(uint32_t& recordNumber,
                                      uint8_t (&recordBytes)[MATCH_BINARY_SIZE]) {
     MatchRecord record{};
-    if (!findLowestReadableRecord(
-        getCollectedHighWaterMark(), getMatchSequenceNumber(), MATCH_RING_CAPACITY, recordNumber,
+    const auto newest = storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_SEQ_KEY, 0);
+    const auto mark = storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, 0);
+    if (!newest || !mark || !findLowestReadableRecord(
+        *mark > *newest ? 0 : *mark, *newest, MATCH_RING_CAPACITY, recordNumber,
         [this, &record](uint32_t number) { return readRecord(number, record); })) {
         return false;
     }
@@ -327,8 +329,9 @@ bool MatchManager::readRecord(uint32_t sequenceNumber, MatchRecord& record) {
 }
 
 bool MatchManager::markCollected(uint32_t sequenceNumber) {
-    if (sequenceNumber <= getCollectedHighWaterMark() ||
-        sequenceNumber > getMatchSequenceNumber()) {
+    const auto mark = storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, 0);
+    const uint32_t newest = getMatchSequenceNumber();
+    if (!mark || !sequenceNumber || sequenceNumber > newest || (*mark <= newest && sequenceNumber <= *mark)) {
         return false;
     }
     if (storage->writeUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, sequenceNumber) !=
@@ -340,15 +343,27 @@ bool MatchManager::markCollected(uint32_t sequenceNumber) {
 }
 
 bool MatchManager::appendRecordToStorage(const Match& match) {
-    const uint32_t newest = getMatchSequenceNumber();
-    // Do not overwrite an uncollected record.
-    if (newest - getCollectedHighWaterMark() >= MATCH_RING_CAPACITY) {
+    const auto newest = storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_SEQ_KEY, 0);
+    auto mark = storage->readUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, 0);
+    if (!newest || !mark || *newest == UINT32_MAX) {
+        LOG_E(MATCH_MANAGER_TAG, "Cannot establish the next match sequence");
+        return false;
+    }
+    // Replay retained records rather than treating future matches as collected.
+    if (*mark > *newest) {
+        mark = oldestRecordNumber(*newest, MATCH_RING_CAPACITY) - 1;
+        if (storage->writeUInt(MATCH_RING_PREFS_NAMESPACE, PREF_COLLECTED_SEQ_KEY, *mark) !=
+            sizeof(uint32_t)) {
+            return false;
+        }
+    }
+    if (*newest - *mark >= MATCH_RING_CAPACITY) {
         LOG_E(MATCH_MANAGER_TAG, "Match %s not stored: %u records are still pending",
               match.getMatchId(), MATCH_RING_CAPACITY);
         return false;
     }
 
-    const uint32_t nextSeq = newest + 1;
+    const uint32_t nextSeq = *newest + 1;
     char key[16];
     matchSlotKey(nextSeq, key);
     uint8_t record[sizeof(MatchRecord)];
