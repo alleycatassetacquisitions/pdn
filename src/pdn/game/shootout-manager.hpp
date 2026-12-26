@@ -115,8 +115,12 @@ public:
      * is the authority BRACKET propagated; the player pair is game content and
      * cannot answer whether a broadcast frame is ours.
      */
+    void onMatchStartFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                           uint8_t seqId);
+    /** Apply a decoded start with one elimination bit per original bracket entry. */
     void onMatchStartReceived(const uint8_t* fromMac, const uint8_t* playerA,
-                              const uint8_t* playerB, uint8_t matchIndex, uint8_t seqId);
+                              const uint8_t* playerB, uint8_t matchIndex, uint8_t seqId,
+                              uint64_t snapshot);
     /** True when this device is one of the two players in the current match. */
     bool isInCurrentMatch() const;
     std::array<uint8_t, 6> getOpponentMac() const;
@@ -316,7 +320,9 @@ private:
     void sendMatchStartToPeers();
     std::vector<uint8_t> buildMatchStartPacket() const;
 
-    std::vector<std::array<uint8_t, 6>> eliminated;
+    static_assert(MAX_BRACKET_SIZE <= 64, "Widen the shootout snapshot");
+    uint64_t eliminated = 0;
+    uint64_t memberBit(const uint8_t* mac) const;
     bool reportedLocalWin = false;
     // The match whose result this device has already re-sent once, or -1. Keyed
     // on the match rather than a flag, so only a tournament reset clears it: a

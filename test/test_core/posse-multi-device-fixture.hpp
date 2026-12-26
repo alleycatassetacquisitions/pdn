@@ -573,8 +573,7 @@ protected:
                     break;
                 }
                 case ShootoutCmd::MATCH_START:
-                    if (payloadLen >= 13)
-                        m->onMatchStartReceived(fromMac, payload, payload + 6, payload[12], seqId);
+                    m->onMatchStartFrame(fromMac, payload, payloadLen, seqId);
                     break;
                 case ShootoutCmd::MATCH_RESULT:
                     if (payloadLen >= 13)

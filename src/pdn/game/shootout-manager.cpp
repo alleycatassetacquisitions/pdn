@@ -252,7 +252,7 @@ void ShootoutManager::resetTournamentState() {
     // the proposal after it reset, so it has to survive more than one.
     resender.cancelAllExcept(PktType::kShootoutCommand, terminalFanOutSeqId);
     if (getPendingAckCount(terminalFanOutSeqId) == 0) terminalFanOutSeqId = 0;
-    eliminated.clear();
+    eliminated = 0;
     // Sampled only while the phase is PROPOSAL, so a tournament that leaves that
     // phase mid-window would carry a part-aged timer into the next one.
     shortRosterDebounce.reset();
@@ -629,6 +629,9 @@ std::vector<uint8_t> ShootoutManager::buildMatchStartPacket() const {
     packet.insert(packet.end(), currentPlayerA.begin(), currentPlayerA.end());
     packet.insert(packet.end(), currentPlayerB.begin(), currentPlayerB.end());
     packet.push_back(static_cast<uint8_t>(currentMatchIndex));
+    // Bit i names the ith entry of the immutable bracket, low byte first.
+    for (unsigned shift = 0; shift < 64; shift += 8)
+        packet.push_back(static_cast<uint8_t>(eliminated >> shift));
     return packet;
 }
 
@@ -711,9 +714,18 @@ void ShootoutManager::onBracketReceived(
     sendShootoutAck(ShootoutCmd::BRACKET, seqId, coordinatorMac.data());
 }
 
+void ShootoutManager::onMatchStartFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                                        uint8_t seqId) {
+    if (len != 21) return;
+    uint64_t snapshot = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        snapshot |= static_cast<uint64_t>(payload[13 + i]) << (8 * i);
+    onMatchStartReceived(fromMac, payload, payload + 6, payload[12], seqId, snapshot);
+}
+
 void ShootoutManager::onMatchStartReceived(const uint8_t* fromMac, const uint8_t* playerA,
                                            const uint8_t* playerB, uint8_t matchIndex,
-                                           uint8_t seqId) {
+                                           uint8_t seqId, uint64_t snapshot) {
     if (isCoordinator()) return;
     if (!isFromCoordinator(fromMac)) return;
     // A tournament this device has already ended stays ended: TOURNAMENT_END
@@ -722,13 +734,13 @@ void ShootoutManager::onMatchStartReceived(const uint8_t* fromMac, const uint8_t
     if (isTerminalPhase()) return;
     // Admitted on the sender, so the ack is owed however the payload reads.
     sendShootoutAck(ShootoutCmd::MATCH_START, seqId, coordinatorMac.data());
-    if (!containsMac(bracket, playerA) || !containsMac(bracket, playerB)) {
-        LOG_E(TAG, "MATCH_START from coordinator names a player outside our bracket");
-        return;
-    }
-    // maybeStartNextMatch does not wait on MATCH_START acks, so match N retries can arrive after match N+1 starts.
     if (static_cast<int>(matchIndex) <= currentMatchIndex) return;
-    if (isEliminated(playerA) || isEliminated(playerB)) return;
+    const uint64_t a = memberBit(playerA);
+    const uint64_t b = memberBit(playerB);
+    if (!a || !b || a == b || (snapshot & (a | b))) return;
+    if (bracket.size() < 64 && (snapshot >> bracket.size())) return;
+    // Replace local observations only after validating the entire start.
+    eliminated = snapshot;
     currentMatchIndex = matchIndex;
     memcpy(currentPlayerA.data(), playerA, 6);
     memcpy(currentPlayerB.data(), playerB, 6);
@@ -748,24 +760,25 @@ void ShootoutManager::sendShootoutAck(ShootoutCmd cmd, uint8_t seqId, const uint
                                     reinterpret_cast<uint8_t*>(&ack), sizeof(ack));
 }
 
+uint64_t ShootoutManager::memberBit(const uint8_t* mac) const {
+    for (size_t i = 0; i < bracket.size() && i < 64; ++i)
+        if (memcmp(bracket[i].data(), mac, 6) == 0) return uint64_t{1} << i;
+    return 0;
+}
+
 bool ShootoutManager::isEliminated(const uint8_t* mac) const {
-    return containsMac(eliminated, mac);
+    // A spectator may have missed the final. The announced winner is the sole survivor.
+    if (phase == Phase::ENDED) {
+        return memberBit(mac) != 0 && memcmp(mac, tournamentWinner.data(), 6) != 0;
+    }
+    return (eliminated & memberBit(mac)) != 0;
 }
 
 void ShootoutManager::applyMatchResult(const uint8_t* winner, const uint8_t* loser,
                                        bool endsCurrentMatch) {
-    if (!isEliminated(loser)) {
-        std::array<uint8_t, 6> mac;
-        memcpy(mac.data(), loser, 6);
-        eliminated.push_back(mac);
-    }
-    if (!endsCurrentMatch) return;
-    // A player still mounted when the tournament ended resolves its own match and
-    // reports it. Walking ENDED back reopens a round that no longer exists;
-    // walking ABORTED back is worse, because the abort edge is read later in the
-    // same tick and would then read false, stranding this device in a tournament
-    // every other member has left.
     if (isTerminalPhase()) return;
+    eliminated |= memberBit(loser);
+    if (!endsCurrentMatch) return;
     phase = Phase::BETWEEN_MATCHES;
 }
 
@@ -832,8 +845,8 @@ void ShootoutManager::onMatchResultReceived(
         return;
     }
     LOG_W(TAG, "onMatchResultReceived matchIndex=%u", matchIndex);
-    // Late sender retries for an older match still record the elimination but
-    // must not end the current match.
+    // Followers acknowledge late copies without overriding a newer snapshot.
+    if (!isCoordinator() && matchIndex != currentMatchIndex) return;
     const bool namesCurrentMatch = static_cast<int>(matchIndex) == currentMatchIndex;
     applyMatchResult(winner, loser, namesCurrentMatch);
 }

@@ -61,7 +61,7 @@ inline std::array<uint8_t, 6> mountShootoutMatchWithBountySlot(
         shootout.onConfirmReceived(m.data());
     }
     shootout.onBracketReceived(coordinator.data(), {me, coordinator, spectator}, 1);
-    shootout.onMatchStartReceived(coordinator.data(), me.data(), coordinator.data(), 0, 2);
+    shootout.onMatchStartReceived(coordinator.data(), me.data(), coordinator.data(), 0, 2, 0);
     return coordinator;
 }
 
