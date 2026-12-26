@@ -8,7 +8,7 @@
 - [x] 2.1 Reader, wiring and band read and write
 - [x] 2.2 Band layout codec and native tests
 - [x] 2.3 Messages, topics and the station's scan, apply and result, with native tests
-- [ ] 2.4 Bench: a real band through a real broker
+- [x] 2.4 Bench: a real band through a real broker
 - [x] 2.5 Topics moved from `mc/rdn` to the station's own kind, `mc/ldn`
 
 ## 3. Server
@@ -26,6 +26,7 @@
 
 ## 5. PDN + BAND
 
-- [ ] 5.1 Station: output jack and cable handshake
-- [ ] 5.2 PDN: `kStationQuery` and `kPdnPlayerState`, native tests
-- [ ] 5.3 Bench: unplug and lift at every step, server down, Mission Control down
+- [x] 5.1 Station: output jack and cable handshake
+- [x] 5.2 PDN: `kStationQuery` and `kPdnPlayerState`, native tests
+- [ ] 5.3 Bench: a code from the panel to a real PDN; Mission Control must send `write_pdn`
+- [ ] 5.4 Bench: unplug and lift at every step, server down, Mission Control down

@@ -1,4 +1,5 @@
 #include "apps/player-fetch/player-fetch-states.hpp"
+#include "apps/player-fetch/station-link.hpp"
 #include "device/device.hpp"
 #include "game/quickdraw-resources.hpp"
 #include "device/drivers/logger.hpp"
@@ -9,14 +10,43 @@
 
 static const char TAG[] = "PinEntryState";
 
-PinEntryState::PinEntryState(PlayerProvider* playerProvider)
+PinEntryState::PinEntryState(PlayerProvider* playerProvider, StationLink* stationLink)
     : TypedState<PDN>(PlayerFetchStateId::PIN_ENTRY)
+    , stationLink(stationLink)
     , playerProvider(playerProvider) {}
 
-PinEntryState::~PinEntryState() { playerProvider = nullptr; }
+PinEntryState::~PinEntryState() {
+    playerProvider = nullptr;
+    stationLink = nullptr;
+}
+
+bool PinEntryState::takeStationCode(const char* code) {
+    if (playerProvider->hasRegistrationPin()) return false;
+    storeCode(code);
+    stationReplyTimer.setTimer(STATION_REPLY_MS);
+    return true;
+}
+
+void PinEntryState::storeCode(const char* code) {
+    LOG_I(TAG, "Pairing complete - PIN: %s", code);
+    playerProvider->setRegistrationPin(code);
+    playerProvider->applyRngSeedFromRegistrationPin();
+}
+
+void PinEntryState::leaveWithCode() {
+    if (std::strcmp(playerProvider->getRegistrationPin(), DEMO_PIN) == 0) {
+        transitionToChooseTeamState = true;
+    } else {
+        transitionToFetchUserState = true;
+    }
+}
 
 void PinEntryState::onStateMounted(PDN* pdn) {
     playerProvider->clear();
+    stationReplyTimer.invalidate();
+    if (stationLink != nullptr) {
+        stationLink->setCodeHandler([this](const char* code) { return takeStationCode(code); });
+    }
     sinceMount.setTimer(0);
     firmwareUpdateManager = pdn->getFirmwareUpdateManager();
     if (firmwareUpdateManager != nullptr) {
@@ -34,6 +64,7 @@ void PinEntryState::onStateMounted(PDN* pdn) {
     pdn->getPrimaryButton()->setButtonPress(
     [](void* ctx) {
         PinEntryState* pinEntry = static_cast<PinEntryState*>(ctx);
+        if (pinEntry->playerProvider->hasRegistrationPin()) return;
         pinEntry->currentDigit++;
         if (pinEntry->currentDigit > 9) {
             pinEntry->currentDigit = 0;
@@ -45,6 +76,8 @@ void PinEntryState::onStateMounted(PDN* pdn) {
     pdn->getSecondaryButton()->setButtonPress(
     [](void* ctx) {
         PinEntryState* pinEntry = static_cast<PinEntryState*>(ctx);
+        // A code is already on its way out of this screen.
+        if (pinEntry->playerProvider->hasRegistrationPin()) return;
         pinEntry->inputId[pinEntry->currentDigitIndex] = pinEntry->currentDigit;
 
         pinEntry->currentDigitIndex++;
@@ -53,14 +86,8 @@ void PinEntryState::onStateMounted(PDN* pdn) {
             char playerId[5];
             snprintf(playerId, sizeof(playerId), "%d%d%d%d", pinEntry->inputId[0],
                      pinEntry->inputId[1], pinEntry->inputId[2], pinEntry->inputId[3]);
-            LOG_I(TAG, "Pairing complete - PIN: %s", playerId);
-            pinEntry->playerProvider->setRegistrationPin(playerId);
-            pinEntry->playerProvider->applyRngSeedFromRegistrationPin();
-            if (std::strcmp(playerId, DEMO_PIN) == 0) {
-                pinEntry->transitionToChooseTeamState = true;
-            } else {
-                pinEntry->transitionToFetchUserState = true;
-            }
+            pinEntry->storeCode(playerId);
+            pinEntry->leaveWithCode();
         } else {
             pinEntry->shouldRender = true;
         }
@@ -69,6 +96,10 @@ void PinEntryState::onStateMounted(PDN* pdn) {
 }
 
 void PinEntryState::onStateLoop(PDN* pdn) {
+    if (stationReplyTimer.isRunning()) {
+        if (stationReplyTimer.expired()) leaveWithCode();
+        return;
+    }
     const unsigned long heldMs = pdn->getSecondaryButton()->longPressedMillis();
     if (heldMs >= PLAYER_FETCH_FIRMWARE_HOLD_MS && heldMs <= sinceMount.getElapsedTime()) {
         transitionToFirmwareUpdateState = true;
@@ -121,6 +152,8 @@ void PinEntryState::onStateDismounted(PDN* pdn) {
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     pdn->getPrimaryButton()->removeButtonCallbacks();
     pdn->getSecondaryButton()->removeButtonCallbacks();
+    if (stationLink != nullptr) stationLink->setCodeHandler(nullptr);
+    stationReplyTimer.invalidate();
     currentDigitIndex = 0;
     currentDigit = 0;
     transitionToFetchUserState = false;

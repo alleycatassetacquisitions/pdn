@@ -14,8 +14,7 @@
 
 namespace {
 
-template <size_t SIZE>
-std::string encodeMessage(const pb_msgdesc_t* fields, const void* message) {
+template <size_t SIZE> std::string encodeMessage(const pb_msgdesc_t* fields, const void* message) {
     std::array<uint8_t, SIZE> buffer{};
     pb_ostream_t stream = pb_ostream_from_buffer(buffer.data(), buffer.size());
     if (!pb_encode(&stream, fields, message)) {
@@ -25,8 +24,7 @@ std::string encodeMessage(const pb_msgdesc_t* fields, const void* message) {
     return std::string(reinterpret_cast<const char*>(buffer.data()), stream.bytes_written);
 }
 
-template <typename BYTES>
-void copyBytes(BYTES& to, const uint8_t* from, size_t size) {
+template <typename BYTES> void copyBytes(BYTES& to, const uint8_t* from, size_t size) {
     to.size = static_cast<pb_size_t>(size);
     std::memcpy(to.bytes, from, size);
 }
@@ -45,13 +43,21 @@ RegistrationStation::RegistrationStation(const Config& config)
 
 void RegistrationStation::loop(uint32_t nowMs) {
     if (config.nfc == nullptr) return;
-    followBand();
-    if (work != Work::NONE && retryIsDue(nowMs)) {
+    if (config.pdn != nullptr) config.pdn->loop(nowMs);
+    if (work == Work::WRITE_PDN) {
+        writePdn(nowMs);
+    } else {
+        followBand();
+    }
+    if ((work == Work::READ || work == Work::WRITE) && retryIsDue(nowMs)) {
         if (work == Work::READ) {
             readBand(nowMs);
         } else {
             writeBand(nowMs);
         }
+    }
+    if (work == Work::NONE && !(answeredPdn() == announcedPdn)) {
+        announce();
     }
     sendPending();
 }
@@ -98,7 +104,7 @@ bool RegistrationStation::receive(const std::string& payload) {
     pb_istream_from_buffer(reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
     if (!pb_decode(&stream, alleycat_rdn_RegistrationApply_fields, &message)) return false;
     // The broker may deliver one twice; the write under way answers both.
-    if (work == Work::WRITE && message.scan_id == apply.scan_id &&
+    if ((work == Work::WRITE || work == Work::WRITE_PDN) && message.scan_id == apply.scan_id &&
         std::strcmp(message.player_code, apply.player_code) == 0 &&
         message.write_pdn == apply.write_pdn) {
         return true;
@@ -110,6 +116,7 @@ bool RegistrationStation::receive(const std::string& payload) {
     } else if (config.node == nullptr || !config.node->current().hasEvent) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_NO_EVENT);
     } else {
+        if (config.pdn != nullptr) config.pdn->stopOffering();
         apply = message;
         wanted.code = message.player_code;
         wanted.eventTag = BandRecord::tagOf(config.node->current().eventId);
@@ -139,13 +146,38 @@ void RegistrationStation::writeBand(uint32_t nowMs) {
         return;
     }
     record = wanted;
-    finish(apply.write_pdn ? alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED
-                           : alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    if (!apply.write_pdn) {
+        finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE);
+    } else if (config.pdn == nullptr || !config.pdn->isPresent()) {
+        finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+    } else {
+        work = Work::WRITE_PDN;
+        tries = 0;
+        writingPdn = config.pdn->current().mac;
+        pdnWriteAtMs = nowMs;
+    }
+}
+
+void RegistrationStation::writePdn(uint32_t nowMs) {
+    const PdnLink::Pdn& pdn = config.pdn->current();
+    if (!config.pdn->isPresent() || pdn.mac != writingPdn) {
+        finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+    } else if (pdn.isKnown && !pdn.code.empty()) {
+        // The PDN's own answer is the read-back. Another code means it already had a player.
+        finish(pdn.code == wanted.code
+               ? alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE
+               : alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED);
+    } else if (nowMs - pdnWriteAtMs >= PDN_WRITE_MS) {
+        finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED);
+    } else {
+        config.pdn->offer(wanted.code);
+    }
 }
 
 void RegistrationStation::finish(alleycat_rdn_RegistrationResult_Outcome outcome) {
     work = Work::NONE;
     tries = 0;
+    if (config.pdn != nullptr) config.pdn->stopOffering();
     report(apply, outcome);
 }
 
@@ -163,6 +195,11 @@ void RegistrationStation::report(const alleycat_rdn_RegistrationApply& request,
           static_cast<int>(outcome));
 }
 
+PdnLink::Pdn RegistrationStation::answeredPdn() const {
+    return config.pdn != nullptr && config.pdn->current().isKnown ? config.pdn->current()
+                                                                  : PdnLink::Pdn{};
+}
+
 void RegistrationStation::announce() {
     alleycat_rdn_BandScan message = alleycat_rdn_BandScan_init_zero;
     message.scan_id = scanId;
@@ -172,8 +209,14 @@ void RegistrationStation::announce() {
         copyText(message.band_code, record.code);
         copyBytes(message.band_event_tag, record.eventTag.data(), record.eventTag.size());
     }
-    scanToSend =
-    encodeMessage<alleycat_rdn_BandScan_size>(alleycat_rdn_BandScan_fields, &message);
+    announcedPdn = answeredPdn();
+    if (announcedPdn.isKnown) {
+        message.pdn_state = announcedPdn.code.empty() ? alleycat_rdn_PdnState_PDN_STATE_NO_PLAYER
+                                                      : alleycat_rdn_PdnState_PDN_STATE_HAS_PLAYER;
+        copyBytes(message.pdn_mac, announcedPdn.mac.data(), announcedPdn.mac.size());
+        copyText(message.pdn_code, announcedPdn.code);
+    }
+    scanToSend = encodeMessage<alleycat_rdn_BandScan_size>(alleycat_rdn_BandScan_fields, &message);
 }
 
 void RegistrationStation::sendPending() {

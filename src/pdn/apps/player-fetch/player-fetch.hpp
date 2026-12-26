@@ -7,13 +7,15 @@
 #include "game/player-provider.hpp"
 
 class FirmwareUpdateManager;
+class StationLink;
 
 /** Standalone registration app using the protobuf device player API. */
 class PlayerFetchApp : public StateMachine {
 public:
-    /** @p firmwareUpdateManager may be null to skip the hold-to-update state. */
+    /** @p firmwareUpdateManager may be null to skip the hold-to-update state, and @p stationLink
+     * null to take codes from the buttons only. */
     PlayerFetchApp(WirelessManager* wirelessManager, FirmwareUpdateManager* firmwareUpdateManager,
-                   PlayerProvider* playerProvider);
+                   PlayerProvider* playerProvider, StationLink* stationLink = nullptr);
     /** @copydoc StateMachine::~StateMachine */
     ~PlayerFetchApp() override;
 
@@ -24,4 +26,5 @@ private:
     WirelessManager* wirelessManager = nullptr;
     FirmwareUpdateManager* firmwareUpdateManager = nullptr;
     PlayerProvider* playerProvider = nullptr;
+    StationLink* stationLink = nullptr;
 };

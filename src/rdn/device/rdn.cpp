@@ -48,6 +48,7 @@ RDN::~RDN() {
     // The forwarder first: it holds packet handlers that point into it.
     delete recordForwarder;
     delete registrationStation;
+    delete pdnLink;
     delete uplinkApp;
 }
 
@@ -104,6 +105,9 @@ int RDN::begin() {
     if (getNfc() != nullptr) {
         RegistrationStation::Config registration;
         registration.nfc = getNfc();
+        HWSerialWrapper* jack = getPeripheral<HWSerialWrapper>(SERIAL_OUT_DRIVER_NAME);
+        if (jack != nullptr) pdnLink = new PdnLink(jack, backhaul.peerComms);
+        registration.pdn = pdnLink;
         registration.mqtt = uplink.mqtt;
         registration.node = &configKeeper;
         registration.nodeId = nodeId;

@@ -14,6 +14,7 @@
 #include "device/drivers/esp32-s3/esp32-s3-sntp-driver.hpp"
 #ifdef LDN_BOARD
 #include "device/drivers/esp32-s3/pn532-spi-driver.hpp"
+#include "device/drivers/esp32-s3/esp32-s3-serial-driver.hpp"
 #else
 #include "device/drivers/esp32-s3/w5500-ethernet-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
@@ -68,6 +69,7 @@ EspMqttClientDriver* mqttDriver = nullptr;
 Esp32S3SntpDriver* timeSyncDriver = nullptr;
 #ifdef LDN_BOARD
 Pn532SpiDriver* nfcDriver = nullptr;
+Esp32s3SerialOut* pdnJackDriver = nullptr;
 #else
 W5500EthernetDriver* uplinkDriver = nullptr;
 SSD1309U8G2Driver* displayDriver = nullptr;
@@ -122,6 +124,7 @@ static void setup() {
     nfcDriver =
     new Pn532SpiDriver(NFC_DRIVER_NAME, Pn532Pins{RDN_NFC_CLOCK_PIN, RDN_NFC_MISO_PIN,
                                                   RDN_NFC_MOSI_PIN, RDN_NFC_CHIP_SELECT_PIN});
+    pdnJackDriver = new Esp32s3SerialOut(SERIAL_OUT_DRIVER_NAME, RDN_JACK_TX_PIN, RDN_JACK_RX_PIN);
 #else
     uplinkDriver = new W5500EthernetDriver(
     UPLINK_DRIVER_NAME, W5500Pins{RDN_ETH_RESET_PIN, RDN_ETH_INTERRUPT_PIN, RDN_ETH_MOSI_PIN,
@@ -136,14 +139,18 @@ static void setup() {
     timeSyncDriver = new Esp32S3SntpDriver(TIME_SYNC_DRIVER_NAME);
 
     DriverConfig rdnConfig = {
-    {LOGGER_DRIVER_NAME, loggerDriver},    {PLATFORM_CLOCK_DRIVER_NAME, clockDriver},
-    {STORAGE_DRIVER_NAME, storageDriver},  {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
-    {MESH_DRIVER_NAME, meshDriver},        {MQTT_CLIENT_DRIVER_NAME, mqttDriver},
+    {LOGGER_DRIVER_NAME, loggerDriver},
+    {PLATFORM_CLOCK_DRIVER_NAME, clockDriver},
+    {STORAGE_DRIVER_NAME, storageDriver},
+    {PEER_COMMS_DRIVER_NAME, peerCommsDriver},
+    {MESH_DRIVER_NAME, meshDriver},
+    {MQTT_CLIENT_DRIVER_NAME, mqttDriver},
     {TIME_SYNC_DRIVER_NAME, timeSyncDriver},
 #ifdef LDN_BOARD
     {NFC_DRIVER_NAME, nfcDriver},
+    {SERIAL_OUT_DRIVER_NAME, pdnJackDriver},
 #else
-    {UPLINK_DRIVER_NAME, uplinkDriver},    {DISPLAY_DRIVER_NAME, displayDriver},
+    {UPLINK_DRIVER_NAME, uplinkDriver},      {DISPLAY_DRIVER_NAME, displayDriver},
 #endif
     };
 

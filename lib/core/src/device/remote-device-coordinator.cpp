@@ -218,6 +218,12 @@ bool RemoteDeviceCoordinator::isDirectPeer(const uint8_t* mac) const {
     return false;
 }
 
+bool RemoteDeviceCoordinator::isStationOnCable(const uint8_t* mac) const {
+    return mac != nullptr && MacToUInt64(mac) != 0 &&
+           memcmp(stationMac.data(), mac, stationMac.size()) == 0 &&
+           nowMs() - stationHeardMs <= STATION_SILENCE_MS;
+}
+
 void RemoteDeviceCoordinator::notifyChainChange() {
     // Copied before the call for the same reason the jack-change dispatch does
     // it: a handler that reacts by tearing its own state down clears this slot,
@@ -354,6 +360,14 @@ void RemoteDeviceCoordinator::onHelloReceived(SerialIdentifier jack, const Hello
     // selfMac, so this guard stays here rather than in the link SM.
     if (MacToUInt64(hello.source) == 0) return;
     if (memcmp(hello.source, selfMac.data(), 6) == 0) return;
+
+    // A station answers no context exchange, so a link to it would retry for ever.
+    if (selfDeviceType == DeviceType::PDN &&
+        hello.deviceType == static_cast<uint8_t>(DeviceType::LDN)) {
+        memcpy(stationMac.data(), hello.source, stationMac.size());
+        stationHeardMs = nowMs();
+        return;
+    }
 
     // The machine records the peer MAC and, for a first HELLO on any Idle jack,
     // fires onContextRequest -> initiateContextExchange as it enters Connecting.

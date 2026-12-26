@@ -3,20 +3,22 @@
 
 PlayerFetchApp::PlayerFetchApp(WirelessManager* wirelessManager,
                                FirmwareUpdateManager* firmwareUpdateManager,
-                               PlayerProvider* playerProvider)
+                               PlayerProvider* playerProvider, StationLink* stationLink)
     : StateMachine(PLAYER_FETCH_APP_ID)
     , wirelessManager(wirelessManager)
     , firmwareUpdateManager(firmwareUpdateManager)
-    , playerProvider(playerProvider) {}
+    , playerProvider(playerProvider)
+    , stationLink(stationLink) {}
 
 PlayerFetchApp::~PlayerFetchApp() {
     wirelessManager = nullptr;
     firmwareUpdateManager = nullptr;
     playerProvider = nullptr;
+    stationLink = nullptr;
 }
 
 void PlayerFetchApp::populateStateMap() {
-    PinEntryState* pinEntry = new PinEntryState(playerProvider);
+    PinEntryState* pinEntry = new PinEntryState(playerProvider, stationLink);
     FetchUserState* fetchUser = new FetchUserState(wirelessManager, playerProvider);
     ChooseTeamState* chooseTeam = new ChooseTeamState(playerProvider);
     PlayerFetchWelcome* welcome = new PlayerFetchWelcome(playerProvider);

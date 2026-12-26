@@ -29,7 +29,8 @@ struct RdnSettings {
 
 /**
  * A relay data node: backhaul tree, broker session and record forwarding, with a
- * status screen when a display driver is registered and no lights or cable jacks.
+ * status screen when a display driver is registered and no lights. A registration station (LDN)
+ * also works its one jack, through PdnLink rather than the accessors below.
  * Those Device accessors return null; see the follow-up in
  * openspec/changes/rdn-base-firmware/tasks.md.
  */
@@ -67,9 +68,9 @@ public:
     LightManager* getLightManager() override { return nullptr; }
     /** Null: the mesh driver owns the radio, so there is no Wi-Fi/ESP-NOW mode to switch. */
     WirelessManager* getWirelessManager() override { return nullptr; }
-    /** Null: an RDN has no cable jacks. */
+    /** Null: an RDN joins no cable chain. */
     SerialManager* getSerialManager() override { return nullptr; }
-    /** Null: an RDN has no cable jacks. */
+    /** Null: an RDN joins no cable chain. */
     RemoteDeviceCoordinator* getRemoteDeviceCoordinator() override { return nullptr; }
 
     /** The backhaul radio driver. */
@@ -113,6 +114,8 @@ private:
     RecordForwarder* recordForwarder = nullptr;
     /** Null on a node with no NFC reader. */
     RegistrationStation* registrationStation = nullptr;
+    /** Null on a node with no PDN jack. */
+    PdnLink* pdnLink = nullptr;
     StatusScreen statusScreen;
     bool begun = false;
     /** Longest gap between two main-loop passes since the status report last read it. */

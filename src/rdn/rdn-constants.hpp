@@ -11,7 +11,11 @@ constexpr int RDN_NFC_MISO_PIN = 11;         // CN1 pin 1, black, was the screen
 constexpr int RDN_NFC_CHIP_SELECT_PIN = 12;  // CN1 pin 2, red, was SCLK
 constexpr int RDN_NFC_CLOCK_PIN = 10;        // CN1 pin 5, orange, was CS
 constexpr int RDN_NFC_MOSI_PIN = 13;         // CN1 pin 6, green, was LED_D2
-// GPIO 38 to 41 are this board's headphone jacks. Nothing drives them yet.
+
+// --- Output jack, to a PDN's input jack. Same pins as a PDN's own ---
+constexpr uint8_t RDN_JACK_TX_PIN = 39;  // middle band
+constexpr uint8_t RDN_JACK_RX_PIN = 38;  // tip
+// GPIO 40 and 41 are the input jack. Nothing drives it.
 #else
 // --- W5500 wiring on the Waveshare ESP32-S3-ETH, the PoE-flavour stand-in ---
 // A board with no W5500 on these pins simply reports no wired uplink.

@@ -92,14 +92,16 @@ For that to hold, a new player must never get a code from a past event. Today co
 
 ## Station and PDN
 
-The board's remaining jack is on the output pins (GPIO 38 and 39), so it goes to a PDN's input jack. The existing cable handshake gives the station the PDN's radio address. Two new ESP-NOW packets follow, accepted only from the device on the cable:
+The board's remaining jack is on the output pins (GPIO 38 and 39), so it goes to a PDN's input jack. The existing cable HELLO gives each side the other's radio address. The station sends it as `DeviceType::LDN`, and a PDN that hears one notes the station and opens no link to it, because a station takes no part in chains or matches. Two new ESP-NOW packets follow, accepted only from the device on the cable:
 
 | Packet | Direction | Carries |
 | --- | --- | --- |
 | `kStationQuery` (27) | station → PDN | Protocol version; a player code, or none to only ask |
-| `kPdnPlayerState` (28) | PDN → station | Has a player or not, and its code |
+| `kPdnPlayerState` (28) | PDN → station | Not ready, no player, or has a player and its code |
 
 - The PDN counts as having no player while it is on its Pairing Code screen, and only then accepts a code. It then carries on exactly as if the code had been typed.
-- The PDN's reply with the new code is the read-back.
+- Before that screen and with no player yet, the PDN answers "not ready". The station reports no PDN state until it changes.
+- The PDN's reply with the new code is the read-back. The PDN then waits 300 ms before its fetch, because the fetch turns ESP-NOW off for up to 10 s and a lost reply could not be sent again. The station waits up to 15 s for the code, which covers a fetch that started early.
+- The band is written first, then the PDN.
 - The random player id a PDN makes at startup is never reported.
 - The station reports success once the PDN holds the code. The PDN's own player fetch, over Wi-Fi today, follows and is not waited for.

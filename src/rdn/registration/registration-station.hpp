@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -9,15 +10,16 @@
 #include "device/drivers/nfc-interface.hpp"
 #include "device/rdn-config.hpp"
 #include "registration/band-record.hpp"
+#include "registration/pdn-link.hpp"
 
 /**
  * The registration station (Linking Data Node, LDN): it tells Mission Control
- * which band is on the reader, writes the player it is told to, reads that back
- * and reports how it went. Mission Control holds the session and makes every
- * decision; nothing here outlives a restart.
+ * which band is on the reader and which PDN is in the jack, writes the player it is
+ * told to, reads that back and reports how it went. Mission Control holds the session and makes
+ * every decision; nothing here outlives a restart.
  *
- * BAND ONLY for now: with no PDN link yet, an apply that asks for the PDN ends as
- * PDN_REMOVED once the band is written.
+ * An apply that asks for the PDN too writes the band first, then gives the PDN the
+ * code. From then on a band lifted off the reader is noticed only once that ends.
  *
  * Runs on the main loop. A band read or write holds it for tens of milliseconds.
  */
@@ -26,6 +28,8 @@ public:
     struct Config {
         /** Null on a node with no reader, which then does nothing. */
         NfcInterface* nfc = nullptr;
+        /** Null on a station with no jack, whose PDN steps then end as PDN_REMOVED. */
+        PdnLink* pdn = nullptr;
         MqttClientInterface* mqtt = nullptr;
         /** Where the current event comes from. */
         const RdnConfigKeeper* node = nullptr;
@@ -39,6 +43,9 @@ public:
     static constexpr uint32_t RETRY_MS = 300;
     /** Tries at reading or writing one band. */
     static constexpr uint8_t MAX_TRIES = 4;
+    /** How long a PDN has to confirm its code. One whose confirmation was lost is off the air
+     * while it fetches the player, up to 10 s, and answers after that. */
+    static constexpr uint32_t PDN_WRITE_MS = 15000;
 
     /** Everything `config` points at must outlive the station. */
     explicit RegistrationStation(const Config& config);
@@ -53,7 +60,10 @@ private:
     void followBand();
     void readBand(uint32_t nowMs);
     void writeBand(uint32_t nowMs);
+    void writePdn(uint32_t nowMs);
     void announce();
+    /** The PDN to tell Mission Control of: none until it has said whether it has a player. */
+    PdnLink::Pdn answeredPdn() const;
     /** Ends the write under way. */
     void finish(alleycat_rdn_RegistrationResult_Outcome outcome);
     /** Queues the answer to `request`; work under way goes on. */
@@ -62,7 +72,7 @@ private:
     void sendPending();
     bool retryIsDue(uint32_t nowMs) const { return tries == 0 || nowMs - triedAtMs >= RETRY_MS; }
 
-    enum class Work : uint8_t { NONE, READ, WRITE };
+    enum class Work : uint8_t { NONE, READ, WRITE, WRITE_PDN };
 
     Config config;
     Work work = Work::NONE;
@@ -80,6 +90,10 @@ private:
 
     /** Encoded and not yet taken by the broker session; empty for none. */
     std::string scanToSend;
+    /** The PDN the last scan named, and the one being given its code. */
+    PdnLink::Pdn announcedPdn;
+    std::array<uint8_t, 6> writingPdn = {};
+    uint32_t pdnWriteAtMs = 0;
     std::deque<std::string> resultsToSend;
     /** The connection the current scan was last announced on. */
     uint32_t announcedOn = 0;

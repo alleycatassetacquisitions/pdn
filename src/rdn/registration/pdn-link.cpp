@@ -1,0 +1,109 @@
+#include "registration/pdn-link.hpp"
+
+#include <cstring>
+
+#include "device/device-type.hpp"
+#include "device/drivers/logger.hpp"
+
+#define TAG "PDN_LINK"
+
+PdnLink::PdnLink(HWSerialWrapper* jack, PeerCommsInterface* peerComms)
+    : jack(jack)
+    , peerComms(peerComms) {
+    parser.setHelloFrameHandler([this](const HelloPayload& hello) { onHello(hello); });
+    jack->setByteCallback([this](uint8_t byte) { parser.feed(&byte, 1); });
+    peerComms->setPacketHandler(
+    PktType::kPdnPlayerState,
+    [](const uint8_t* source, const uint8_t* data, const size_t length, void* self) {
+        static_cast<PdnLink*>(self)->onReply(source, data, length);
+    },
+    this);
+}
+
+PdnLink::~PdnLink() {
+    jack->setByteCallback(nullptr);
+    peerComms->clearPacketHandler(PktType::kPdnPlayerState);
+}
+
+void PdnLink::loop(uint32_t nowMs) {
+    if (heardHello) {
+        heardHello = false;
+        heardAtMs = nowMs;
+    } else if (present && nowMs - heardAtMs > PDN_SILENCE_MS) {
+        LOG_I(TAG, "PDN unplugged");
+        present = false;
+        pdn = {};
+    }
+    if (nowMs - helloAtMs >= HELLO_MS) {
+        helloAtMs = nowMs;
+        sayHello();
+    }
+    if (!present) return;
+    const uint32_t interval = offered.empty() && pdn.isKnown ? WATCH_MS : ASK_MS;
+    if (askNow || nowMs - askedAtMs >= interval) {
+        askNow = false;
+        askedAtMs = nowMs;
+        ask();
+    }
+}
+
+void PdnLink::offer(const std::string& code) {
+    if (offered == code) return;
+    offered = code;
+    askNow = true;
+}
+
+void PdnLink::onHello(const HelloPayload& hello) {
+    // The jack can loop this station's own frames back.
+    if (hello.deviceType != static_cast<uint8_t>(DeviceType::PDN)) return;
+    heardHello = true;
+    if (present && std::memcmp(pdn.mac.data(), hello.source, pdn.mac.size()) == 0) return;
+    pdn = {};
+    std::memcpy(pdn.mac.data(), hello.source, pdn.mac.size());
+    present = true;
+    askNow = true;
+    LOG_I(TAG, "PDN %02x:%02x:%02x:%02x:%02x:%02x plugged in", pdn.mac[0], pdn.mac[1], pdn.mac[2],
+          pdn.mac[3], pdn.mac[4], pdn.mac[5]);
+}
+
+void PdnLink::onReply(const uint8_t* fromMac, const uint8_t* data, size_t length) {
+    PdnPlayerStatePayload reply;
+    if (length != sizeof(reply)) return;
+    std::memcpy(&reply, data, sizeof(reply));
+    if (reply.version != STATION_PROTOCOL_VERSION) return;
+    if (!present || std::memcmp(pdn.mac.data(), fromMac, pdn.mac.size()) != 0) return;
+    switch (reply.state) {
+        case PdnPlayerState::NO_PLAYER:
+            pdn.isKnown = true;
+            pdn.code.clear();
+            break;
+        case PdnPlayerState::HAS_PLAYER:
+            pdn.isKnown = true;
+            pdn.code.assign(reply.code, PLAYER_CODE_LENGTH);
+            break;
+        // Neither: it is updating its firmware or starting up. Ask again.
+        case PdnPlayerState::NOT_READY:
+        default:
+            pdn.isKnown = false;
+            pdn.code.clear();
+            break;
+    }
+}
+
+void PdnLink::sayHello() {
+    HelloPayload hello = {};
+    std::memcpy(hello.source, peerComms->getMacAddress(), sizeof(hello.source));
+    hello.deviceType = static_cast<uint8_t>(DeviceType::LDN);
+    for (const uint8_t byte : encodeHelloFrame(hello))
+        jack->print(static_cast<char>(byte));
+}
+
+void PdnLink::ask() {
+    StationQueryPayload query = {};
+    query.version = STATION_PROTOCOL_VERSION;
+    if (offered.size() == PLAYER_CODE_LENGTH) {
+        std::memcpy(query.code, offered.data(), PLAYER_CODE_LENGTH);
+    }
+    peerComms->sendData(pdn.mac.data(), PktType::kStationQuery,
+                        reinterpret_cast<const uint8_t*>(&query), sizeof(query));
+}

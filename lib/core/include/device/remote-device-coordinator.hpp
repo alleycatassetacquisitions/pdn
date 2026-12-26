@@ -113,6 +113,14 @@ public:
     /** Returns true iff `mac` matches the direct peer on either jack. */
     virtual bool isDirectPeer(const uint8_t* mac) const;
 
+    /**
+     * True while a registration station with this MAC is on a PDN's cable. A
+     * station is never a jack peer: it opens no link and joins no chain.
+     */
+    virtual bool isStationOnCable(const uint8_t* mac) const;
+    /** A station's main loop can stall, so it is allowed more silence than a PDN. */
+    static constexpr unsigned long STATION_SILENCE_MS = 500;
+
     // ---- Chain-level surface ----
 
     /** This device's chain role, derived from its PDN-to-PDN jack links plus the ring latch. */
@@ -411,6 +419,9 @@ private:
 
     HWSerialWrapper* jackWrapper(SerialIdentifier jack) const;
     void onHelloReceived(SerialIdentifier jack, const HelloPayload& hello);
+    // The registration station last heard on a jack; all-zero for none yet.
+    std::array<uint8_t, 6> stationMac{};
+    unsigned long stationHeardMs = 0;
     static unsigned long nowMs();
 
     // ---- Device-level chain state machine ----

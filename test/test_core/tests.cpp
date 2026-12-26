@@ -44,6 +44,7 @@
 #include "rdn-status-screen-tests.hpp"
 #include "pn532-frame-tests.hpp"
 #include "registration-station-tests.hpp"
+#include "station-pdn-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -2340,6 +2341,16 @@ TEST(RegistrationStation, refusesWhatItCannotWrite) { registrationRefusesWhatItC
 TEST(RegistrationStation, catchesUpAfterTheBrokerDrops) {
     registrationCatchesUpAfterTheBrokerDrops();
 }
+TEST(StationPdn, givesThePdnItsPlayer) { stationGivesThePdnItsPlayer(); }
+TEST(StationPdn, finishesAPdnWhoseAnswerWasLost) { stationFinishesAPdnWhoseAnswerWasLost(); }
+TEST(StationPdn, leavesAPdnWithAPlayerAlone) { stationLeavesAPdnWithAPlayerAlone(); }
+TEST(StationPdn, reportsAPdnThatLeavesOrNeverAnswers) {
+    stationReportsAPdnThatLeavesOrNeverAnswers();
+}
+TEST(StationPdn, pdnTakesACodeOnlyFromTheStationOnItsCable) {
+    pdnTakesACodeOnlyFromTheStationOnItsCable();
+}
+TEST(StationPdn, pdnOpensNoLinkToAStation) { pdnOpensNoLinkToAStation(); }
 
 // ============================================
 // MAIN

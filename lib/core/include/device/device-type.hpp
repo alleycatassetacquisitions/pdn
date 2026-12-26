@@ -5,4 +5,6 @@ enum class DeviceType {
     PDN = 1,
     FDN = 2,
     RDN = 3,
+    // A registration station. Only HELLO frames on its cable carry this.
+    LDN = 4,
 };

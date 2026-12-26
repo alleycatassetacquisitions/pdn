@@ -27,6 +27,7 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #include "game/ndn-record-relay.hpp"
 #include "game/quickdraw-apps.hpp"
 #include "apps/player-fetch/player-fetch.hpp"
+#include "apps/player-fetch/station-link.hpp"
 #include "id-generator.hpp"
 #include "wireless/remote-player-manager.hpp"
 #include "game/match-manager.hpp"
@@ -78,6 +79,7 @@ PlayerProvider* playerProvider = nullptr;
 
 // Shared game managers, and the apps the device swaps between
 GameSession* gameSession = nullptr;
+StationLink* stationLink = nullptr;
 PlayerFetchApp* playerFetchApp = nullptr;
 HubApp* hubApp = nullptr;
 MatchApp* matchApp = nullptr;
@@ -223,8 +225,10 @@ static void setup() {
     shootoutManager = gameContext.shootoutManager;
     if (storageBootAllowed) initializeNdnCustody(sharedStorageReady);
     peerCommsDriver->setSendGate(canDispatchPacket);
-    playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
-                                        pdn->getFirmwareUpdateManager(), playerProvider);
+    stationLink =
+    new StationLink(pdn->getWirelessManager(), pdn->getRemoteDeviceCoordinator(), playerProvider);
+    playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(), pdn->getFirmwareUpdateManager(),
+                                        playerProvider, stationLink);
     hubApp = new HubApp(gameContext);
     matchApp = new MatchApp(gameContext);
     shootoutApp = new ShootoutApp(gameContext);

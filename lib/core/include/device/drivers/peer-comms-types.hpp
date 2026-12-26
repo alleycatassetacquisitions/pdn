@@ -41,6 +41,11 @@ enum class PktType : uint8_t {
     // An RDN's place in the backhaul tree, broadcast as its parent heartbeat.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kRdnBeat = 26,
+    // A registration station asking the PDN on its cable for its player, or giving it one.
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kStationQuery = 27,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kPdnPlayerState = 28,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
 
@@ -85,6 +90,34 @@ struct DataPktHdr
     PktType packetType;
 } __attribute__((packed));
 static_assert(sizeof(DataPktHdr) == 1, "older builds parse firmware frames with a one-byte header");
+
+// ---- Registration station (LDN) and the PDN on its cable ----
+
+/** A side that hears another version ignores the frame. */
+constexpr uint8_t STATION_PROTOCOL_VERSION = 1;
+/** ASCII digits, with no terminator on the wire. */
+constexpr size_t PLAYER_CODE_LENGTH = 4;
+
+struct StationQueryPayload {
+    uint8_t version;
+    /** The player to take; all zero bytes to only ask. */
+    char code[PLAYER_CODE_LENGTH];
+} __attribute__((packed));
+
+enum class PdnPlayerState : uint8_t {
+    /** Neither has a player nor can take one now. */
+    NOT_READY = 0,
+    /** On the Pairing Code screen. */
+    NO_PLAYER = 1,
+    HAS_PLAYER = 2,
+};
+
+struct PdnPlayerStatePayload {
+    uint8_t version;
+    PdnPlayerState state;
+    /** The player's code with HAS_PLAYER; zero bytes otherwise. */
+    char code[PLAYER_CODE_LENGTH];
+} __attribute__((packed));
 
 struct ChainConfirmPayload
 {
