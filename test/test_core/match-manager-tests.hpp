@@ -1337,8 +1337,12 @@ TEST_F(MatchManagerTestSuite, metadataReadFailurePreservesPendingMatch) {
     struct FailingPrefs : NativePrefsDriver {
         using NativePrefsDriver::NativePrefsDriver;
         std::string failKey;
+        unsigned seqReads = 0;
+
+        /** Simulate unavailable ring metadata and count reads during iteration. */
         std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
                                          uint32_t def) override {
+            if (key == "seq") ++seqReads;
             if (key == failKey) return std::nullopt;
             return NativePrefsDriver::readUInt(ns, key, def);
         }
@@ -1358,5 +1362,29 @@ TEST_F(MatchManagerTestSuite, metadataReadFailurePreservesPendingMatch) {
     }
     EXPECT_TRUE(playHunterWin());
     EXPECT_EQ(matchManager->getMatchSequenceNumber(), 2u);
+    prefs.seqReads = 0;
+    uint32_t pending = 0;
+    uint8_t bytes[MATCH_BINARY_SIZE];
+    ASSERT_TRUE(matchManager->readLowestPending(pending, bytes));
+    EXPECT_EQ(pending, 1u);
+    EXPECT_EQ(prefs.seqReads, 1u);
     matchManager->initialize(player, &storage);
+}
+
+TEST_F(MatchManagerTestSuite, staleMarkReplaysTheFullRingBeforeReusingAnySlot) {
+    for (uint32_t i = 0; i < MatchManager::MATCH_RING_CAPACITY; ++i)
+        ASSERT_TRUE(playHunterWin());
+    storage.writeUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 33);
+    uint8_t bytes[MATCH_BINARY_SIZE];
+    uint32_t pending = 0;
+    ASSERT_TRUE(matchManager->readLowestPending(pending, bytes));
+    EXPECT_EQ(pending, 1u);
+    EXPECT_EQ(storage.readUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 0), 33u);
+    EXPECT_FALSE(playHunterWin());
+    EXPECT_EQ(storage.readUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 33), 0u);
+    EXPECT_EQ(matchManager->getMatchSequenceNumber(), 32u);
+    ASSERT_TRUE(matchManager->markCollected(1));
+    ASSERT_TRUE(playHunterWin());
+    ASSERT_TRUE(matchManager->readLowestPending(pending, bytes));
+    EXPECT_EQ(pending, 2u);
 }

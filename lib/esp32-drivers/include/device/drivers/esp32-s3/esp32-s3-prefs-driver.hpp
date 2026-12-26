@@ -1,5 +1,6 @@
 #pragma once
 
+#include <charconv>
 #include <map>
 #include <string>
 #include <vector>
@@ -81,6 +82,20 @@ public:
         return std::string(buffer.data());
     }
 
+    /** Legacy decimal counters use NVS strings. Only an absent key means zero. */
+    std::optional<uint32_t> readDecimalCounter(const std::string& ns, const char* key) {
+        char text[11]{};
+        size_t length = sizeof(text);
+        const esp_err_t status = nvs_get_str(requireHandle(ns), key, text, &length);
+        if (status == ESP_ERR_NVS_NOT_FOUND) return 0;
+        if (status != ESP_OK || length < 2 || length > sizeof(text)) return std::nullopt;
+        uint32_t value = 0;
+        const char* end = text + length - 1;
+        const std::from_chars_result parsed = std::from_chars(text, end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
+        return value;
+    }
+
     /** Closes every namespace handle; the driver is unusable afterwards. */
     void end() override {
         endAllNamespaces();
@@ -110,7 +125,7 @@ public:
 
     /** Returns defaultValue for an absent key and nullopt for a storage error. */
     std::optional<uint32_t> readUInt(const std::string& ns, const std::string& key,
-                      uint32_t defaultValue) override {
+                                     uint32_t defaultValue) override {
         nvs_handle_t handle = requireHandle(ns);
         uint32_t value = 0;
         const esp_err_t status = nvs_get_u32(handle, key.c_str(), &value);

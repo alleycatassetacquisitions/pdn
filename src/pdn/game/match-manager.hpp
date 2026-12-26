@@ -87,7 +87,7 @@ public:
 
     /**
      * Finalizes the active match and clears active match state. A standalone match
-     * is appended to the ring, unless 32 records already wait there.
+     * returns true only if its record was stored. Shootouts skip storage.
      */
     bool finalizeMatch();
 
@@ -122,7 +122,7 @@ public:
     /** @return number of the newest stored record (0 when none was ever stored). */
     uint32_t getMatchSequenceNumber();
 
-    /** @return The stored collection watermark, bounded by the newest record. */
+    /** @return The effective collection watermark, or zero on read error. */
     uint32_t getCollectedHighWaterMark();
 
     /**
@@ -229,6 +229,13 @@ private:
     // The record gives an exact tie to the Bounty; a missing result is not a
     // draw time and never enters the comparison.
     bool isHunterWinner() const;
+    struct RingState {
+        uint32_t newest;
+        uint32_t collected;
+        bool needsRepair;
+    };
+    std::optional<RingState> readRingState();
+    bool readSlot(uint32_t sequenceNumber, MatchRecord& record);
     bool appendRecordToStorage(const Match& match);
 
     // Post-handshake commands must match the active opponent's MAC and match ID.

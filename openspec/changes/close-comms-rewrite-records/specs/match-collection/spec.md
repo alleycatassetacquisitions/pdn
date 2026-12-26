@@ -8,7 +8,7 @@ Every completed standalone 1v1 match SHALL be persisted on the PDN in a bounded 
 - Binary match records containing raw 16-byte UUIDs (which may include `0x00` bytes) SHALL round-trip through non-volatile storage without null-byte truncation.
 - While `32` matches are pending, the PDN SHALL NOT persist a new match and SHALL log the refusal; a pending match is never overwritten, and gameplay is not blocked.
 - A shootout match SHALL NOT be persisted. Every other finalized match below the storage limit SHALL be persisted as recorded, including one with a nil player UUID, the same player UUID on both sides, or no agreed winner.
-- The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially), clamped to `match_sequence_number` if larger. Match `N` is pending whenever `N > collected_high_water_mark` and `N > match_sequence_number - 32`. Advancing the mark to `M` marks matches `<= M` as collected and leaves newer matches pending.
+- The PDN SHALL persist a separate `collected_high_water_mark` (initially zero). If it exceeds the newest sequence, treat all retained records as pending. Use the sequence immediately before the oldest retained slot as the effective mark, or zero for an empty ring. Reads SHALL NOT write this repair. Before appending, persist the repair or refuse the append. A full pending ring still refuses new matches. An explicit collection through sequence M frees retained records up to and including M.
 
 #### Scenario: A full ring does not overwrite a pending match
 - **WHEN** a PDN has 32 pending matches (`1..32`) and finishes a 33rd standalone match

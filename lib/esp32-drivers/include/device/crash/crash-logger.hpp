@@ -106,8 +106,11 @@ public:
     bool readLowestPending(uint32_t& recordNumber,
                            uint8_t (&recordBytes)[sizeof(CrashPacket)]) const {
         CrashRecord record{};
-        if (!findLowestReadableRecord(
-            readWatermark(), readCrashSeq(), MAX_CRASH_ENTRIES, recordNumber,
+        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
+        const std::optional<uint32_t> mark = readCounter(WATERMARK_KEY);
+        if (!newest || !mark ||
+            !findLowestReadableRecord(
+            *mark, *newest, MAX_CRASH_ENTRIES, recordNumber,
             [this, &record](uint32_t number) { return loadRecordByNumber(number, record); })) {
             return false;
         }
@@ -118,7 +121,9 @@ public:
 
     /** Advances the local watermark through @p recordNumber if it is pending. */
     bool advanceMark(uint32_t recordNumber) {
-        if (recordNumber <= readWatermark() || recordNumber > readCrashSeq()) {
+        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
+        const std::optional<uint32_t> mark = readCounter(WATERMARK_KEY);
+        if (!newest || !mark || recordNumber <= *mark || recordNumber > *newest) {
             return false;
         }
         return writeUint32Pref(WATERMARK_KEY, recordNumber);
@@ -126,7 +131,12 @@ public:
 
     /** Dumps every stored record to the USB monitor, for a device on a bench. */
     void flushToSerial() const {
-        const uint32_t crashSeq = readCrashSeq();
+        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
+        if (!newest) {
+            usbMonitorWrite("Cannot read crash count.\n");
+            return;
+        }
+        const uint32_t crashSeq = *newest;
 
         usbMonitorWrite("\n=== CRASH LOG ===\n");
 
@@ -304,23 +314,21 @@ private:
         }
     }
 
-    uint32_t readCrashSeq() const { return readUint32Pref(SEQ_KEY); }
-
-    uint32_t readWatermark() const { return readUint32Pref(WATERMARK_KEY); }
-
-    uint32_t readUint32Pref(const char* key) const {
-        std::string s = prefsDriver->read(CRASH_LOG_NAMESPACE, std::string(key), "0");
-        return static_cast<uint32_t>(strtoul(s.c_str(), nullptr, 10));
+    std::optional<uint32_t> readCounter(const char* key) const {
+        return prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, key);
     }
 
     bool writeUint32Pref(const char* key, uint32_t value) {
         char buf[11];
         snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(value));
-        return prefsDriver->write(CRASH_LOG_NAMESPACE, std::string(key), std::string(buf)) == strlen(buf);
+        return prefsDriver->write(CRASH_LOG_NAMESPACE, std::string(key), std::string(buf)) ==
+               strlen(buf);
     }
 
     bool persistRecord(CrashRecord& rec) {
-        const uint32_t crashNumber = readCrashSeq() + 1;
+        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
+        if (!newest || *newest == UINT32_MAX) return false;
+        const uint32_t crashNumber = *newest + 1;
         rec.crashNumber = crashNumber;
 
         char slotKey[12];
