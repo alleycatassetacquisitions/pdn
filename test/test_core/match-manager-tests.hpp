@@ -1371,7 +1371,7 @@ TEST_F(MatchManagerTestSuite, metadataReadFailurePreservesPendingMatch) {
     matchManager->initialize(player, &storage);
 }
 
-TEST_F(MatchManagerTestSuite, staleMarkReplaysTheFullRingBeforeReusingAnySlot) {
+TEST_F(MatchManagerTestSuite, staleMarkBlocksFullRingAppendUntilOneRecordIsCollected) {
     for (uint32_t i = 0; i < MatchManager::MATCH_RING_CAPACITY; ++i)
         ASSERT_TRUE(playHunterWin());
     storage.writeUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 33);

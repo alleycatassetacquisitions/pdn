@@ -106,8 +106,10 @@ public:
     bool readLowestPending(uint32_t& recordNumber,
                            uint8_t (&recordBytes)[sizeof(CrashPacket)]) const {
         CrashRecord record{};
-        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
-        const std::optional<uint32_t> mark = readCounter(WATERMARK_KEY);
+        const std::optional<uint32_t> newest =
+        prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, SEQ_KEY);
+        const std::optional<uint32_t> mark =
+        prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, WATERMARK_KEY);
         if (!newest || !mark ||
             !findLowestReadableRecord(
             *mark, *newest, MAX_CRASH_ENTRIES, recordNumber,
@@ -121,17 +123,20 @@ public:
 
     /** Advances the local watermark through @p recordNumber if it is pending. */
     bool advanceMark(uint32_t recordNumber) {
-        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
-        const std::optional<uint32_t> mark = readCounter(WATERMARK_KEY);
+        const std::optional<uint32_t> newest =
+        prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, SEQ_KEY);
+        const std::optional<uint32_t> mark =
+        prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, WATERMARK_KEY);
         if (!newest || !mark || recordNumber <= *mark || recordNumber > *newest) {
             return false;
         }
-        return writeUint32Pref(WATERMARK_KEY, recordNumber);
+        return prefsDriver->writeDecimalCounter(CRASH_LOG_NAMESPACE, WATERMARK_KEY, recordNumber);
     }
 
     /** Dumps every stored record to the USB monitor, for a device on a bench. */
     void flushToSerial() const {
-        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
+        const std::optional<uint32_t> newest =
+        prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, SEQ_KEY);
         if (!newest) {
             usbMonitorWrite("Cannot read crash count.\n");
             return;
@@ -314,19 +319,9 @@ private:
         }
     }
 
-    std::optional<uint32_t> readCounter(const char* key) const {
-        return prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, key);
-    }
-
-    bool writeUint32Pref(const char* key, uint32_t value) {
-        char buf[11];
-        snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(value));
-        return prefsDriver->write(CRASH_LOG_NAMESPACE, std::string(key), std::string(buf)) ==
-               strlen(buf);
-    }
-
     bool persistRecord(CrashRecord& rec) {
-        const std::optional<uint32_t> newest = readCounter(SEQ_KEY);
+        const std::optional<uint32_t> newest =
+        prefsDriver->readDecimalCounter(CRASH_LOG_NAMESPACE, SEQ_KEY);
         if (!newest || *newest == UINT32_MAX) return false;
         const uint32_t crashNumber = *newest + 1;
         rec.crashNumber = crashNumber;
@@ -337,7 +332,7 @@ private:
         char jsonBuf[360];
         serializeRecord(rec, jsonBuf, sizeof(jsonBuf));
         return prefsDriver->write(CRASH_LOG_NAMESPACE, slotKey, jsonBuf) == strlen(jsonBuf) &&
-               writeUint32Pref(SEQ_KEY, crashNumber);
+               prefsDriver->writeDecimalCounter(CRASH_LOG_NAMESPACE, SEQ_KEY, crashNumber);
     }
 
     bool loadRecordByNumber(uint32_t crashNumber, CrashRecord& out) const {

@@ -424,16 +424,7 @@ bool RemoteDeviceCoordinator::isContextSendPending(const uint8_t* mac) const {
 void RemoteDeviceCoordinator::onContextReceived(const uint8_t* fromMac, DeviceType peerType,
                                                 uint8_t chainRole, uint16_t peerUserId,
                                                 const uint8_t* profile, size_t len) {
-    // Every jack sends its own context on connecting, so receiving the peer's just
-    // completes our matching jack(s); no reply in the normal exchange. Cache it keyed by MAC
-    // and kind AND apply it now: caching (not only applying) covers a jack that reaches CONNECTING
-    // AFTER this arrives. That happens two ways — a context beats its own HELLO
-    // (ESP-NOW vs serial) so no jack is CONNECTING yet, and in a 2-node ring the two
-    // jacks facing this peer enter CONNECTING one tick apart (sync() drives them in
-    // order), so the later jack must still find the context. The TTL clears the cache.
-    // The cable decides the kind: a radio frame under a cabled peer's MAC is
-    // spoofable, the HELLO on the jack is not, and chain role and the clock read
-    // the kind.
+    // Cache by MAC and HELLO kind so a second jack in a two-node ring can connect later.
     for (SerialIdentifier jack : HELLO_JACKS) {
         const JackHelloLink& link = helloByJack[jackIndex(jack)];
         if (link.machine == nullptr) continue;
@@ -525,7 +516,6 @@ void RemoteDeviceCoordinator::bufferContext(const uint8_t* fromMac, DeviceType p
     BufferedContext* slot = nullptr;
     BufferedContext* oldest = &contextBuffer[0];
     for (BufferedContext& e : contextBuffer) {
-        // Latest per MAC and kind, so a frame of the other kind cannot take the real one's slot.
         if (e.valid && e.peerType == peerType && memcmp(e.mac.data(), fromMac, 6) == 0) {
             slot = &e;
             break;

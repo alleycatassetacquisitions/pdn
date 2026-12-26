@@ -26,9 +26,6 @@ enum class PktType : uint8_t {
     kHeadTransfer = 19,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kChainJoin = 20,
-    // Was 15 on main, where this branch had already taken that slot. Nothing
-    // reads the number — one firmware version ships at a time — so it moves
-    // rather than renumbering the context types every handler already uses.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kCrashLog = 21,
     // NOLINTNEXTLINE(readability-identifier-naming)
@@ -44,10 +41,8 @@ static_assert(static_cast<uint8_t>(PktType::kFirmwareUpdate) == 16);
 static_assert(static_cast<uint8_t>(PktType::kRdnBeat) == 26);
 static_assert(static_cast<uint8_t>(PktType::kFdnConnectionContext) == 27);
 
-// A player's identity + game state, exchanged once per jack connection so a
-// neighbour knows who it is plugged into. Packed: the struct layout IS the
-// wire format (both ends run the same firmware). RDC reads only userId; the
-// rest is forwarded to the game layer opaquely.
+// The packed profile can refresh while a jack stays connected.
+// RDC reads userId and passes the remaining fields to the game layer.
 struct PlayerProfile {
     uint16_t userId;   // 0xFFFF while unregistered
     uint8_t gameRole;  // 1 = hunter, 0 = bounty

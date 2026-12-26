@@ -697,7 +697,7 @@ void ShootoutManager::onMatchStartReceived(const uint8_t* fromMac, const uint8_t
     for (const HeldResult& held : resultsHeldInReveal) {
         if (held.matchIndex < matchIndex && memcmp(held.loser.data(), playerA, 6) != 0 &&
             memcmp(held.loser.data(), playerB, 6) != 0) {
-            applyMatchResult(held.winner.data(), held.loser.data(), false);
+            applyMatchResult(held.loser.data(), false);
         }
     }
     resultsHeldInReveal.clear();
@@ -724,7 +724,7 @@ bool ShootoutManager::isEliminated(const uint8_t* mac) const {
     return containsMac(eliminated, mac);
 }
 
-void ShootoutManager::applyMatchResult(const uint8_t* winner, const uint8_t* loser,
+void ShootoutManager::applyMatchResult(const uint8_t* loser,
                                        bool endsCurrentMatch) {
     if (!isEliminated(loser)) {
         std::array<uint8_t, 6> mac;
@@ -765,7 +765,7 @@ void ShootoutManager::reportLocalWin() {
     reportedLocalWin = true;
     LOG_W(TAG, "reportLocalWin matchIndex=%d", currentMatchIndex);
     sendMatchResultToPeers(selfMac, opponentMac.data(), static_cast<uint8_t>(currentMatchIndex));
-    applyMatchResult(selfMac, opponentMac.data());
+    applyMatchResult(opponentMac.data());
     // The next match starts from sync(), never here: MatchApp's dismount
     // (clearCurrentMatch) later this tick would tear down anything primed now.
 }
@@ -801,7 +801,7 @@ void ShootoutManager::onMatchResultReceived(
     // Late sender retries for an older match still record the elimination but
     // must not end the current match.
     const bool namesCurrentMatch = static_cast<int>(matchIndex) == currentMatchIndex;
-    applyMatchResult(winner, loser, namesCurrentMatch);
+    applyMatchResult(loser, namesCurrentMatch);
 }
 
 void ShootoutManager::holdResultFromReveal(const uint8_t* winner, const uint8_t* loser,
@@ -811,7 +811,6 @@ void ShootoutManager::holdResultFromReveal(const uint8_t* winner, const uint8_t*
         if (memcmp(held.loser.data(), loser, 6) == 0) return;
     }
     HeldResult held{};
-    memcpy(held.winner.data(), winner, 6);
     memcpy(held.loser.data(), loser, 6);
     held.matchIndex = matchIndex;
     resultsHeldInReveal.push_back(held);

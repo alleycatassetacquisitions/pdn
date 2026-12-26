@@ -16,7 +16,6 @@ const std::array<GameSession::PacketRoute, 4>& GameSession::packetRoutes() {
     return ROUTES;
 }
 
-// Initialize device-owned dependencies before constructing the gameplay managers.
 GameSession::GameSession(Player* player,
                          Device* pdn,
                          SymbolWirelessManager* symbolWirelessManager)

@@ -141,8 +141,7 @@ private:
 
     bool isMuted(const uint8_t* mac) const { return muted.count(MacToUInt64(mac)) != 0; }
 
-    // A radio joins on initialize() and gets its instance number; it leaves in its
-    // destructor, and frames to it are dropped from then on.
+    // Status callbacks use the instance number. Frames follow the MAC at delivery.
     uint64_t attach(SimRadio* radio, const uint8_t* mac) {
         radios[MacToUInt64(mac)] = radio;
         return ++instances;

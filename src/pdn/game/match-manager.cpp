@@ -145,7 +145,7 @@ void MatchManager::initializeShootoutMatch(const char* matchId, uint8_t* opponen
 
 void MatchManager::receiveMatch(const char* matchId, const UUIDBytes& opponentPlayerId,
                                 const UUIDBytes& opponentTeamId, bool opponentIsHunter,
-                                uint8_t* opponentMac) {
+                                const uint8_t* opponentMac) {
     if (activeMatchState.match.has_value()) {
         return;
     }
@@ -517,7 +517,7 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
             return;
         }
         receiveMatch(command.matchId, command.playerUuid, command.teamUuid, command.isHunter,
-                     const_cast<uint8_t*>(command.wifiMacAddr));
+                     command.wifiMacAddr);
     } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
@@ -576,8 +576,6 @@ void MatchManager::sendNeverPressed(unsigned long pityTime) {
 
     activeMatchState.localIsHunter ? setHunterDrawTime(pityTime) : setBountyDrawTime(pityTime);
     setNeverPressed();
-    // Mirror what gets uploaded: every match contributes a draw time to the server,
-    // so on-device "average reaction" should include pity times too.
     player->addReactionTime(pityTime);
 
     sendCommand(activeMatchState.opponentMac.data(), MatchCmd::NEVER_PRESSED,

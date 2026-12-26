@@ -1857,10 +1857,7 @@ inline void countdownFreezesDisconnectDebounceDuringShootout(StateCleanupTests* 
     suite->ctx.shootoutManager = nullptr;
 }
 
-// Soak seed 6002: a countdown that last exited with its jack disconnected left
-// the debounce window expired, and the next match (entered while the jack was
-// still CONNECTING after a lost context frame) abandoned on its first sample.
-// The spec abandons only after the jack stays disconnected past the debounce.
+// Each countdown needs a fresh debounce window, even if the last ended disconnected.
 inline void countdownDebounceStartsFreshEachTenure(StateCleanupTests* suite) {
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
     suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,

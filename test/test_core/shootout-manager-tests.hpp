@@ -1038,9 +1038,7 @@ struct SpectatorBracket {
     }
 };
 
-// #475: the result of a match whose start this spectator missed lands in the
-// reveal and is dropped unacked (#240). The next MATCH_START names a later
-// match, which shows the dropped one was played, so the elimination is recorded.
+// A later start confirms the match whose result was held during reveal without an ACK.
 inline void
 spectatorThatMissedMatchStartRecordsTheResultOnTheNextStart(ShootoutManagerTests* suite) {
     SpectatorBracket s;

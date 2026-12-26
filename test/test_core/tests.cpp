@@ -1987,8 +1987,8 @@ TEST_F(PosseManagerTests, onChainStateChangedClearsOnDrain) {
     posseOnChainStateChangedClearsOnDrain(this);
 }
 
-TEST_F(PosseManagerTests, confirmFromUnknownOriginatorRejected) {
-    posseConfirmFromUnknownOriginatorRejected(this);
+TEST_F(PosseManagerTests, confirmFromUnknownOriginatorDoesNotCount) {
+    posseConfirmFromUnknownOriginatorDoesNotCount(this);
 }
 
 TEST_F(PosseManagerTests, isChallengerFalseWithSameRoleOpponent) {

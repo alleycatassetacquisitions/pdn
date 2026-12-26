@@ -8,4 +8,4 @@
 
 ## Decisions
 
-- **Boot-time `nvs_flash_erase`** on `NO_FREE_PAGES`/`NEW_VERSION_FOUND` stays: it is not a flash step, and neither fires with the current IDF and table. A framework bump must re-check it.
+- Both devices log NVS initialization failures without erasing storage or retrying. Crash capture waits for a boot with NVS available.

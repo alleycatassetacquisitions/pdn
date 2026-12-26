@@ -243,8 +243,7 @@ inline void posseOnChainStateChangedClearsOnDrain(PosseManagerTests* suite) {
 }
 
 // A confirm from a MAC outside the supporter chain is held but never counted.
-// Covers MAC-spoof injection by an in-range stranger.
-inline void posseConfirmFromUnknownOriginatorRejected(PosseManagerTests* suite) {
+inline void posseConfirmFromUnknownOriginatorDoesNotCount(PosseManagerTests* suite) {
     suite->setupHunterChallenger();
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
     ASSERT_TRUE(posse.isChallenger());

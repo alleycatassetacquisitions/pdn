@@ -82,7 +82,7 @@ public:
         return std::string(buffer.data());
     }
 
-    /** Legacy decimal counters use NVS strings. Only an absent key means zero. */
+    /** Missing counters default to zero. Invalid strings and read errors return nullopt. */
     std::optional<uint32_t> readDecimalCounter(const std::string& ns, const char* key) {
         char text[11]{};
         size_t length = sizeof(text);
@@ -94,6 +94,12 @@ public:
         const std::from_chars_result parsed = std::from_chars(text, end, value);
         if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
         return value;
+    }
+
+    /** Keep the original decimal string format for existing crash logs. */
+    bool writeDecimalCounter(const std::string& ns, const char* key, uint32_t value) {
+        const std::string text = std::to_string(value);
+        return write(ns, key, text) == text.size();
     }
 
     /** Closes every namespace handle; the driver is unusable afterwards. */

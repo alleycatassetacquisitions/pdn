@@ -12,7 +12,6 @@
 #include "device/drivers/native/native-light-strip-driver.hpp"
 #include "device/pdn.hpp"
 #include "soak/sim-medium.hpp"
-#include "soak/soak-hooks.hpp"
 
 // Enabled radios at MACs 02:50:00:00:00:<i> on a medium seeded with 7; every
 // kMatchCommand frame a radio handles is written down as "<to>:<from>:<byte>".

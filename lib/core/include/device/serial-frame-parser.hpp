@@ -33,7 +33,7 @@ constexpr uint8_t HELLO_FLAG_RING_CLOSED = 0x02;
 // contract.
 struct HelloPayload {
     uint8_t source[6];   // this device's WiFi MAC
-    uint8_t deviceType;  // DeviceType value; informational, not used to decode contexts
+    uint8_t deviceType;  // HELLO peer type required for wireless context acceptance
     uint8_t headMac[6];  // chain head MAC, all-zero if head/standalone; hop-propagated
     uint8_t flags;       // HELLO_FLAG_* bits
 } __attribute__((packed));

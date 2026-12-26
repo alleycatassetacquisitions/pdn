@@ -1,20 +1,24 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: Unprovisioned PDN state and prohibition of offline or PDN Wi-Fi registration`
+- TO: `### Requirement: Direct PIN entry until staffed registration is available`
+
 ## MODIFIED Requirements
 
-### Requirement: Unprovisioned PDN state and prohibition of offline or PDN Wi-Fi registration
+### Requirement: Direct PIN entry until staffed registration is available
 
-An unprovisioned PDN SHALL wait for registration without using Wi-Fi or offering offline registration:
+- After boot the PDN SHALL show PIN entry. No server profile is installed until the player service returns a valid response.
+- A nonzero PIN SHALL start direct lookup over Wi-Fi. A rejection SHALL return to PIN entry without installing a profile.
+- Only `0000` SHALL open role selection. A release build uses the nil player UUID and Demo name. A test build uses the MAC-derived test UUID and Test name.
+- Firmware seeding and reception SHALL remain available at PIN entry.
 
-- On boot, a PDN SHALL initialize with no registered profile and a nil 16-byte player UUID (never generating a random player ID at boot that could masquerade as a provisioned profile). After the boot splash hold, an unprovisioned PDN SHALL remain in the provisioning app until registered or a role is chosen.
-- A PDN SHALL NOT enable Wi-Fi station mode, SHALL NOT issue HTTP player-lookup requests directly, and a release build SHALL NOT offer offline registration. The PDN's first provisioning screen SHALL be PIN entry. Until the FDN lookup exists (#485), any entered PIN SHALL lead to role selection with the build's identity: a test build applies its MAC test identity (Test-only registration), a release build keeps the nil player UUID as "Demo", and its matches are stored with it (`match-collection`). The PDN never looks a PIN up itself.
-- While waiting on the provisioning screen, the PDN SHALL remain eligible to receive peer-to-peer firmware distribution images and SHALL start seeding its running firmware image when the secondary button is released and held for `5000 ms` (`firmware-distribution`).
+#### Scenario: Direct lookup
+- **WHEN** the player submits a nonzero PIN
+- **THEN** the PDN requests the player profile and uses the service-assigned role on success
 
-#### Scenario: Unprovisioned PDN waits for FDN without Wi-Fi or offline fallback
-- **WHEN** a release-build PDN boots with no provisioned profile and no FDN connected
-- **THEN** the PDN has a nil player UUID, stays in the provisioning app on PIN entry with the peer-to-peer radio enabled, and never offers offline registration or looks a PIN up itself
-
-#### Scenario: Any PIN leads to role selection
-- **WHEN** a user completes PIN entry with any four digits, `0000` included
-- **THEN** the PDN shows role selection, and confirming a role applies the build's identity and enters the hub
+#### Scenario: Demo or test identity
+- **WHEN** the player submits `0000` and confirms a role
+- **THEN** the PDN applies the build's identity and enters the hub without a lookup
 
 #### Scenario: Holding secondary button for 5 seconds on provisioning screen starts firmware seeding
 - **WHEN** a user releases and holds the secondary button for `5000 ms` on the PDN provisioning screen
@@ -24,8 +28,8 @@ An unprovisioned PDN SHALL wait for registration without using Wi-Fi or offering
 
 ### Requirement: Test-only registration
 
-A PDN built as a test build, and a simulated PDN, SHALL register itself with a test player UUID derived from its MAC address, which never equals a server-issued player UUID, so its matches carry that identity in local storage. A release build SHALL contain no such path. Test builds SHALL NOT be flashed to event devices.
+On the role-selection path, a test-build or simulated PDN SHALL register itself with a test player UUID derived from its MAC address, which never equals a server-issued player UUID, so its matches carry that identity in local storage. A release build SHALL contain no such path. Test builds SHALL NOT be flashed to event devices.
 
 #### Scenario: Two test PDNs record a match naming both
-- **WHEN** two test-build PDNs with different MAC addresses finish a match
+- **WHEN** two test-build PDNs with different MAC addresses each submit `0000`, confirm a role and finish a match
 - **THEN** each stores a match record naming both test player UUIDs

@@ -54,16 +54,12 @@ protected:
 
             // Interpolate between colors. A channel that fades down has a negative step,
             // which uint8_t cannot hold, so the step is truncated to int.
-            uint8_t r = currentColor.red +
-                        static_cast<int>(interpolationFactor * (nextColor.red - currentColor.red));
-            uint8_t g =
-            currentColor.green +
-            static_cast<int>(interpolationFactor * (nextColor.green - currentColor.green));
-            uint8_t b = currentColor.blue + static_cast<int>(interpolationFactor *
-                                                             (nextColor.blue - currentColor.blue));
-
-            // Set the interpolated color
-            LEDColor interpolatedColor = {r, g, b};
+            const auto blend = [interpolationFactor](uint8_t from, uint8_t to) -> uint8_t {
+                return from + static_cast<int>(interpolationFactor * (to - from));
+            };
+            LEDColor interpolatedColor = {blend(currentColor.red, nextColor.red),
+                                          blend(currentColor.green, nextColor.green),
+                                          blend(currentColor.blue, nextColor.blue)};
             if(i > 2) {
                 currentState_.setLEDPair(i, interpolatedColor, (int)(brightness * brightnessRatio));
             } else {

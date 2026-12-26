@@ -316,7 +316,7 @@ private:
      * changing the phase, so a result for another match never ends the one in
      * progress.
      */
-    void applyMatchResult(const uint8_t* winner, const uint8_t* loser,
+    void applyMatchResult(const uint8_t* loser,
                           bool endsCurrentMatch = true);
     std::vector<uint8_t> buildMatchResultPacket(const uint8_t* winner,
                                                 const uint8_t* loser,
@@ -325,7 +325,6 @@ private:
     // Unacked reveal results (#240), kept until the first MATCH_START a
     // non-coordinator takes; one per loser, so bounded by the bracket.
     struct HeldResult {
-        std::array<uint8_t, 6> winner;
         std::array<uint8_t, 6> loser;
         uint8_t matchIndex;
     };

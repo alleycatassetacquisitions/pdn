@@ -1,15 +1,12 @@
 #include "game/quickdraw-apps.hpp"
 
 namespace {
-// One shared abort predicate, so the three apps cannot fork the rule.
 std::function<bool()> tournamentAbortedCondition(ShootoutManager* shootoutManager) {
     return [shootoutManager]() {
         return shootoutManager && shootoutManager->getPhase() == ShootoutManager::Phase::ABORTED;
     };
 }
 
-// The abandoned-match rule MatchCountdown, MatchPushed and MatchReceivedResult share,
-// in the same shape as the abort rule above so neither can fork.
 std::function<bool()> matchAbandonedCondition(ConnectState<PDN>& matchState,
                                               ShootoutManager* shootoutManager) {
     return
