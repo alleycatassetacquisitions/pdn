@@ -25,8 +25,7 @@ public:
 
 TEST(ReliableChannelBaseTest, nextSeqIdWrapsAfter255) {
     Resender resender(nullptr);
-    ProbeChannel ch(nullptr, &resender, PktType::kChainGameEvent,
-                    [](uint8_t, const uint8_t*) {});
+    ProbeChannel ch(nullptr, &resender, PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     const uint8_t first = ch.nextSeqId();
     ASSERT_NE(first, uint8_t{0});
     uint8_t expected = first;
@@ -62,8 +61,7 @@ TEST(ReliableChannelBaseTest, initialSeqIdIsSeededPerChannel) {
 
 TEST(ReliableChannelBaseTest, duplicateSeqIdRemainsSuppressedAndFreshSeedDelivers) {
     Resender resender(nullptr);
-    ProbeChannel ch(nullptr, &resender, PktType::kRoleAnnounce,
-                    [](uint8_t, const uint8_t*) {});
+    ProbeChannel ch(nullptr, &resender, PktType::kRoleAnnounce, [](uint8_t, const uint8_t*) {});
     std::array<uint8_t, 6> peer = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01};
 
     EXPECT_FALSE(ch.isDuplicateReliableRx(peer.data(), 1));
@@ -98,12 +96,9 @@ TEST(ReliableChannelBaseTest, rxDedupEvictsOldestSenderWhenFull) {
     // The RX dedup table holds MAX_RX_SENDERS (32) cursors; a 33rd sender evicts the
     // oldest, which re-seeds on its next packet at the cost of one re-dispatch.
     Resender resender(nullptr);
-    ProbeChannel ch(nullptr, &resender, PktType::kChainGameEvent,
-                    [](uint8_t, const uint8_t*) {});
+    ProbeChannel ch(nullptr, &resender, PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
 
-    auto sender = [](uint8_t i) {
-        return std::array<uint8_t, 6>{0x10, 0x20, 0x30, 0x40, 0x50, i};
-    };
+    auto sender = [](uint8_t i) { return std::array<uint8_t, 6>{0x10, 0x20, 0x30, 0x40, 0x50, i}; };
     const uint8_t seqId = 7;
 
     // Fill to the cap: each sender's first packet is fresh, not a duplicate.
@@ -136,8 +131,7 @@ TEST(ResenderTest, distinctSeqIdsToSameTargetCoexist) {
     uint8_t payload[4] = {0};
     const Resender::SendMode kStream = Resender::SendMode::KEEP_DISTINCT;
     for (uint8_t seq = 1; seq <= 3; ++seq) {
-        resender.send(target, PktType::kShootoutCommand, seq,
-                      payload, sizeof(payload), kStream);
+        resender.send(target, PktType::kShootoutCommand, seq, payload, sizeof(payload), kStream);
     }
     EXPECT_EQ(resender.pendingCount(PktType::kShootoutCommand), 3u);
 
@@ -146,8 +140,7 @@ TEST(ResenderTest, distinctSeqIdsToSameTargetCoexist) {
     EXPECT_EQ(resender.pendingCount(PktType::kShootoutCommand), 2u);
 
     // A genuine re-send of an existing seqId replaces rather than duplicates.
-    resender.send(target, PktType::kShootoutCommand, 1,
-                  payload, sizeof(payload), kStream);
+    resender.send(target, PktType::kShootoutCommand, 1, payload, sizeof(payload), kStream);
     EXPECT_EQ(resender.pendingCount(PktType::kShootoutCommand), 2u);
 
     // cancel() drops every remaining slot to the target on that channel.
@@ -216,7 +209,8 @@ struct BroadcastFixture {
     int frames = 0;
 
     /** Radio up; the fake clock drives retry rounds. */
-    BroadcastFixture() : resender(&wm) {
+    BroadcastFixture()
+        : resender(&wm) {
         SimpleTimer::setPlatformClock(&clock);
         setRadioUp(true);
     }
@@ -224,9 +218,7 @@ struct BroadcastFixture {
     ~BroadcastFixture() { SimpleTimer::setPlatformClock(nullptr); }
 
     /** A distinct member MAC; only the last byte varies. */
-    static std::array<uint8_t, 6> mac(uint8_t last) {
-        return {0x02, 0, 0, 0, 0, last};
-    }
+    static std::array<uint8_t, 6> mac(uint8_t last) { return {0x02, 0, 0, 0, 0, last}; }
     /** Runs the main loop for `ms`, one sync() every 20ms — fine enough that no
      *  100ms backoff window is skipped, not a claim about the device's loop period.
      *  Abandonment is wall-clock, so a case reads it by letting time pass
@@ -242,10 +234,10 @@ struct BroadcastFixture {
      *  nothing either way about a frame it accepted reaching the air. */
     void setRadioUp(bool up) {
         ON_CALL(comms, sendData(::testing::_, ::testing::_, ::testing::_, ::testing::_))
-            .WillByDefault([this, up](const uint8_t*, PktType, const uint8_t*, const size_t) {
-                frames++;
-                return up ? 1 : -1;
-            });
+        .WillByDefault([this, up](const uint8_t*, PktType, const uint8_t*, const size_t) {
+            frames++;
+            return up ? 1 : -1;
+        });
     }
 };
 }  // namespace
@@ -254,8 +246,7 @@ TEST(ResenderBroadcastTest, oneFramePerRoundNotOnePerMember) {
     // The reason the fan-out is broadcast at all. Four members owe an ack, and a
     // retransmit round must put ONE frame on the wire, not four.
     BroadcastFixture f;
-    std::vector<std::array<uint8_t, 6>> members = {
-        f.mac(1), f.mac(2), f.mac(3), f.mac(4)};
+    std::vector<std::array<uint8_t, 6>> members = {f.mac(1), f.mac(2), f.mac(3), f.mac(4)};
     uint8_t payload[8] = {0};
 
     f.resender.sendBroadcast(members, PktType::kShootoutCommand, 7, payload, sizeof(payload));
@@ -299,11 +290,11 @@ TEST(ResenderBroadcastTest, silentMemberAbandonsAloneAndNamesItself) {
 
     std::vector<std::array<uint8_t, 6>> abandoned;
     f.resender.setAbandonCallback(
-        [&abandoned](PktType, uint8_t, const uint8_t* target, const uint8_t*, size_t) {
-            std::array<uint8_t, 6> mac{};
-            memcpy(mac.data(), target, 6);
-            abandoned.push_back(mac);
-        });
+    [&abandoned](PktType, uint8_t, const uint8_t* target, const uint8_t*, size_t) {
+        std::array<uint8_t, 6> mac{};
+        memcpy(mac.data(), target, 6);
+        abandoned.push_back(mac);
+    });
 
     f.resender.sendBroadcast(members, PktType::kShootoutCommand, 3, payload, sizeof(payload));
     std::array<uint8_t, 6> acker = f.mac(1);
@@ -314,7 +305,7 @@ TEST(ResenderBroadcastTest, silentMemberAbandonsAloneAndNamesItself) {
 
     ASSERT_EQ(abandoned.size(), 1u);
     EXPECT_EQ(memcmp(abandoned[0].data(), f.mac(2).data(), 6), 0)
-        << "abandon must name the member that went silent, not the group";
+    << "abandon must name the member that went silent, not the group";
     EXPECT_EQ(f.resender.pendingCount(PktType::kShootoutCommand), 0u);
 }
 
@@ -329,7 +320,7 @@ TEST(ResenderBroadcastTest, theLadderStopsWellShortOfTheShiftBound) {
     f.setRadioUp(false);
     int abandons = 0;
     f.resender.setAbandonCallback(
-        [&abandons](PktType, uint8_t, const uint8_t*, const uint8_t*, size_t) { abandons++; });
+    [&abandons](PktType, uint8_t, const uint8_t*, const uint8_t*, size_t) { abandons++; });
 
     std::vector<std::array<uint8_t, 6>> members = {f.mac(1)};
     uint8_t payload[4] = {0};
@@ -352,8 +343,8 @@ TEST(ResenderBroadcastTest, refusedFrameIsOneAttemptForTheGroup) {
     // A round the radio refuses must be ONE attempt for the whole fan-out, not one
     // per recipient all failing in the same tick.
     BroadcastFixture f;
-    std::vector<std::array<uint8_t, 6>> recipients = {
-        f.mac(1), f.mac(2), f.mac(3), f.mac(4), f.mac(5)};
+    std::vector<std::array<uint8_t, 6>> recipients = {f.mac(1), f.mac(2), f.mac(3), f.mac(4),
+                                                      f.mac(5)};
     uint8_t payload[4] = {0};
 
     f.resender.sendBroadcast(recipients, PktType::kShootoutCommand, 5, payload, sizeof(payload));
@@ -374,14 +365,11 @@ TEST(ResenderBroadcastTest, aFrameTheSendPathNeverTookIsStillGivenUpOn) {
     BroadcastFixture f;
     int abandons = 0;
     f.resender.setAbandonCallback(
-        [&abandons](PktType, uint8_t, const uint8_t*, const uint8_t*, size_t) {
-            abandons++;
-        });
+    [&abandons](PktType, uint8_t, const uint8_t*, const uint8_t*, size_t) { abandons++; });
     std::vector<std::array<uint8_t, 6>> recipients = {f.mac(1), f.mac(2)};
 
     f.setRadioUp(false);
-    f.resender.sendBroadcast(recipients, PktType::kShootoutCommand, 8,
-                             payload, sizeof(payload));
+    f.resender.sendBroadcast(recipients, PktType::kShootoutCommand, 8, payload, sizeof(payload));
     f.runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
 
     EXPECT_EQ(abandons, 2) << "a frame nothing ever accepted stayed pending forever";

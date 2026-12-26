@@ -70,17 +70,13 @@ public:
      * The state the next mount enters at; unset (the default, relied on by
      * machines mounted outside an AppConfig) means the boot state.
      */
-    void setEntryState(StateId stateId) {
-        entryStateId = stateId;
-    }
+    void setEntryState(StateId stateId) { entryStateId = stateId; }
 
     /**
      * The states in registration order. Index 0 is the boot state; app
      * transitions name their target by state id, not by position here.
      */
-    const std::vector<State*>& getStateMap() const {
-        return stateMap;
-    }
+    const std::vector<State*>& getStateMap() const { return stateMap; }
 
     /**
      * Skip to a specific state by index, bypassing intermediate states.
@@ -103,9 +99,7 @@ public:
     virtual void populateStateMap() = 0;
 
     /** Stores the next transition selected by the current state. */
-    void checkStateTransitions() {
-        pendingTransition = currentState->checkTransitions();
-    };
+    void checkStateTransitions() { pendingTransition = currentState->checkTransitions(); };
 
     /**
      * Moves to the sibling state the pending edge names. Only valid when one is
@@ -190,8 +184,8 @@ private:
                 return state;
             }
         }
-        LOG_E("StateMachine", "app %d has no state %d; entering boot state",
-              getStateId(), entryStateId.id);
+        LOG_E("StateMachine", "app %d has no state %d; entering boot state", getStateId(),
+              entryStateId.id);
         return stateMap[0];
     }
 

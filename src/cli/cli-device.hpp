@@ -214,13 +214,10 @@ public:
         instance.playerProvider->setRegistrationPin(instance.deviceId.c_str());
 
         instance.symbolWirelessManager = new SymbolWirelessManager(
-            instance.pdn->getWirelessManager(),
-            instance.pdn->getRemoteDeviceCoordinator());
+        instance.pdn->getWirelessManager(), instance.pdn->getRemoteDeviceCoordinator());
 
-        instance.gameSession = new GameSession(
-            instance.player,
-            instance.pdn,
-            instance.symbolWirelessManager);
+        instance.gameSession =
+        new GameSession(instance.player, instance.pdn, instance.symbolWirelessManager);
 
         GameContext gameContext = instance.gameSession->getContext();
         instance.playerFetchApp =

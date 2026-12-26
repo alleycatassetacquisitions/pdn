@@ -94,8 +94,7 @@ struct ChainJoinPayload {
     uint8_t seqId;
 } __attribute__((packed));
 
-struct RoleAnnouncePayload
-{
+struct RoleAnnouncePayload {
     uint8_t challengerMac[6];
     uint8_t seqId;
 } __attribute__((packed));

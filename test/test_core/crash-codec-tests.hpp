@@ -11,20 +11,19 @@
 
 inline CrashRecord makeFullRecord() {
     CrashRecord rec{};
-    rec.crashNumber    = 3;
-    rec.timestamp      = 12500;
-    rec.resetReason    = 7;
+    rec.crashNumber = 3;
+    rec.timestamp = 12500;
+    rec.resetReason = 7;
     CoreDumpDetails& details = rec.coreDumpDetails.emplace();
     details.programCounter = 0x400D1A2C;
     details.exceptionCause = 28;
     strncpy(details.taskName, "loopTask", TASK_NAME_LENGTH - 1);
-    strncpy(rec.commitHash, "a1b2c3d4",  COMMIT_HASH_LENGTH - 1);
+    strncpy(rec.commitHash, "a1b2c3d4", COMMIT_HASH_LENGTH - 1);
     return rec;
 }
 
 inline alleycat_device_WriteDeviceLogRequest decodeBytes(const uint8_t* buf, size_t len) {
-    alleycat_device_WriteDeviceLogRequest msg =
-        alleycat_device_WriteDeviceLogRequest_init_zero;
+    alleycat_device_WriteDeviceLogRequest msg = alleycat_device_WriteDeviceLogRequest_init_zero;
     pb_istream_t stream = pb_istream_from_buffer(buf, len);
     pb_decode(&stream, alleycat_device_WriteDeviceLogRequest_fields, &msg);
     return msg;

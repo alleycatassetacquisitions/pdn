@@ -24,10 +24,11 @@ public:
         fakeClock->setTime(1000);
 
         wireRadioDefaults(device, localMac);
-        ON_CALL(*device.mockPeerComms,
-                setPacketHandler(testing::Eq(PktType::PDN_CONNECTION_CONTEXT), testing::_, testing::_))
-            .WillByDefault(testing::DoAll(testing::SaveArg<1>(&contextHandler),
-                                          testing::SaveArg<2>(&contextCtx)));
+        ON_CALL(
+        *device.mockPeerComms,
+        setPacketHandler(testing::Eq(PktType::PDN_CONNECTION_CONTEXT), testing::_, testing::_))
+        .WillByDefault(
+        testing::DoAll(testing::SaveArg<1>(&contextHandler), testing::SaveArg<2>(&contextCtx)));
 
         // Real jacks, so tests can drive topology through the production HELLO
         // path instead of calling the manager's handlers by hand. Idle unless a
@@ -46,8 +47,8 @@ public:
      */
     void deliverPdnContext(const uint8_t* peerMac) {
         if (contextHandler == nullptr) return;
-        std::vector<uint8_t> bytes = pdnContextBytes(/*chainRole=*/0, /*userId=*/4242,
-                                                     ++contextSeqId);
+        std::vector<uint8_t> bytes =
+        pdnContextBytes(/*chainRole=*/0, /*userId=*/4242, ++contextSeqId);
         contextHandler(peerMac, bytes.data(), bytes.size(), contextCtx);
     }
 
@@ -94,7 +95,8 @@ public:
         shootout->sync();
     }
 
-    /** Steps fakeClock and sync() in 20ms increments so no 100ms retry backoff window is skipped. */
+    /** Steps fakeClock and sync() in 20ms increments so no 100ms retry backoff window is skipped.
+     */
     void runLoopFor(unsigned long ms) {
         for (unsigned long elapsed = 0; elapsed < ms; elapsed += 20) {
             fakeClock->advance(20);
@@ -120,7 +122,8 @@ public:
         const uint8_t upstream[6] = {0x05, 0x00, 0x00, 0x00, 0x00, 0x00};
         const uint8_t defaultHead[6] = {0x06, 0x00, 0x00, 0x00, 0x00, 0x00};
         connectJackTo(outJack, downstream);
-        connectJackTo(inJack, upstream, head != nullptr ? head : defaultHead, HELLO_FLAG_RING_CLOSED);
+        connectJackTo(inJack, upstream, head != nullptr ? head : defaultHead,
+                      HELLO_FLAG_RING_CLOSED);
     }
 
     /** Rebinds `shootout` to `memberRdc` as a relayed ring child under `head`. */
@@ -229,20 +232,19 @@ inline void ringClosedAnnouncesRosterToMembers(ShootoutManagerTests* suite) {
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
     std::vector<std::array<uint8_t, 6>> members = {
-        {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}};
+    {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}};
     suite->shootout->setRingMembersForTest(members);
 
     std::vector<uint8_t> frame;
     std::array<uint8_t, 6> destination{};
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&frame, &destination](const uint8_t* dst, PktType, const uint8_t* data,
-                                   const size_t len) {
-                memcpy(destination.data(), dst, 6);
-                frame.assign(data, data + len);
-                return 1;
-            }));
+    .WillByDefault(testing::Invoke(
+    [&frame, &destination](const uint8_t* dst, PktType, const uint8_t* data, const size_t len) {
+        memcpy(destination.data(), dst, 6);
+        frame.assign(data, data + len);
+        return 1;
+    }));
 
     EXPECT_FALSE(suite->shootout->shouldEnterProposal());
 
@@ -274,13 +276,13 @@ inline void ringClosureFromCoordinatorAnnouncesRing(ShootoutManagerTests* suite)
     std::vector<uint8_t> frame;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&frame](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
-                if (len > 0 && data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) {
-                    frame.assign(data, data + len);
-                }
-                return 1;
-            }));
+    .WillByDefault(
+    testing::Invoke([&frame](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
+        if (len > 0 && data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) {
+            frame.assign(data, data + len);
+        }
+        return 1;
+    }));
 
     // Head a chain out of OUTPUT, then take our own MAC back on INPUT — the only
     // local evidence that a ring closed.
@@ -306,7 +308,7 @@ inline void ringClosedBroadcastPromotesOnlyItsOwnMembers(ShootoutManagerTests* s
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
 
     suite->joinRelayedRing();
     ASSERT_TRUE(suite->rdc.isInRing());
@@ -325,8 +327,8 @@ inline void ringClosedBroadcastPromotesOnlyItsOwnMembers(ShootoutManagerTests* s
     suite->shootout->startProposal();
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .Times(testing::AtLeast(1))
-        .WillRepeatedly(testing::Return(1));
+    .Times(testing::AtLeast(1))
+    .WillRepeatedly(testing::Return(1));
     suite->shootout->confirmLocal();
 }
 
@@ -346,7 +348,7 @@ inline void openRingRefusesProposalDespiteLatchedRoster(ShootoutManagerTests* su
     suite->shootout->onRingClosedReceived(coord.data(), {coord, me, other});
     ASSERT_TRUE(suite->shootout->shouldEnterProposal());
     ASSERT_EQ(suite->shootout->getRingMembers().size(), 3u)
-        << "the roster never arrived; nothing below would be testing anything";
+    << "the roster never arrived; nothing below would be testing anything";
 
     suite->loseTheRing();
     ASSERT_FALSE(suite->rdc.isInRing());
@@ -429,7 +431,7 @@ inline void onlyTheRingHeadDrawsTheBracket(ShootoutManagerTests* suite) {
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
     EXPECT_TRUE(suite->shootout->getBracket().empty())
-        << "a device that does not head the ring drew a bracket";
+    << "a device that does not head the ring drew a bracket";
 }
 
 inline void memberJoinsOnlyItsRingHeadsBracket(ShootoutManagerTests* suite) {
@@ -447,7 +449,7 @@ inline void memberJoinsOnlyItsRingHeadsBracket(ShootoutManagerTests* suite) {
 
     suite->shootout->onBracketReceived(other.data(), {other, me, head}, 1);
     EXPECT_TRUE(suite->shootout->getBracket().empty())
-        << "a member joined a bracket its ring head did not draw";
+    << "a member joined a bracket its ring head did not draw";
 
     suite->shootout->onBracketReceived(head.data(), {head, me, other}, 1);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
@@ -473,7 +475,7 @@ inline void headKeepsWaitingOnAMemberPrunedFromTheRoster(ShootoutManagerTests* s
     suite->shootout->sync();
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "a member pruned from the roster for a moment lost its seat in the bracket";
+    << "a member pruned from the roster for a moment lost its seat in the bracket";
 }
 
 inline void deviceThatComesToHeadTheRingDrawsTheBracket(ShootoutManagerTests* suite) {
@@ -494,7 +496,7 @@ inline void deviceThatComesToHeadTheRingDrawsTheBracket(ShootoutManagerTests* su
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     EXPECT_EQ(suite->shootout->getBracket().size(), 2u)
-        << "the device heading the ring never drew the bracket everyone waits on";
+    << "the device heading the ring never drew the bracket everyone waits on";
     EXPECT_EQ(suite->shootout->getCoordinatorMac(), me);
 }
 
@@ -503,7 +505,7 @@ inline void deviceWaitingOnABracketStillCountsConfirms(ShootoutManagerTests* sui
     std::array<uint8_t, 6> head = {0x06, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> late = {0x03, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
     suite->shootout->onRingClosedReceived(head.data(), {me, head});
@@ -516,14 +518,14 @@ inline void deviceWaitingOnABracketStillCountsConfirms(ShootoutManagerTests* sui
     suite->shootout->onConfirmReceived(late.data());
 
     EXPECT_TRUE(suite->shootout->hasConfirmed(late.data()))
-        << "a confirm reaching a device that may have to draw was dropped";
+    << "a confirm reaching a device that may have to draw was dropped";
 }
 
 inline void memberKeepsConfirmingUntilItHoldsABracket(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> head = {0x06, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
     suite->shootout->setRingMembersForTest({me, head});
@@ -535,8 +537,8 @@ inline void memberKeepsConfirmingUntilItHoldsABracket(ShootoutManagerTests* suit
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(testing::_, PktType::kShootoutCommand,
                          testing::Pointee(static_cast<uint8_t>(ShootoutCmd::CONFIRM)), testing::_))
-        .Times(testing::AtLeast(1))
-        .WillRepeatedly(testing::Return(1));
+    .Times(testing::AtLeast(1))
+    .WillRepeatedly(testing::Return(1));
 
     suite->fakeClock->advance(ShootoutManager::kConfirmRebroadcastMs + 1);
     suite->shootout->sync();
@@ -547,7 +549,7 @@ inline void memberTakesItsHeadsRosterDuringTheProposal(ShootoutManagerTests* sui
     std::array<uint8_t, 6> head = {0x06, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
     suite->shootout->onRingClosedReceived(head.data(), {me});
@@ -556,11 +558,11 @@ inline void memberTakesItsHeadsRosterDuringTheProposal(ShootoutManagerTests* sui
 
     suite->shootout->onRingClosedReceived(other.data(), {me, other});
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 1u)
-        << "a member took its roster from a device that is not its head";
+    << "a member took its roster from a device that is not its head";
 
     suite->shootout->onRingClosedReceived(head.data(), {me, head, other});
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 3u)
-        << "a member kept a roster its head's rebroadcast replaces";
+    << "a member kept a roster its head's rebroadcast replaces";
 }
 
 inline void followerReacksItsCoordinatorsBracketRetransmit(ShootoutManagerTests* suite) {
@@ -568,7 +570,7 @@ inline void followerReacksItsCoordinatorsBracketRetransmit(ShootoutManagerTests*
     std::array<uint8_t, 6> coord = {0x06, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
 
     suite->joinRelayedRing(coord.data());
     suite->shootout->setRingMembersForTest({coord, me, other});
@@ -579,8 +581,8 @@ inline void followerReacksItsCoordinatorsBracketRetransmit(ShootoutManagerTests*
 
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(testing::_, PktType::kShootoutCommandAck, testing::_, testing::_))
-        .Times(1)
-        .WillOnce(testing::Return(1));
+    .Times(1)
+    .WillOnce(testing::Return(1));
 
     suite->shootout->onBracketReceived(coord.data(), {me, coord, other}, 1);
 
@@ -590,16 +592,15 @@ inline void followerReacksItsCoordinatorsBracketRetransmit(ShootoutManagerTests*
 
 inline void abortedRingReclaimsWhileStillCabled(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     int ringClosedSends = 0;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&ringClosedSends](const uint8_t*, PktType, const uint8_t* data, const size_t) {
-                if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) ringClosedSends++;
-                return 1;
-            }));
+    .WillByDefault(
+    testing::Invoke([&ringClosedSends](const uint8_t*, PktType, const uint8_t* data, const size_t) {
+        if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) ringClosedSends++;
+        return 1;
+    }));
 
     FakeRingRemoteDeviceCoordinator ringRdc;
     ringRdc.chainMembers = {{0x02, 0, 0, 0, 0, 0}};
@@ -630,18 +631,17 @@ inline void laggingRosterDoesNotRunSoloTournament(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> peer = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     std::vector<uint8_t> lastRingClosed;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&lastRingClosed](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
-                if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) {
-                    lastRingClosed.assign(data, data + len);
-                }
-                return 1;
-            }));
+    .WillByDefault(testing::Invoke(
+    [&lastRingClosed](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
+        if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) {
+            lastRingClosed.assign(data, data + len);
+        }
+        return 1;
+    }));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me});
@@ -671,17 +671,16 @@ inline void ringClosedReannouncesWhileMembersUnconfirmed(ShootoutManagerTests* s
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> peer = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     int ringClosedFrames = 0;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&ringClosedFrames](const uint8_t*, PktType, const uint8_t* data, const size_t) {
-                if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) ringClosedFrames++;
-                return 1;
-            }));
+    .WillByDefault(testing::Invoke(
+    [&ringClosedFrames](const uint8_t*, PktType, const uint8_t* data, const size_t) {
+        if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) ringClosedFrames++;
+        return 1;
+    }));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me, peer});
@@ -710,17 +709,20 @@ inline void bracketSizeAndByeMatchMemberCount(ShootoutManagerTests* suite) {
     auto runFor = [&](uint8_t memberCount, bool expectBye) {
         uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
         ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-            .WillByDefault(testing::Return(selfMac));
-        ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-            .WillByDefault(testing::Return(1));
+        .WillByDefault(testing::Return(selfMac));
+        ON_CALL(*suite->device.mockPeerComms,
+                sendData(testing::_, testing::_, testing::_, testing::_))
+        .WillByDefault(testing::Return(1));
         std::vector<std::array<uint8_t, 6>> members;
-        for (uint8_t i = 1; i <= memberCount; i++) members.push_back({i, 0, 0, 0, 0, 0});
+        for (uint8_t i = 1; i <= memberCount; i++)
+            members.push_back({i, 0, 0, 0, 0, 0});
         suite->shootout->setRingMembersForTest(members);
         suite->shootout->resetToIdle();
         suite->shootout->onRingClosed();
         suite->shootout->startProposal();
         suite->shootout->confirmLocal();
-        for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+        for (auto& m : members)
+            suite->shootout->onConfirmReceived(m.data());
         std::vector<std::array<uint8_t, 6>> bracket = suite->shootout->getBracket();
         EXPECT_EQ(bracket.size(), memberCount);
         EXPECT_EQ(suite->shootout->hasBye(), expectBye);
@@ -732,8 +734,7 @@ inline void bracketSizeAndByeMatchMemberCount(ShootoutManagerTests* suite) {
 
 inline void receivingAllConfirmsAdvancesToBracketReveal(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     std::array<uint8_t, 6> m1 = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> m2 = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> m3 = {0x03, 0, 0, 0, 0, 0};
@@ -750,11 +751,9 @@ inline void receivingAllConfirmsAdvancesToBracketReveal(ShootoutManagerTests* su
 
 inline void coordinatorBroadcastsBracketOnAdvance(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     std::vector<std::array<uint8_t, 6>> members = {
-        {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}
-    };
+    {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}};
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest(members);
 
@@ -763,18 +762,19 @@ inline void coordinatorBroadcastsBracketOnAdvance(ShootoutManagerTests* suite) {
     std::vector<std::array<uint8_t, 6>> destinations;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&destinations](const uint8_t* dst, PktType, const uint8_t*, const size_t) {
-                std::array<uint8_t, 6> mac{};
-                memcpy(mac.data(), dst, 6);
-                destinations.push_back(mac);
-                return 1;
-            }));
+    .WillByDefault(
+    testing::Invoke([&destinations](const uint8_t* dst, PktType, const uint8_t*, const size_t) {
+        std::array<uint8_t, 6> mac{};
+        memcpy(mac.data(), dst, 6);
+        destinations.push_back(mac);
+        return 1;
+    }));
 
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
     destinations.clear();  // drop the claim's own RING_CLOSED frame
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data());
     suite->shootout->confirmLocal();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()), 2u);
@@ -784,19 +784,17 @@ inline void coordinatorBroadcastsBracketOnAdvance(ShootoutManagerTests* suite) {
 
 inline void bracketAckClearsPendingForThatPeer(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
     std::vector<std::array<uint8_t, 6>> members = {
-        {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}
-    };
+    {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}};
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest(members);
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data());
     suite->shootout->confirmLocal();
     uint8_t seqId = suite->shootout->getLastBracketSeqId();
     EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()), 2u);
@@ -808,19 +806,16 @@ inline void bracketAckClearsPendingForThatPeer(ShootoutManagerTests* suite) {
 
 inline void bracketRetriesThreeTimesThenAborts(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
-    std::vector<std::array<uint8_t, 6>> members = {
-        {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}
-    };
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
+    std::vector<std::array<uint8_t, 6>> members = {{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}};
     suite->shootout->setRingMembersForTest(members);
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data());
     suite->shootout->confirmLocal();
     for (int i = 0; i < 60; i++) {
         suite->fakeClock->advance(100);
@@ -831,14 +826,11 @@ inline void bracketRetriesThreeTimesThenAborts(ShootoutManagerTests* suite) {
 
 inline void matchStartWaitsOutTheBracketRevealWindow(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
     std::vector<std::array<uint8_t, 6>> members = {
-        {0x01,0,0,0,0,0}, {0x02,0,0,0,0,0}, {0x03,0,0,0,0,0}, {0x04,0,0,0,0,0}
-    };
+    {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}, {0x04, 0, 0, 0, 0, 0}};
     // The RDC has to agree the ring is closed: this case runs the loop for long
     // enough that a ring only the manager believes in reads as one that broke.
     suite->closeRingOnJacks();
@@ -846,7 +838,8 @@ inline void matchStartWaitsOutTheBracketRevealWindow(ShootoutManagerTests* suite
 
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data());
     suite->shootout->confirmLocal();
 
     std::vector<std::array<uint8_t, 6>> bracket = suite->shootout->getBracket();
@@ -874,15 +867,16 @@ inline void matchStartWaitsOutTheBracketRevealWindow(ShootoutManagerTests* suite
         if (memcmp(m.data(), selfMac, 6) == 0) continue;
         suite->shootout->onCommandAckReceived(m.data(), bracketSeq);
     }
-    for (int tick = 0; tick < 400 &&
-                       suite->shootout->getPhase() != ShootoutManager::Phase::MATCH_IN_PROGRESS;
+    for (int tick = 0;
+         tick < 400 && suite->shootout->getPhase() != ShootoutManager::Phase::MATCH_IN_PROGRESS;
          ++tick) {
         suite->fakeClock->advance(20);
         suite->shootout->sync();
     }
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
     EXPECT_EQ(suite->shootout->getCurrentMatchIndex(), 0);
-    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair = suite->shootout->getCurrentMatchPair();
+    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair =
+    suite->shootout->getCurrentMatchPair();
     EXPECT_EQ(pair.first, bracket[0]);
     EXPECT_EQ(pair.second, bracket[1]);
 }
@@ -893,14 +887,12 @@ inline void nonCoordinatorReceivingMatchStartIdentifiesRole(ShootoutManagerTests
     // same fixture: first names self (in match), second names two peers
     // (spectator after the next match starts).
     uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x02, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({me, coord, other});
@@ -926,11 +918,10 @@ inline void winnerBroadcastsMatchResultAndAdvancesLocally(ShootoutManagerTests* 
     uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, opMac});
     suite->shootout->startProposal();
@@ -949,17 +940,16 @@ inline void winnerBroadcastsMatchResultAndAdvancesLocally(ShootoutManagerTests* 
 inline void matchResultReceivedAdvancesLocalBracket(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x04, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> aMac  = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> bMac  = {0x03, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    std::array<uint8_t, 6> aMac = {0x02, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> bMac = {0x03, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x04, 0, 0, 0, 0, 0};
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, aMac, bMac, me});
     suite->shootout->startProposal();
-    for (auto& m : std::vector<std::array<uint8_t,6>>{coord, aMac, bMac, me}) {
+    for (auto& m : std::vector<std::array<uint8_t, 6>>{coord, aMac, bMac, me}) {
         suite->shootout->onConfirmReceived(m.data());
     }
     suite->shootout->onBracketReceived(coord.data(), {aMac, bMac, coord, me}, 1);
@@ -1103,11 +1093,9 @@ inline void eachMatchGetsItsOwnResultRetry(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> fourth = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other, fourth});
@@ -1121,7 +1109,7 @@ inline void eachMatchGetsItsOwnResultRetry(ShootoutManagerTests* suite) {
     const uint8_t firstSeq = suite->shootout->getLastMatchResultSeqId();
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     ASSERT_NE(suite->shootout->getLastMatchResultSeqId(), firstSeq)
-        << "first match was not recovered at all";
+    << "first match was not recovered at all";
 
     // A later match on the same device. Its attempt must not have been spent.
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), fourth.data(), 1, 3);
@@ -1130,10 +1118,10 @@ inline void eachMatchGetsItsOwnResultRetry(ShootoutManagerTests* suite) {
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
 
     EXPECT_NE(suite->shootout->getLastMatchResultSeqId(), secondSeq)
-        << "the second match this device won got no retry; the latch was a "
-           "device-wide latch, not one per match";
+    << "the second match this device won got no retry; the latch was a "
+       "device-wide latch, not one per match";
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a single lost ack on a later match ended the whole tournament";
+    << "a single lost ack on a later match ended the whole tournament";
 }
 
 // A result for an older match must not pull this device out of the one it is
@@ -1145,11 +1133,9 @@ inline void staleResultDoesNotEndTheCurrentMatch(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> fourth = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other, fourth});
@@ -1166,9 +1152,9 @@ inline void staleResultDoesNotEndTheCurrentMatch(ShootoutManagerTests* suite) {
     suite->shootout->onMatchResultReceived(coord.data(), other.data(), 0, 9, coord.data());
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS)
-        << "a late result for an older match ended the match this device is fighting";
+    << "a late result for an older match ended the match this device is fighting";
     EXPECT_TRUE(suite->shootout->isEliminated(other.data()))
-        << "the elimination itself should still be recorded";
+    << "the elimination itself should still be recorded";
 }
 
 inline void coordinatorMissingOurResultIsRecoveredBySender(ShootoutManagerTests* suite) {
@@ -1181,12 +1167,10 @@ inline void coordinatorMissingOurResultIsRecoveredBySender(ShootoutManagerTests*
     std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other});
@@ -1209,26 +1193,25 @@ inline void coordinatorMissingOurResultIsRecoveredBySender(ShootoutManagerTests*
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
 
     EXPECT_NE(suite->shootout->getLastMatchResultSeqId(), firstSeq)
-        << "the coordinator never took our result and nothing re-sent it";
+    << "the coordinator never took our result and nothing re-sent it";
 }
 
 inline void matchStartRetriesToSilentMemberThenAborts(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     int matchStartFrames = 0;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&matchStartFrames](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
-                if (len > 0 && data[0] == static_cast<uint8_t>(ShootoutCmd::MATCH_START)) {
-                    matchStartFrames++;
-                }
-                return 1;
-            }));
+    .WillByDefault(testing::Invoke(
+    [&matchStartFrames](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
+        if (len > 0 && data[0] == static_cast<uint8_t>(ShootoutCmd::MATCH_START)) {
+            matchStartFrames++;
+        }
+        return 1;
+    }));
 
     suite->driveToFirstMatch({me, opMac});
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
@@ -1254,22 +1237,20 @@ inline void resetCancelsInFlightFanOuts(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     int abortFrames = 0;
     int tournamentFrames = 0;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&abortFrames, &tournamentFrames](const uint8_t*, PktType,
-                                              const uint8_t* data, const size_t len) {
-                if (len > 0 && data[0] == static_cast<uint8_t>(ShootoutCmd::ABORT))
-                    abortFrames++;
-                else
-                    tournamentFrames++;
-                return 1;
-            }));
+    .WillByDefault(testing::Invoke([&abortFrames, &tournamentFrames](
+                                   const uint8_t*, PktType, const uint8_t* data, const size_t len) {
+        if (len > 0 && data[0] == static_cast<uint8_t>(ShootoutCmd::ABORT))
+            abortFrames++;
+        else
+            tournamentFrames++;
+        return 1;
+    }));
 
     suite->driveToFirstMatch({me, opMac});
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
@@ -1285,9 +1266,9 @@ inline void resetCancelsInFlightFanOuts(ShootoutManagerTests* suite) {
     const int abortAtAbort = abortFrames;
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     EXPECT_EQ(tournamentFrames, tournamentAtAbort)
-        << "a cancelled tournament fan-out kept transmitting";
+    << "a cancelled tournament fan-out kept transmitting";
     EXPECT_GT(abortFrames, abortAtAbort)
-        << "the ABORT was not retried, so a member that missed it stays in the tournament";
+    << "the ABORT was not retried, so a member that missed it stays in the tournament";
 }
 
 // A teardown zeroes the current pair, and the spectator repaints whenever the
@@ -1295,18 +1276,16 @@ inline void resetCancelsInFlightFanOuts(ShootoutManagerTests* suite) {
 // for the tick between the abort and the transition off this state.
 inline void spectatorDoesNotRepaintATornDownMatch(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
     // drawCenteredText chains off these, so a default-constructed nullptr return
     // dereferences on the first draw.
     MockDisplay* display = suite->device.mockDisplay;
     ON_CALL(*display, invalidateScreen()).WillByDefault(testing::Return(display));
     ON_CALL(*display, setGlyphMode(testing::_)).WillByDefault(testing::Return(display));
     ON_CALL(*display, drawText(testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(display));
+    .WillByDefault(testing::Return(display));
     ON_CALL(*display, getWidth()).WillByDefault(testing::Return(128));
     ON_CALL(*display, getTextWidth(testing::_)).WillByDefault(testing::Return(40));
 
@@ -1332,11 +1311,9 @@ inline void ackIsMatchedBySeqIdAlone(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->shootout->setRingMembersForTest({me, opMac});
     suite->closeRingOnJacks();
@@ -1348,8 +1325,7 @@ inline void ackIsMatchedBySeqIdAlone(ShootoutManagerTests* suite) {
     ASSERT_EQ(suite->shootout->getPendingAckCount(bracketSeq), 1u);
 
     // A seqId naming no live frame matches nothing and disturbs nothing.
-    suite->shootout->onCommandAckReceived(opMac.data(),
-                                          static_cast<uint8_t>(bracketSeq + 7));
+    suite->shootout->onCommandAckReceived(opMac.data(), static_cast<uint8_t>(bracketSeq + 7));
     EXPECT_EQ(suite->shootout->getPendingAckCount(bracketSeq), 1u);
 
     // The seqId that names it clears it.
@@ -1367,11 +1343,9 @@ inline void reAnnouncedMatchIsNotReplayedOnceFinished(ShootoutManagerTests* suit
     std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other});
@@ -1394,9 +1368,9 @@ inline void reAnnouncedMatchIsNotReplayedOnceFinished(ShootoutManagerTests* suit
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 9);
 
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS)
-        << "dragged back into a match it had already won";
+    << "dragged back into a match it had already won";
     EXPECT_TRUE(suite->shootout->isEliminated(other.data()))
-        << "the beaten opponent was put back in the running";
+    << "the beaten opponent was put back in the running";
 }
 
 // A tournament that reached its winner is finished, not stuck. A fan-out from
@@ -1406,11 +1380,9 @@ inline void abortDoesNotTearDownAFinishedTournament(ShootoutManagerTests* suite)
     uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me});
@@ -1422,9 +1394,9 @@ inline void abortDoesNotTearDownAFinishedTournament(ShootoutManagerTests* suite)
     suite->shootout->abortTournament();
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED)
-        << "a finished tournament was aborted";
+    << "a finished tournament was aborted";
     EXPECT_EQ(memcmp(suite->shootout->getTournamentWinner().data(), me.data(), 6), 0)
-        << "the winner was lost";
+    << "the winner was lost";
 }
 
 // A fan-out outlives the match it announced: it keeps retrying a silent recipient
@@ -1438,19 +1410,17 @@ inline void abandonedMatchStartIsJudgedAgainstItsOwnMatch(ShootoutManagerTests* 
     std::array<uint8_t, 6> b = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> c = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> d = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({me, b, c, d});
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> first =
-        suite->shootout->getCurrentMatchPair();
+    suite->shootout->getCurrentMatchPair();
     ASSERT_NE(memcmp(first.first.data(), me.data(), 6), 0)
-        << "coordinator unexpectedly in match 0 — shuffle seed drifted";
+    << "coordinator unexpectedly in match 0 — shuffle seed drifted";
 
     // Only the two fighting match 0 answer. The others are spectators for it.
     const uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
@@ -1460,8 +1430,7 @@ inline void abandonedMatchStartIsJudgedAgainstItsOwnMatch(ShootoutManagerTests* 
 
     // Match 0 finishes and the bracket moves on while that fan-out is still live.
     suite->shootout->onMatchResultReceived(first.first.data(), first.second.data(), 0,
-                                           static_cast<uint8_t>(msSeq + 1),
-                                           first.first.data());
+                                           static_cast<uint8_t>(msSeq + 1), first.first.data());
 
     // Match 1 starts and everybody answers for it, so the only frame still owed
     // anything is match 0's — the stale one.
@@ -1477,7 +1446,7 @@ inline void abandonedMatchStartIsJudgedAgainstItsOwnMatch(ShootoutManagerTests* 
     // likely fighting match 1.
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a stale fan-out was judged against the match running now";
+    << "a stale fan-out was judged against the match running now";
 }
 
 // A spectator is not fighting this match, so its silence on MATCH_START must not
@@ -1489,35 +1458,32 @@ inline void silentSpectatorDoesNotAbortMatchStart(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> b = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> c = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> d = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({me, b, c, d});
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
     // Both fighters ack; the members not in this match stay silent.
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair =
-        suite->shootout->getCurrentMatchPair();
+    suite->shootout->getCurrentMatchPair();
     uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
     suite->shootout->onCommandAckReceived(pair.first.data(), msSeq);
     suite->shootout->onCommandAckReceived(pair.second.data(), msSeq);
 
     suite->runLoopFor(Resender::RETRANSMIT_SPAN_MS + 100);
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a spectator's silence ended a match it was not fighting";
+    << "a spectator's silence ended a match it was not fighting";
 }
 
 inline void finalMatchResultTriggersTournamentEnd(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};  // coord
-    std::array<uint8_t, 6> me    = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
     suite->shootout->setRingMembersForTest({me, opMac});
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
@@ -1536,7 +1502,7 @@ inline void finalMatchResultTriggersTournamentEnd(ShootoutManagerTests* suite) {
     // finds no more pairs on its next tick and broadcasts TOURNAMENT_END.
     suite->shootout->reportLocalWin();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BETWEEN_MATCHES)
-        << "the round advanced from inside the call that reported the win";
+    << "the round advanced from inside the call that reported the win";
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
     EXPECT_EQ(memcmp(suite->shootout->getTournamentWinner().data(), me.data(), 6), 0);
@@ -1546,12 +1512,11 @@ inline void startProposalClearsAllPriorTournamentState(ShootoutManagerTests* sui
     // Run tournament 1 to ENDED, then call startProposal again and verify
     // that no state from tournament 1 leaks into tournament 2.
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    .WillByDefault(testing::Return(1));
 
     // Tournament 1
     suite->shootout->setRingMembersForTest({me, opMac});
@@ -1585,11 +1550,10 @@ inline void startProposalClearsAllPriorTournamentState(ShootoutManagerTests* sui
 
 inline void confirmRecordsPeerName(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     suite->shootout->setRingMembersForTest({
-        {0x01, 0, 0, 0, 0, 0},
-        {0x02, 0, 0, 0, 0, 0},
+    {0x01, 0, 0, 0, 0, 0},
+    {0x02, 0, 0, 0, 0, 0},
     });
     suite->shootout->startProposal();
     uint8_t peerMac[6] = {0x02, 0, 0, 0, 0, 0};
@@ -1606,20 +1570,19 @@ inline void duplicateMatchResultDoesNotDoubleAdvance(ShootoutManagerTests* suite
     // twice. Both must land on one elimination: counting the loser twice
     // advances the round early and collapses a 4-member bracket to 3.
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};  // coord
-    std::array<uint8_t, 6> me  = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> b   = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> c   = {0x03, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> d   = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> b = {0x02, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> c = {0x03, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> d = {0x04, 0, 0, 0, 0, 0};
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
     suite->shootout->setRingMembersForTest({me, b, c, d});
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : {me, b, c, d}) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : {me, b, c, d})
+        suite->shootout->onConfirmReceived(m.data());
     uint8_t bSeq = suite->shootout->getLastBracketSeqId();
     for (auto& m : {b, c, d})
         suite->shootout->onCommandAckReceived(m.data(), bSeq);
@@ -1637,16 +1600,17 @@ inline void duplicateMatchResultDoesNotDoubleAdvance(ShootoutManagerTests* suite
     // shuffles {01,02,03,04} to {04,03,01,02}, so match 0 = {04,03}. Guard
     // against silent seed drift — if this fires, fix the MACs above so match
     // 0 excludes the coordinator rather than masking the regression.
-    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair = suite->shootout->getCurrentMatchPair();
+    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> pair =
+    suite->shootout->getCurrentMatchPair();
     ASSERT_NE(memcmp(pair.first.data(), me.data(), 6), 0)
-        << "coordinator unexpectedly in match 0 — shuffle seed drifted";
+    << "coordinator unexpectedly in match 0 — shuffle seed drifted";
     ASSERT_NE(memcmp(pair.second.data(), me.data(), 6), 0)
-        << "coordinator unexpectedly in match 0 — shuffle seed drifted";
+    << "coordinator unexpectedly in match 0 — shuffle seed drifted";
 
     // Whichever two devices are in match 0 — deliver MATCH_RESULT for them
     // TWICE (same winner + loser). Simulates ESP-NOW duplicate delivery.
     const uint8_t* winner = pair.first.data();
-    const uint8_t* loser  = pair.second.data();
+    const uint8_t* loser = pair.second.data();
     suite->shootout->onMatchResultReceived(winner, loser, 0, /*seqId=*/7, winner);
     suite->shootout->sync();
     suite->shootout->onMatchResultReceived(winner, loser, 0, /*seqId=*/7, winner);
@@ -1661,23 +1625,21 @@ inline void duplicateMatchResultDoesNotDoubleAdvance(ShootoutManagerTests* suite
 
 inline void tournamentEndRetriesUntilAcked(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     // Count sendData invocations so we can observe that sync() re-sends
     // TOURNAMENT_END when the pending-ack timer expires. Regression guard:
     // if sendTournamentEndToPeers is called once and never retried, the second
     // send count below stays equal to the first and this test fails.
     std::atomic<int> sendCount{0};
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&sendCount](const uint8_t*, PktType, const uint8_t*, const size_t) {
-                sendCount.fetch_add(1);
-                return 1;
-            }));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(
+    testing::Invoke([&sendCount](const uint8_t*, PktType, const uint8_t*, const size_t) {
+        sendCount.fetch_add(1);
+        return 1;
+    }));
 
     suite->shootout->setRingMembersForTest({me, opMac});
     suite->closeRingOnJacks();
@@ -1694,7 +1656,8 @@ inline void tournamentEndRetriesUntilAcked(ShootoutManagerTests* suite) {
     suite->shootout->reportLocalWin();
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
-    ASSERT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()), 1u);
+    ASSERT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()),
+              1u);
 
     // Snapshot send count immediately after the initial TOURNAMENT_END
     // broadcast — anything further must come from the retry path.
@@ -1705,12 +1668,14 @@ inline void tournamentEndRetriesUntilAcked(ShootoutManagerTests* suite) {
     suite->fakeClock->advance(200);
     suite->shootout->sync();
     EXPECT_GT(sendCount.load(), sendCountAfterInitialBroadcast);
-    EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()), 1u);
+    EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()),
+              1u);
 
     // Correct ack clears the pending entry.
     uint8_t teSeq = suite->shootout->getLastTournamentEndSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), teSeq);
-    EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()), 0u);
+    EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastTournamentEndSeqId()),
+              0u);
 }
 
 inline void matchResultRetriesUntilAcked(ShootoutManagerTests* suite) {
@@ -1719,20 +1684,18 @@ inline void matchResultRetriesUntilAcked(ShootoutManagerTests* suite) {
     // Without retry, a single dropped packet would strand a peer whose state
     // never advances.
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> spec  = {0x03, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    std::array<uint8_t, 6> spec = {0x03, 0, 0, 0, 0, 0};
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     std::atomic<int> sendCount{0};
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&sendCount](const uint8_t*, PktType, const uint8_t*, const size_t) {
-                sendCount.fetch_add(1);
-                return 1;
-            }));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(
+    testing::Invoke([&sendCount](const uint8_t*, PktType, const uint8_t*, const size_t) {
+        sendCount.fetch_add(1);
+        return 1;
+    }));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me, opMac, spec});
@@ -1772,14 +1735,12 @@ inline void matchResultRetriesUntilAcked(ShootoutManagerTests* suite) {
 inline void shootoutLeavesStandingRoleAlone(ShootoutManagerTests* suite) {
     // The draw slot a bracket match assigns belongs to that match, never to the Player.
     uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me    = {0x05, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> me = {0x05, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};  // < self -> bounty slot
     std::array<uint8_t, 6> third = {0x07, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-        sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     MockStorage storage;
     MatchManager matchManager(nullptr);
@@ -1798,9 +1759,9 @@ inline void shootoutLeavesStandingRoleAlone(ShootoutManagerTests* suite) {
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
     EXPECT_FALSE(matchManager.isLocalHunter())
-        << "the match's draw slot did not come from MAC ordering";
+    << "the match's draw slot did not come from MAC ordering";
     EXPECT_TRUE(suite->player.isHunter())
-        << "the tournament overwrote the standing role with a per-match slot";
+    << "the tournament overwrote the standing role with a per-match slot";
 
     // And it stays put across the match boundary, where a restore would land.
     suite->shootout->onMatchResultReceived(opMac.data(), me.data(), 0, 3, opMac.data());
@@ -1823,11 +1784,9 @@ inline void anAbortRetiresTheMatchTheTournamentPrimed(ShootoutManagerTests* suit
     std::array<uint8_t, 6> me = {0x05, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> third = {0x07, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     MockStorage storage;
     MatchManager matchManager(nullptr);
@@ -1849,7 +1808,7 @@ inline void anAbortRetiresTheMatchTheTournamentPrimed(ShootoutManagerTests* suit
     EXPECT_FALSE(matchManager.isMatchReady())
     << "Idle mounts a phantom match from the abandoned match";
     EXPECT_FALSE(matchManager.getCurrentMatch().has_value())
-        << "the next tournament cannot prime a match over the abandoned one";
+    << "the next tournament cannot prime a match over the abandoned one";
 
     suite->shootout->setMatchManager(nullptr);
 }
@@ -1859,8 +1818,7 @@ inline void anAbortRetiresTheMatchTheTournamentPrimed(ShootoutManagerTests* suit
 inline void aTournamentResetLeavesACableMatchAlone(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
     uint8_t opponent[6] = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     MockStorage storage;
     MatchManager matchManager(nullptr);
@@ -1874,7 +1832,7 @@ inline void aTournamentResetLeavesACableMatchAlone(ShootoutManagerTests* suite) 
     suite->shootout->resetToIdle();
 
     EXPECT_TRUE(matchManager.getCurrentMatch().has_value())
-        << "a tournament ending took the cable handshake's match with it";
+    << "a tournament ending took the cable handshake's match with it";
 
     matchManager.clearCurrentMatch();
     suite->shootout->setMatchManager(nullptr);
@@ -1891,11 +1849,9 @@ inline void endingSurvivesTheTerminalScreenExit(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({me, opMac});
     const uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
@@ -1911,8 +1867,8 @@ inline void endingSurvivesTheTerminalScreenExit(ShootoutManagerTests* suite) {
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::IDLE);
     EXPECT_GT(suite->shootout->getPendingAckCount(endSeq), 0u)
-        << "leaving the standings screen cancelled the TOURNAMENT_END still owed "
-           "to a member that never acked it";
+    << "leaving the standings screen cancelled the TOURNAMENT_END still owed "
+       "to a member that never acked it";
 }
 
 // The ending has to outlive every reset between it and its last retransmit: here
@@ -1921,11 +1877,9 @@ inline void theEndingOutlivesAReProposal(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({me, opMac});
     const uint8_t msSeq = suite->shootout->getLastMatchStartSeqId();
@@ -1940,7 +1894,7 @@ inline void theEndingOutlivesAReProposal(ShootoutManagerTests* suite) {
     suite->shootout->startProposal();  // the next proposal's reset
 
     EXPECT_GT(suite->shootout->getPendingAckCount(endSeq), 0u)
-        << "re-proposing cancelled the ending still owed to a member that never acked";
+    << "re-proposing cancelled the ending still owed to a member that never acked";
 }
 
 // Same rule for the abort half, where the screen does have a dwell timer — so
@@ -1949,35 +1903,32 @@ inline void anAbortSurvivesTheAbortedScreenExit(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     // Read the ABORT's seqId off the frame rather than through an accessor: it is
     // on the wire, and byte 1 is where every recipient reads it too.
     int abortSeq = -1;
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&abortSeq](const uint8_t*, PktType type, const uint8_t* data, const size_t len) {
-                if (type == PktType::kShootoutCommand && len >= 2 &&
-                    data[0] == static_cast<uint8_t>(ShootoutCmd::ABORT)) {
-                    abortSeq = data[1];
-                }
-                return 1;
-            }));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Invoke(
+    [&abortSeq](const uint8_t*, PktType type, const uint8_t* data, const size_t len) {
+        if (type == PktType::kShootoutCommand && len >= 2 &&
+            data[0] == static_cast<uint8_t>(ShootoutCmd::ABORT)) {
+            abortSeq = data[1];
+        }
+        return 1;
+    }));
 
     suite->driveToFirstMatch({me, opMac});
     suite->shootout->abortTournament();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED);
     ASSERT_GE(abortSeq, 0);
-    const size_t owed =
-        suite->shootout->getPendingAckCount(static_cast<uint8_t>(abortSeq));
+    const size_t owed = suite->shootout->getPendingAckCount(static_cast<uint8_t>(abortSeq));
     ASSERT_GT(owed, 0u);
 
     // What ShootoutAborted::onStateDismounted does when its display timer expires.
     suite->shootout->resetToIdle();
 
     EXPECT_EQ(suite->shootout->getPendingAckCount(static_cast<uint8_t>(abortSeq)), owed)
-        << "leaving the ABORTED screen cancelled the ABORT it was displaying";
+    << "leaving the ABORTED screen cancelled the ABORT it was displaying";
 }
 
 // A match resolving on the same tick as an abort must not walk the phase back.
@@ -1988,11 +1939,9 @@ inline void aLocalWinDoesNotWalkBackAnAbortedTournament(ShootoutManagerTests* su
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> opMac = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({me, opMac});
     suite->shootout->abortTournament();
@@ -2001,7 +1950,7 @@ inline void aLocalWinDoesNotWalkBackAnAbortedTournament(ShootoutManagerTests* su
     suite->shootout->reportLocalWin();
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a match resolving after the abort reopened the tournament";
+    << "a match resolving after the abort reopened the tournament";
 }
 
 // A ring that cannot field two players has nothing to draw a bracket from, and
@@ -2012,11 +1961,9 @@ inline void aLocalWinDoesNotWalkBackAnAbortedTournament(ShootoutManagerTests* su
 inline void aRingTooSmallToPlayGivesUpOnTheProposal(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me});
@@ -2024,7 +1971,7 @@ inline void aRingTooSmallToPlayGivesUpOnTheProposal(ShootoutManagerTests* suite)
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "a lone confirm should not start anything on its own";
+    << "a lone confirm should not start anything on its own";
 
     // Arms the window. heldFor is level-triggered and production samples it every
     // tick, so a test that advances the clock before the first sample would be
@@ -2035,12 +1982,12 @@ inline void aRingTooSmallToPlayGivesUpOnTheProposal(ShootoutManagerTests* suite)
     suite->fakeClock->advance(ShootoutManager::SHORT_ROSTER_TIMEOUT_MS - 500);
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "gave up on the proposal before the roster had stopped filling";
+    << "gave up on the proposal before the roster had stopped filling";
 
     suite->fakeClock->advance(1000);
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a ring of one waited on a confirm tally that can never complete";
+    << "a ring of one waited on a confirm tally that can never complete";
 }
 
 // The deadline must not punish a roster that was merely slow. Announces are still
@@ -2051,11 +1998,9 @@ inline void aRosterThatFillsInsideTheWindowStillRuns(ShootoutManagerTests* suite
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me});
@@ -2073,18 +2018,16 @@ inline void aRosterThatFillsInsideTheWindowStillRuns(ShootoutManagerTests* suite
     suite->shootout->sync();
 
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a roster that filled before the deadline was still given up on";
+    << "a roster that filled before the deadline was still given up on";
 }
 
 inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x05, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({me, coord});
@@ -2099,22 +2042,19 @@ inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) 
     suite->shootout->onBracketReceived(coord.data(), {me, coord}, 1);
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a retransmitted bracket pulled an aborted device back into the tournament";
+    << "a retransmitted bracket pulled an aborted device back into the tournament";
 }
 
 // The short-roster window is only sampled while the phase is PROPOSAL, so a
 // tournament that leaves that phase mid-window must not carry a part-aged timer
 // into the next one — DebouncedCondition is level-triggered and its timer keeps
 // running against the wall clock whether or not anyone is looking.
-inline void aStaleShortRosterWindowDoesNotAbortTheNextProposal(
-    ShootoutManagerTests* suite) {
+inline void aStaleShortRosterWindowDoesNotAbortTheNextProposal(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me});
@@ -2136,13 +2076,13 @@ inline void aStaleShortRosterWindowDoesNotAbortTheNextProposal(
     suite->shootout->sync();
 
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a window armed by the previous proposal fired on the first tick of this one";
+    << "a window armed by the previous proposal fired on the first tick of this one";
 
     // The fresh window still works; it just has to be waited out.
     suite->fakeClock->advance(ShootoutManager::SHORT_ROSTER_TIMEOUT_MS + 1);
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "resetting the window disarmed it for good";
+    << "resetting the window disarmed it for good";
 }
 
 // A player still mounted in a match when TOURNAMENT_END lands resolves its own match and
@@ -2153,11 +2093,9 @@ inline void aLateResultDoesNotReopenACrownedTournament(ShootoutManagerTests* sui
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me, other});
@@ -2169,7 +2107,7 @@ inline void aLateResultDoesNotReopenACrownedTournament(ShootoutManagerTests* sui
 
     suite->shootout->onMatchResultReceived(other.data(), me.data(), 0, 3, other.data());
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED)
-        << "a late result reopened a tournament that had already crowned a winner";
+    << "a late result reopened a tournament that had already crowned a winner";
 }
 
 // A bracket with nobody left cannot name a winner. A TOURNAMENT_END naming the
@@ -2178,33 +2116,30 @@ inline void aLateResultDoesNotReopenACrownedTournament(ShootoutManagerTests* sui
 // is a stale result: one tagged with an index that is no longer current is
 // recorded without ending the match, so it can take a finalist out while the
 // survivor scan is still gated.
-inline void tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody(
-    ShootoutManagerTests* suite) {
+inline void tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};  // coord
     std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> b = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> c = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> d = {0x04, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({me, b, c, d});
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> round1a =
-        suite->shootout->getCurrentMatchPair();
-    suite->shootout->onMatchResultReceived(round1a.first.data(), round1a.second.data(),
-                                           0, 20, round1a.first.data());
+    suite->shootout->getCurrentMatchPair();
+    suite->shootout->onMatchResultReceived(round1a.first.data(), round1a.second.data(), 0, 20,
+                                           round1a.first.data());
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getCurrentMatchIndex(), 1);
 
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> round1b =
-        suite->shootout->getCurrentMatchPair();
-    suite->shootout->onMatchResultReceived(round1b.second.data(), round1b.first.data(),
-                                           1, 21, round1b.second.data());
+    suite->shootout->getCurrentMatchPair();
+    suite->shootout->onMatchResultReceived(round1b.second.data(), round1b.first.data(), 1, 21,
+                                           round1b.second.data());
     suite->shootout->sync();
     ASSERT_EQ(suite->shootout->getCurrentMatchIndex(), 2)
     << "the round never advanced to the final";
@@ -2222,10 +2157,10 @@ inline void tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody(
     suite->shootout->sync();
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a tournament with no survivor did not end with a reason";
+    << "a tournament with no survivor did not end with a reason";
     std::array<uint8_t, 6> noWinner{};
     EXPECT_EQ(memcmp(suite->shootout->getTournamentWinner().data(), noWinner.data(), 6), 0)
-        << "an all-zero winner was published as a result";
+    << "an all-zero winner was published as a result";
 }
 
 // The sender, not the payload, decides whether a frame is ours. A neighbouring
@@ -2238,11 +2173,9 @@ inline void frameFromANonCoordinatorIsRefused(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> alienCoord = {0xA1, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other});
@@ -2259,15 +2192,15 @@ inline void frameFromANonCoordinatorIsRefused(ShootoutManagerTests* suite) {
     // table on devices we will never speak to again.
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(testing::_, PktType::kShootoutCommandAck, testing::_, testing::_))
-        .Times(0);
+    .Times(0);
 
     suite->shootout->onMatchStartReceived(alienCoord.data(), me.data(), other.data(), 0, 2);
     EXPECT_EQ(suite->shootout->getCurrentMatchIndex(), -1)
-        << "a MATCH_START from a device that is not our coordinator started a match";
+    << "a MATCH_START from a device that is not our coordinator started a match";
 
     suite->shootout->onTournamentEndReceived(alienCoord.data(), me.data(), 3);
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED)
-        << "a TOURNAMENT_END from a device that is not our coordinator ended ours";
+    << "a TOURNAMENT_END from a device that is not our coordinator ended ours";
 }
 
 // Admission is the sender's, not the payload's. A frame from our coordinator is
@@ -2279,11 +2212,9 @@ inline void admittedFrameWithBadContentIsStillAcked(ShootoutManagerTests* suite)
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> stranger = {0xA1, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other});
@@ -2299,7 +2230,7 @@ inline void admittedFrameWithBadContentIsStillAcked(ShootoutManagerTests* suite)
 
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), stranger.data(), 0, 2);
     EXPECT_EQ(suite->shootout->getCurrentMatchIndex(), -1)
-        << "a pair naming a device outside the bracket started a match";
+    << "a pair naming a device outside the bracket started a match";
 
     // A result is only admitted once match play has begun, so start a real one.
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 5);
@@ -2307,20 +2238,19 @@ inline void admittedFrameWithBadContentIsStillAcked(ShootoutManagerTests* suite)
 
     suite->shootout->onMatchResultReceived(stranger.data(), other.data(), 0, 3, coord.data());
     EXPECT_FALSE(suite->shootout->isEliminated(other.data()))
-        << "a result naming a device outside the bracket eliminated somebody";
+    << "a result naming a device outside the bracket eliminated somebody";
 
     suite->shootout->onTournamentEndReceived(coord.data(), stranger.data(), 4);
     EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED)
-        << "a winner outside the bracket ended the tournament";
+    << "a winner outside the bracket ended the tournament";
 }
 
 // A cable nudge flickers the ring open for a tick or two. The abort guard is
 // level triggered, so a break has to persist for RING_BREAK_DEBOUNCE_MS before it
 // counts for anything.
 inline void transientRingBreakDoesNotAbortATournament(ShootoutManagerTests* suite) {
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}});
@@ -2331,7 +2261,7 @@ inline void transientRingBreakDoesNotAbortATournament(ShootoutManagerTests* suit
     suite->openRingOnJacks();
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "one tick off the ring ended a tournament";
+    << "one tick off the ring ended a tournament";
 
     // Still broken, still inside the window. A literal rather than a fraction of
     // RING_BREAK_DEBOUNCE_MS: derived from the constant, this leg scales with it
@@ -2339,7 +2269,7 @@ inline void transientRingBreakDoesNotAbortATournament(ShootoutManagerTests* suit
     suite->fakeClock->advance(250);
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "the guard fired before its window was up";
+    << "the guard fired before its window was up";
 
     // Healed inside the window: the guard has to forget what it saw, not carry a
     // part-spent window into the next break.
@@ -2349,15 +2279,14 @@ inline void transientRingBreakDoesNotAbortATournament(ShootoutManagerTests* suit
     suite->fakeClock->advance(2000);
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "a healed break still aborted once its original window elapsed";
+    << "a healed break still aborted once its original window elapsed";
 }
 
 // A settled break must abort even for a player mid-match, who is inside the match
 // app with no shootout state mounted to notice.
 inline void settledRingBreakAbortsALiveTournament(ShootoutManagerTests* suite) {
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->driveToFirstMatch({{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}});
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
@@ -2367,7 +2296,7 @@ inline void settledRingBreakAbortsALiveTournament(ShootoutManagerTests* suite) {
     suite->fakeClock->advance(2000);
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a tournament outlived the ring it ran on";
+    << "a tournament outlived the ring it ran on";
 }
 
 // ABORT rides the Resender, so a receiver owes it an answer — otherwise the
@@ -2378,9 +2307,8 @@ inline void abortIsAckedByItsRecipient(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->shootout->setRingMembersForTest({coord, me});
     suite->shootout->startProposal();
@@ -2389,8 +2317,8 @@ inline void abortIsAckedByItsRecipient(ShootoutManagerTests* suite) {
 
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(testing::_, PktType::kShootoutCommandAck, testing::_, testing::_))
-        .Times(1)
-        .WillRepeatedly(testing::Return(1));
+    .Times(1)
+    .WillRepeatedly(testing::Return(1));
 
     suite->shootout->onAbortReceived(coord.data(), 7);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED);
@@ -2408,9 +2336,8 @@ inline void aFreshTournamentGetsAFullGraceWindow(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     // Idle, off any ring, for far longer than the window.
     ASSERT_FALSE(suite->rdc.isInRing());
@@ -2427,7 +2354,7 @@ inline void aFreshTournamentGetsAFullGraceWindow(ShootoutManagerTests* suite) {
     ASSERT_FALSE(suite->rdc.isInRing());
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "a tournament died on a window that expired before it existed";
+    << "a tournament died on a window that expired before it existed";
 }
 
 // The ESP-NOW peer table holds 20 entries, so a unicast fan-out cannot address a
@@ -2448,13 +2375,13 @@ inline void bracketFanOutIsOneFrameBeyondPeerTable(ShootoutManagerTests* suite) 
     std::vector<std::array<uint8_t, 6>> destinations;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&destinations](const uint8_t* dst, PktType, const uint8_t*, const size_t) {
-                std::array<uint8_t, 6> mac{};
-                memcpy(mac.data(), dst, 6);
-                destinations.push_back(mac);
-                return 1;
-            }));
+    .WillByDefault(
+    testing::Invoke([&destinations](const uint8_t* dst, PktType, const uint8_t*, const size_t) {
+        std::array<uint8_t, 6> mac{};
+        memcpy(mac.data(), dst, 6);
+        destinations.push_back(mac);
+        return 1;
+    }));
 
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
@@ -2465,7 +2392,8 @@ inline void bracketFanOutIsOneFrameBeyondPeerTable(ShootoutManagerTests* suite) 
 
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     EXPECT_EQ(suite->shootout->getBracket().size(), RING_SIZE);
-    EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()), RING_SIZE - 1);
+    EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()),
+              RING_SIZE - 1);
     ASSERT_EQ(destinations.size(), 1u);
     EXPECT_EQ(memcmp(destinations[0].data(), MockDevice::BROADCAST_MAC, 6), 0);
 }
@@ -2474,14 +2402,12 @@ inline void bracketFanOutIsOneFrameBeyondPeerTable(ShootoutManagerTests* suite) 
 // each: per-peer retries would spend a peer-table slot per member.
 inline void bracketRetryIsOneFramePerRound(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
+    ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
     std::vector<std::array<uint8_t, 6>> members = {
-        {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}, {0x04, 0, 0, 0, 0, 0}};
+    {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}, {0x04, 0, 0, 0, 0, 0}};
     suite->shootout->setRingMembersForTest(members);
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
@@ -2493,11 +2419,10 @@ inline void bracketRetryIsOneFramePerRound(ShootoutManagerTests* suite) {
     int sends = 0;
     ON_CALL(*suite->device.mockPeerComms,
             sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&sends](const uint8_t*, PktType, const uint8_t*, const size_t) {
-                sends++;
-                return 1;
-            }));
+    .WillByDefault(testing::Invoke([&sends](const uint8_t*, PktType, const uint8_t*, const size_t) {
+        sends++;
+        return 1;
+    }));
 
     // First backoff is Resender::backoffMs(0) = 100ms and every pending entry was
     // armed together, so one round covers all three.
@@ -2514,22 +2439,18 @@ inline void foreignBracketIsNeitherAdoptedNorAcked(ShootoutManagerTests* suite) 
     uint8_t selfMac[6] = {0x0A, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
     suite->shootout->setRingMembersForTest({{0x0A, 0, 0, 0, 0, 0}, {0x0B, 0, 0, 0, 0, 0}});
     suite->shootout->startProposal();
 
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(testing::_, PktType::kShootoutCommandAck, testing::_, testing::_))
-        .Times(0);
+    .Times(0);
 
     std::array<uint8_t, 6> alienCoord = {0x01, 0, 0, 0, 0, 0};
-    suite->shootout->onBracketReceived(alienCoord.data(),
-                                       {alienCoord,
-                                        {0x02, 0, 0, 0, 0, 0},
-                                        {0x03, 0, 0, 0, 0, 0}},
-                                       1);
+    suite->shootout->onBracketReceived(
+    alienCoord.data(), {alienCoord, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}}, 1);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
     EXPECT_TRUE(suite->shootout->getBracket().empty());
 }
@@ -2546,9 +2467,8 @@ inline void strayRingCommandsLeaveTournamentUntouched(ShootoutManagerTests* suit
     std::array<uint8_t, 6> alienB = {0xA2, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
+    ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other});
@@ -2634,7 +2554,7 @@ inline void abortRuleReachesEveryStateThatDeclaresIt(ShootoutManagerTests* suite
         ASSERT_NE(source, nullptr) << "state " << edge.first << " missing";
         ASSERT_LT(edge.second, source->getTransitions().size());
         EXPECT_FALSE(source->getTransitions()[edge.second]->isConditionMet())
-            << "state " << edge.first << " wants Aborted with no tournament running";
+        << "state " << edge.first << " wants Aborted with no tournament running";
     }
 
     suite->shootout->setRingMembersForTest({{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}});
@@ -2644,7 +2564,7 @@ inline void abortRuleReachesEveryStateThatDeclaresIt(ShootoutManagerTests* suite
 
     for (const std::pair<int, size_t>& edge : abortEdges) {
         EXPECT_TRUE(byId[edge.first]->getTransitions()[edge.second]->isConditionMet())
-            << "state " << edge.first << " ignores the abort";
+        << "state " << edge.first << " ignores the abort";
     }
 }
 

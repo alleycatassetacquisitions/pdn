@@ -12,11 +12,9 @@ constexpr const char* RELIABLE_TRANSPORT_TAG = "ReliableTransport";
 ReliableTransport::ReliableTransport(WirelessManager* wm)
     : wirelessManager(wm)
     , resender(wm) {
-    resender.setAbandonCallback(
-        [this](PktType type, uint8_t seqId, const uint8_t* targetMac,
-               const uint8_t*, size_t) {
-            onResenderAbandon(type, seqId, targetMac);
-        });
+    resender.setAbandonCallback([this](PktType type, uint8_t seqId, const uint8_t* targetMac,
+                                       const uint8_t*,
+                                       size_t) { onResenderAbandon(type, seqId, targetMac); });
 }
 
 ReliableTransport::~ReliableTransport() {
@@ -27,27 +25,23 @@ ReliableTransport::~ReliableTransport() {
     registry.clear();
 }
 
-void ReliableTransport::onSendResult(PktType type, const uint8_t* toMac,
-                                     const uint8_t* data, size_t len,
-                                     bool success) {
+void ReliableTransport::onSendResult(PktType type, const uint8_t* toMac, const uint8_t* data,
+                                     size_t len, bool success) {
     std::map<PktType, ReliableChannelBase*>::iterator it = registry.find(type);
     if (it == registry.end()) return;
     it->second->onSendResult(toMac, data, len, success);
 }
 
-bool ReliableTransport::deliverIncoming(PktType type, const uint8_t* fromMac,
-                                        const uint8_t* data, size_t len) {
+bool ReliableTransport::deliverIncoming(PktType type, const uint8_t* fromMac, const uint8_t* data,
+                                        size_t len) {
     std::map<PktType, ReliableChannelBase*>::iterator it = registry.find(type);
     if (it == registry.end()) return false;
     return it->second->deliverBytes(fromMac, data, len);
 }
 
-void ReliableTransport::sync() {
-    resender.sync();
-}
+void ReliableTransport::sync() { resender.sync(); }
 
-void ReliableTransport::onResenderAbandon(PktType type, uint8_t seqId,
-                                          const uint8_t* targetMac) {
+void ReliableTransport::onResenderAbandon(PktType type, uint8_t seqId, const uint8_t* targetMac) {
     std::map<PktType, ReliableChannelBase*>::iterator it = registry.find(type);
     if (it == registry.end()) return;
     it->second->onResenderAbandon(seqId, targetMac);

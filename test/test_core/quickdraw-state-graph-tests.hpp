@@ -188,12 +188,11 @@ inline void quickdrawAppsRegisterStatesInDeclaredOrder() {
     QuickdrawAppsForTest apps;
 
     const std::vector<int>& expected =
-        quickdraw_state_graph_expectations::GAMEPLAY_REGISTRATION_ORDER;
+    quickdraw_state_graph_expectations::GAMEPLAY_REGISTRATION_ORDER;
     std::vector<State*> actual = apps.gameplayStates();
     ASSERT_EQ(actual.size(), expected.size());
     for (size_t i = 0; i < expected.size(); ++i) {
-        EXPECT_EQ(actual[i]->getStateId(), expected[i])
-            << "registration slot " << i << " changed";
+        EXPECT_EQ(actual[i]->getStateId(), expected[i]) << "registration slot " << i << " changed";
     }
 
     EXPECT_EQ(apps.hub->getStateMap()[0]->getStateId(), AWAKEN_SEQUENCE);
@@ -219,13 +218,13 @@ inline void quickdrawAppEdgesMatchPreSplitGraph() {
 
         const std::vector<StateTransition*>& actual = source->getTransitions();
         ASSERT_EQ(actual.size(), expected.second.size())
-            << "state " << expected.first << " transition count changed";
+        << "state " << expected.first << " transition count changed";
         for (size_t i = 0; i < expected.second.size(); ++i) {
             State* target = apps.resolveTarget(actual[i]);
             ASSERT_NE(target, nullptr)
-                << "state " << expected.first << " edge " << i << " resolves nowhere";
+            << "state " << expected.first << " edge " << i << " resolves nowhere";
             EXPECT_EQ(target->getStateId(), expected.second[i])
-                << "state " << expected.first << " edge " << i << " retargeted";
+            << "state " << expected.first << " edge " << i << " retargeted";
         }
         totalEdges += expected.second.size();
     }
@@ -251,11 +250,11 @@ inline void quickdrawCrossAppEdgesAreAppTransitions() {
 
         const StateTransition* edge = source->getTransitions()[position];
         EXPECT_EQ(edge->getNextState(), nullptr)
-            << "state " << sourceId << " edge " << position << " is no longer a hand-off";
+        << "state " << sourceId << " edge " << position << " is no longer a hand-off";
         EXPECT_EQ(edge->getTargetAppId().id, expected.second.first)
-            << "state " << sourceId << " edge " << position << " changed target app";
+        << "state " << sourceId << " edge " << position << " changed target app";
         EXPECT_EQ(edge->getEntryStateId().id, expected.second.second)
-            << "state " << sourceId << " edge " << position << " changed entry state";
+        << "state " << sourceId << " edge " << position << " changed entry state";
     }
 
     // No edge outside the table above is a hand-off: an intra-app edge that
@@ -263,10 +262,9 @@ inline void quickdrawCrossAppEdgesAreAppTransitions() {
     for (const std::pair<const int, State*>& entry : byId) {
         const std::vector<size_t>& appEdges = expectedAppEdgesBySource[entry.first];
         for (size_t i = 0; i < entry.second->getTransitions().size(); ++i) {
-            bool expectedApp =
-                std::find(appEdges.begin(), appEdges.end(), i) != appEdges.end();
+            bool expectedApp = std::find(appEdges.begin(), appEdges.end(), i) != appEdges.end();
             EXPECT_EQ(entry.second->getTransitions()[i]->getNextState() == nullptr, expectedApp)
-                << "state " << entry.first << " edge " << i << " changed kind";
+            << "state " << entry.first << " edge " << i << " changed kind";
         }
     }
 }

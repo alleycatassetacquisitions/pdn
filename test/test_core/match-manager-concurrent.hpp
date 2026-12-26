@@ -12,7 +12,8 @@
 #include "device-mock.hpp"
 #include "utility-tests.hpp"
 
-// receivePacket() enqueues while exec() drains on the caller's thread so MatchManager is single-threaded under TSan.
+// receivePacket() enqueues while exec() drains on the caller's thread so MatchManager is
+// single-threaded under TSan.
 inline void matchManagerConcurrentDriverVsReader() {
     FakePlatformClock clock;
     clock.setTime(1000);

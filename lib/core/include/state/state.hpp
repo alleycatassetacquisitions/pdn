@@ -36,8 +36,7 @@ public:
     StateTransition(std::function<bool()> condition, StateId targetAppId, StateId entryStateId)
         : condition(std::move(condition))
         , targetAppId(targetAppId)
-        , entryStateId(entryStateId) {
-    }
+        , entryStateId(entryStateId) {}
 
     // Method to check if the transition condition is met
     bool isConditionMet() const {
@@ -53,17 +52,13 @@ public:
      * The app this edge hands off to; id < 0 when the edge stays inside the
      * machine, in which case getNextState() carries the target instead.
      */
-    StateId getTargetAppId() const {
-        return targetAppId;
-    };
+    StateId getTargetAppId() const { return targetAppId; };
 
     /**
      * The state in the target app the hand-off lands on, or an unset id for its
      * boot state. Meaningless on an intra-machine edge.
      */
-    StateId getEntryStateId() const {
-        return entryStateId;
-    };
+    StateId getEntryStateId() const { return entryStateId; };
 
     std::function<bool()> condition; // Function pointer that returns true based on the global state
     State* nextState = nullptr;      // Pointer to the next state, null on an app transition

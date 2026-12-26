@@ -22,8 +22,6 @@ void ShootoutEliminated::onStateLoop(PDN* pdn) {
     if (phase == ShootoutManager::Phase::ENDED) shouldGoToFinalStandings = true;
 }
 
-void ShootoutEliminated::onStateDismounted(PDN* pdn) {
-    shouldGoToFinalStandings = false;
-}
+void ShootoutEliminated::onStateDismounted(PDN* pdn) { shouldGoToFinalStandings = false; }
 
 bool ShootoutEliminated::transitionToFinalStandings() const { return shouldGoToFinalStandings; }

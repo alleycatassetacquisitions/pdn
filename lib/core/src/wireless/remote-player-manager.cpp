@@ -106,7 +106,8 @@ int RemotePlayerManager::ProcessPlayerInfoPkt(const uint8_t* srcMacAddr, const u
         char safeId[IdGenerator::UUID_BUFFER_SIZE];
         IdGenerator::copyId(safeId, pkt->id);
 
-        LOG_D("RPM", "Discovered player %s Allegiance: %u IsHunter: %u\n", safeId, pkt->allegiance, pkt->hunter);
+        LOG_D("RPM", "Discovered player %s Allegiance: %u IsHunter: %u\n", safeId, pkt->allegiance,
+              pkt->hunter);
 
         remotePlayers.emplace_back(srcMacAddr, safeId, static_cast<Allegiance>(pkt->allegiance),
                                    pkt->hunter, SimpleTimer::getPlatformClock()->milliseconds(),

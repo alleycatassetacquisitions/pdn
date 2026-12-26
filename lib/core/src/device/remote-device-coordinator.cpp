@@ -54,7 +54,8 @@ RemoteDeviceCoordinator::~RemoteDeviceCoordinator() {
     delete transport;
 }
 
-void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* serial, Device* device) {
+void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* serial,
+                                         Device* device) {
     serialManager = serial;
     wirelessManager = radio;
     if (device != nullptr) {
@@ -69,39 +70,35 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // it only if that kind is the one its cable HELLO declared. RDC forwards the
     // profile bytes opaquely, reading only FdnProfile::utcUnixMs for the clock.
     transport = new ReliableTransport(wirelessManager);
-    pdnContextChannel = transport->channel<PdnConnectionContext>(
-        PktType::PDN_CONNECTION_CONTEXT);
+    pdnContextChannel = transport->channel<PdnConnectionContext>(PktType::PDN_CONNECTION_CONTEXT);
     if (pdnContextChannel != nullptr) {
         pdnContextChannel->onReceive(
-            [this](const uint8_t* fromMac, const PdnConnectionContext& ctx) {
-                onContextReceived(fromMac, DeviceType::PDN, ctx.chainRole, ctx.player.userId,
-                                  reinterpret_cast<const uint8_t*>(&ctx.player),
-                                  sizeof(ctx.player));
-            });
+        [this](const uint8_t* fromMac, const PdnConnectionContext& ctx) {
+            onContextReceived(fromMac, DeviceType::PDN, ctx.chainRole, ctx.player.userId,
+                              reinterpret_cast<const uint8_t*>(&ctx.player), sizeof(ctx.player));
+        });
     }
-    fdnContextChannel = transport->channel<FdnConnectionContext>(
-        PktType::kFdnConnectionContext);
+    fdnContextChannel = transport->channel<FdnConnectionContext>(PktType::kFdnConnectionContext);
     if (fdnContextChannel != nullptr) {
         fdnContextChannel->onReceive(
-            [this](const uint8_t* fromMac, const FdnConnectionContext& ctx) {
-                // An FDN carries no player id, so its jack reports none.
-                onContextReceived(fromMac, DeviceType::FDN, ctx.chainRole, PEER_USER_ID_NONE,
-                                  reinterpret_cast<const uint8_t*>(&ctx.fdn),
-                                  sizeof(ctx.fdn));
-            });
+        [this](const uint8_t* fromMac, const FdnConnectionContext& ctx) {
+            // An FDN carries no player id, so its jack reports none.
+            onContextReceived(fromMac, DeviceType::FDN, ctx.chainRole, PEER_USER_ID_NONE,
+                              reinterpret_cast<const uint8_t*>(&ctx.fdn), sizeof(ctx.fdn));
+        });
     }
 
     // Head-roster channels. Abandons are no-ops: an unreachable head means
     // the member simply stays unconfirmed (or the roster edit is lost) until the
     // chain state changes and re-triggers the send — the accepted residual of the
     // no-ack design.
-    connectionAnnounceChannel = transport->channel<ConnectionAnnouncePayload>(
-        PktType::CONNECTION_ANNOUNCE);
+    connectionAnnounceChannel =
+    transport->channel<ConnectionAnnouncePayload>(PktType::CONNECTION_ANNOUNCE);
     if (connectionAnnounceChannel != nullptr) {
         connectionAnnounceChannel->onReceive(
-            [this](const uint8_t* fromMac, const ConnectionAnnouncePayload& announce) {
-                onConnectionAnnounce(fromMac, announce);
-            });
+        [this](const uint8_t* fromMac, const ConnectionAnnouncePayload& announce) {
+            onConnectionAnnounce(fromMac, announce);
+        });
         // confirmed rises only for the latest announce (seqId) delivered to the head still
         // held. It means the head's radio took it, not that the roster admitted it (see
         // MAX_CHAIN_MEMBERS).
@@ -119,12 +116,12 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // demoted device routinely forwards two children's reports to the same head
     // in one tick; per-target supersede would erase the first one's retry slot.
     disconnectReportChannel = transport->channel<DisconnectReportPayload>(
-        PktType::DISCONNECT_REPORT, {}, Resender::SendMode::KEEP_DISTINCT);
+    PktType::DISCONNECT_REPORT, {}, Resender::SendMode::KEEP_DISTINCT);
     if (disconnectReportChannel != nullptr) {
         disconnectReportChannel->onReceive(
-            [this](const uint8_t* fromMac, const DisconnectReportPayload& report) {
-                onDisconnectReport(fromMac, report);
-            });
+        [this](const uint8_t* fromMac, const DisconnectReportPayload& report) {
+            onDisconnectReport(fromMac, report);
+        });
         // Only the newest report is tracked for the head-change re-send; an
         // older report's late delivery must not clear the newer pending one.
         disconnectReportChannel->setOnDelivered([this](uint8_t seqId, const uint8_t*) {
@@ -132,13 +129,12 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
             clearPendingReport();
         });
     }
-    headTransferChannel = transport->channel<HeadTransferPayload>(
-        PktType::HEAD_TRANSFER);
+    headTransferChannel = transport->channel<HeadTransferPayload>(PktType::HEAD_TRANSFER);
     if (headTransferChannel != nullptr) {
         headTransferChannel->onReceive(
-            [this](const uint8_t* fromMac, const HeadTransferPayload& transfer) {
-                onHeadTransfer(fromMac, transfer);
-            });
+        [this](const uint8_t* fromMac, const HeadTransferPayload& transfer) {
+            onHeadTransfer(fromMac, transfer);
+        });
     }
 
     // Last: the jacks start carrying HELLO only once every channel a link event
@@ -162,10 +158,10 @@ void RemoteDeviceCoordinator::sync(Device* device) {
 
 size_t RemoteDeviceCoordinator::jackIndex(SerialIdentifier jack) const {
     switch (jack) {
-        case SerialIdentifier::INPUT_JACK:           return 0;
-        case SerialIdentifier::OUTPUT_JACK:          return 1;
+        case SerialIdentifier::INPUT_JACK: return 0;
+        case SerialIdentifier::OUTPUT_JACK: return 1;
         case SerialIdentifier::INPUT_JACK_SECONDARY: return 2;
-        default:                                     return 1;
+        default: return 1;
     }
 }
 
@@ -246,11 +242,10 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
         if (hw == nullptr) continue;
         JackHelloLink& link = helloByJack[jackIndex(jack)];
         link.parser.setHelloFrameHandler(
-            [this, jack](const HelloPayload& hello) { onHelloReceived(jack, hello); });
+        [this, jack](const HelloPayload& hello) { onHelloReceived(jack, hello); });
         // exec() runs on the main loop, so the parser is fed single-threaded.
-        hw->setByteCallback([this, jack](uint8_t b) {
-            helloByJack[jackIndex(jack)].parser.feed(&b, 1);
-        });
+        hw->setByteCallback(
+        [this, jack](uint8_t b) { helloByJack[jackIndex(jack)].parser.feed(&b, 1); });
 
         HelloLinkContext context;
         context.jack = jack;
@@ -582,9 +577,9 @@ RemoteDeviceCoordinator::getHelloLinkState(SerialIdentifier jack) const {
     const HelloLinkMachine* machine = helloByJack[jackIndex(jack)].machine;
     if (machine == nullptr) return HelloLinkState::IDLE;
     switch (machine->currentStateId()) {
-        case HELLO_LINK_CONNECTED:  return HelloLinkState::CONNECTED;
+        case HELLO_LINK_CONNECTED: return HelloLinkState::CONNECTED;
         case HELLO_LINK_CONNECTING: return HelloLinkState::CONNECTING;
-        default:                    return HelloLinkState::IDLE;
+        default: return HelloLinkState::IDLE;
     }
 }
 
@@ -648,10 +643,9 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
     // an election — the head's MAC flows down the chain unchallenged; MACs are
     // compared only to break the latched-head conflict below.
     const uint8_t* peerEffectiveHead =
-        MacToUInt64(hello.headMac) != 0 ? hello.headMac : hello.source;
+    MacToUInt64(hello.headMac) != 0 ? hello.headMac : hello.source;
 
-    const bool peerHeadIsSelf =
-        memcmp(peerEffectiveHead, selfMac.data(), 6) == 0;
+    const bool peerHeadIsSelf = memcmp(peerEffectiveHead, selfMac.data(), 6) == 0;
 
     // A latched ring hears its own seeded head return on INPUT every cycle; that
     // return IS the evidence the ring still closes through us, so stamp it.
@@ -808,8 +802,7 @@ void RemoteDeviceCoordinator::maybeAnnounceToHead() {
     if (MacToUInt64(chainHeadMac.data()) == 0) return;
     // The announce names the upstream neighbour, which is known because a head is
     // only ever held while that link is Connected (adoptUpstreamHead).
-    const HelloLinkMachine* upstream =
-        helloByJack[jackIndex(SerialIdentifier::INPUT_JACK)].machine;
+    const HelloLinkMachine* upstream = helloByJack[jackIndex(SerialIdentifier::INPUT_JACK)].machine;
     if (upstream == nullptr) return;
     ConnectionAnnouncePayload announce{};
     memcpy(announce.upstreamMac, upstream->peer().data(), 6);
@@ -836,8 +829,7 @@ void RemoteDeviceCoordinator::reportDownstreamLoss(const uint8_t* lostMac) {
     sendDisconnectReport(chainHeadMac.data(), lostMac);
 }
 
-void RemoteDeviceCoordinator::sendDisconnectReport(const uint8_t* headMac,
-                                                   const uint8_t* lostMac) {
+void RemoteDeviceCoordinator::sendDisconnectReport(const uint8_t* headMac, const uint8_t* lostMac) {
     if (disconnectReportChannel == nullptr) return;
     DisconnectReportPayload report{};
     memcpy(report.disconnectedMac, lostMac, 6);
@@ -922,8 +914,9 @@ void RemoteDeviceCoordinator::onConnectionAnnounce(const uint8_t* fromMac,
         // its HELLO confirmed bit reads 1 while it is absent from this roster
         // (see MAX_CHAIN_MEMBERS). Loud because the cap sits past any real chain
         // — reaching it means the roster is being fed by something else.
-        LOG_E("RDC", "chain roster full (%u); dropping announce from %s, which "
-                     "will still read as confirmed",
+        LOG_E("RDC",
+              "chain roster full (%u); dropping announce from %s, which "
+              "will still read as confirmed",
               MAX_CHAIN_MEMBERS, MacToString(fromMac));
         return;
     }
@@ -931,8 +924,8 @@ void RemoteDeviceCoordinator::onConnectionAnnounce(const uint8_t* fromMac,
     if (membershipChangeCallback) membershipChangeCallback();
 }
 
-void RemoteDeviceCoordinator::evictStaleUpstreamClaimant(
-    const std::array<uint8_t, 6>& member, const std::array<uint8_t, 6>& upstream) {
+void RemoteDeviceCoordinator::evictStaleUpstreamClaimant(const std::array<uint8_t, 6>& member,
+                                                         const std::array<uint8_t, 6>& upstream) {
     // One OUTPUT jack means one downstream per upstream, so a second claimant proves the
     // first unplugged. Only announces evict; a head-transfer snapshot is older than any.
     for (const auto& entry : chainRoster) {
@@ -945,8 +938,8 @@ void RemoteDeviceCoordinator::evictStaleUpstreamClaimant(
     }
 }
 
-bool RemoteDeviceCoordinator::isUpstreamHeldByOther(
-    const std::array<uint8_t, 6>& upstream, const std::array<uint8_t, 6>& member) const {
+bool RemoteDeviceCoordinator::isUpstreamHeldByOther(const std::array<uint8_t, 6>& upstream,
+                                                    const std::array<uint8_t, 6>& member) const {
     for (const auto& entry : chainRoster) {
         if (entry.second == upstream && entry.first != member) return true;
     }
@@ -989,7 +982,7 @@ void RemoteDeviceCoordinator::onHeadTransfer(const uint8_t* /*fromMac*/,
               (unsigned)transfer.memberCount, (unsigned)MAX_CHAIN_MEMBERS);
     }
     const uint8_t count =
-        transfer.memberCount <= MAX_CHAIN_MEMBERS ? transfer.memberCount : MAX_CHAIN_MEMBERS;
+    transfer.memberCount <= MAX_CHAIN_MEMBERS ? transfer.memberCount : MAX_CHAIN_MEMBERS;
     // A transfer snapshot is older than any announce: skip a member already present or whose
     // upstream another member holds.
     bool changed = false;

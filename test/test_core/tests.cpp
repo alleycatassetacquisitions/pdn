@@ -626,9 +626,7 @@ TEST(QuickdrawStateGraph, appsRegisterStatesInDeclaredOrder) {
     quickdrawAppsRegisterStatesInDeclaredOrder();
 }
 
-TEST(QuickdrawStateGraph, appEdgesMatchPreSplitGraph) {
-    quickdrawAppEdgesMatchPreSplitGraph();
-}
+TEST(QuickdrawStateGraph, appEdgesMatchPreSplitGraph) { quickdrawAppEdgesMatchPreSplitGraph(); }
 
 TEST(QuickdrawStateGraph, crossAppEdgesAreAppTransitions) {
     quickdrawCrossAppEdgesAreAppTransitions();
@@ -656,9 +654,7 @@ TEST_F(SerialTestSuite, whenHeadIsEmptyReadStringStillReturnsNextString) {
 // PLAYER TESTS
 // ============================================
 
-TEST_F(PlayerTestSuite, roleChangeFiresOnlyOnFlip) {
-    playerRoleChangeFiresOnlyOnFlip(player);
-}
+TEST_F(PlayerTestSuite, roleChangeFiresOnlyOnFlip) { playerRoleChangeFiresOnlyOnFlip(player); }
 
 TEST_F(PlayerTestSuite, profileCarriesRoleAndIdentity) {
     playerProfileCarriesRoleAndIdentity(player);
@@ -898,7 +894,9 @@ TEST_F(MatchManagerTestSuite, graceExpiredAloneFinalizes) {
     matchManagerGraceExpiredAloneFinalizes(matchManager, player);
 }
 
-TEST_F(MatchManagerTestSuite, eachMatchIsPrimedWithItsOwnDrawSlot) { eachMatchIsPrimedWithItsOwnDrawSlot(this); }
+TEST_F(MatchManagerTestSuite, eachMatchIsPrimedWithItsOwnDrawSlot) {
+    eachMatchIsPrimedWithItsOwnDrawSlot(this);
+}
 TEST_F(MatchManagerTestSuite, shootoutDrawSlotDecidesTheWinner) {
     matchManagerShootoutDrawSlotDecidesTheWinner(matchManager, player);
 }
@@ -1267,9 +1265,7 @@ TEST_F(IdleStateTests, transitionsToMatchCountdownWhenMatchIsReady) {
     idleTransitionsToMatchCountdownWhenMatchIsReady(this);
 }
 
-TEST_F(IdleStateTests, dismountClearsUnreadyMatch) {
-    idleDismountClearsUnreadyMatch(this);
-}
+TEST_F(IdleStateTests, dismountClearsUnreadyMatch) { idleDismountClearsUnreadyMatch(this); }
 
 TEST_F(IdleStateTests, holdsTheMatchForBothRetransmitSpans) {
     idleHoldsTheMatchForBothRetransmitSpans(this);
@@ -1506,9 +1502,7 @@ TEST_F(StateCleanupTests, resultCardWithoutABoostHasNoBoostLine) {
 // QUICKDRAW STATE TESTS - CONNECTION SUCCESSFUL
 // ============================================
 
-TEST_F(GameSessionLifecycleTests, ctorDtorDoesNotLeak) {
-    gameSessionCtorDtorDoesNotLeak(this);
-}
+TEST_F(GameSessionLifecycleTests, ctorDtorDoesNotLeak) { gameSessionCtorDtorDoesNotLeak(this); }
 
 TEST_F(GameSessionLifecycleTests, countdownVoidsStandingConfirm) {
     gameSessionCountdownVoidsStandingConfirm(this);
@@ -1530,9 +1524,7 @@ TEST_F(PacketParsingTests, rejectsMalformedPacket) {
     packetParsingRejectsMalformedPacket(this);
 }
 
-TEST_F(PacketParsingTests, suppressesRetransmit) {
-    packetParsingSuppressesRetransmit(this);
-}
+TEST_F(PacketParsingTests, suppressesRetransmit) { packetParsingSuppressesRetransmit(this); }
 
 TEST_F(PacketParsingTests, listenForMatchResultsSetsOpponentTimeHunter) {
     listenForMatchResultsSetsOpponentTimeHunter(this);
@@ -1614,29 +1606,19 @@ TEST_F(TwoDeviceSimulationTests, closeRaceCorrectWinner) {
 // RDC PER-JACK HELLO TESTS (#155)
 // ============================================
 
-TEST_F(RDCHelloTests, newMacDrivesConnecting) {
-    rdcHelloNewMacDrivesConnecting(this);
-}
+TEST_F(RDCHelloTests, newMacDrivesConnecting) { rdcHelloNewMacDrivesConnecting(this); }
 
-TEST_F(RDCHelloTests, rejectsSelfAndZeroSource) {
-    rdcHelloRejectsSelfAndZeroSource(this);
-}
+TEST_F(RDCHelloTests, rejectsSelfAndZeroSource) { rdcHelloRejectsSelfAndZeroSource(this); }
 
-TEST_F(RDCHelloTests, contextCompleteConnects) {
-    rdcHelloContextCompleteConnects(this);
-}
+TEST_F(RDCHelloTests, contextCompleteConnects) { rdcHelloContextCompleteConnects(this); }
 
 TEST_F(ConnectStateTests, mountedStateReceivesJackConnect) {
     connectStateMountedReceivesJackConnect(this);
 }
 
-TEST_F(ConnectStateTests, receivesDisconnect) {
-    connectStateReceivesDisconnect(this);
-}
+TEST_F(ConnectStateTests, receivesDisconnect) { connectStateReceivesDisconnect(this); }
 
-TEST_F(ConnectStateTests, dismountedStopsReceiving) {
-    connectStateDismountedStopsReceiving(this);
-}
+TEST_F(ConnectStateTests, dismountedStopsReceiving) { connectStateDismountedStopsReceiving(this); }
 
 TEST_F(ConnectStateTests, replaysConnectedJackAtMount) {
     connectStateReplaysConnectedJackAtMount(this);
@@ -1650,9 +1632,7 @@ TEST_F(ConnectStateTests, peerFactsClearedOnDisconnect) {
     connectStatePeerFactsClearedOnDisconnect(this);
 }
 
-TEST_F(ConnectStateTests, destructorReleasesSlot) {
-    connectStateDestructorReleasesSlot(this);
-}
+TEST_F(ConnectStateTests, destructorReleasesSlot) { connectStateDestructorReleasesSlot(this); }
 
 TEST_F(ConnectStateTests, constructorRegistrationCoversEveryTenure) {
     connectStateConstructorRegistrationCoversEveryTenure(this);
@@ -1670,17 +1650,13 @@ TEST_F(ConnectStateTests, connectCarriesPeerContext) {
     connectStateConnectCarriesPeerContext(this);
 }
 
-TEST_F(ConnectStateTests, replayCarriesPeerContext) {
-    connectStateReplayCarriesPeerContext(this);
-}
+TEST_F(ConnectStateTests, replayCarriesPeerContext) { connectStateReplayCarriesPeerContext(this); }
 
 TEST_F(ConnectStateTests, disconnectCarriesNoContext) {
     connectStateDisconnectCarriesNoContext(this);
 }
 
-TEST_F(RDCHelloTests, silentLinkDisconnects) {
-    rdcHelloSilentLinkDisconnects(this);
-}
+TEST_F(RDCHelloTests, silentLinkDisconnects) { rdcHelloSilentLinkDisconnects(this); }
 TEST_F(RDCHelloTests, watchdogFiresAcrossClockRollover) {
     rdcHelloWatchdogFiresAcrossClockRollover(this);
 }
@@ -1693,17 +1669,11 @@ TEST_F(RDCHelloTests, emitProducesFramesOnBothJacks) {
     rdcHelloEmitProducesFramesOnBothJacks(this);
 }
 
-TEST_F(RDCHelloTests, everyJackInitiatesContext) {
-    rdcHelloEveryJackInitiatesContext(this);
-}
+TEST_F(RDCHelloTests, everyJackInitiatesContext) { rdcHelloEveryJackInitiatesContext(this); }
 
-TEST_F(RDCHelloTests, contextSendClearedBySendSuccess) {
-    rdcContextSendClearedBySendSuccess(this);
-}
+TEST_F(RDCHelloTests, contextSendClearedBySendSuccess) { rdcContextSendClearedBySendSuccess(this); }
 
-TEST_F(RDCHelloTests, contextReceiveConnectsJack) {
-    rdcContextReceiveConnectsJack(this);
-}
+TEST_F(RDCHelloTests, contextReceiveConnectsJack) { rdcContextReceiveConnectsJack(this); }
 
 TEST_F(RDCHelloTests, contextCompletesBothJacksForSamePeer) {
     rdcContextCompletesBothJacksForSamePeer(this);
@@ -1714,15 +1684,11 @@ TEST_F(RDCHelloTests, contextBeforeConnectingIsBufferedAndApplied) {
 TEST_F(RDCHelloTests, cachedContextCompletesBoth2NodeRingJacks) {
     rdcCachedContextCompletesBoth2NodeRingJacks(this);
 }
-TEST_F(RDCHelloTests, contextInputJackInitiates) {
-    rdcContextInputJackInitiates(this);
-}
+TEST_F(RDCHelloTests, contextInputJackInitiates) { rdcContextInputJackInitiates(this); }
 TEST_F(RDCHelloTests, peerSwapDropsTheOldLinkThenAdoptsNew) {
     rdcPeerSwapDropsTheOldLinkThenAdoptsNew(this);
 }
-TEST_F(RDCHelloTests, jackDeathDropsHalfReadFrame) {
-    rdcJackDeathDropsHalfReadFrame(this);
-}
+TEST_F(RDCHelloTests, jackDeathDropsHalfReadFrame) { rdcJackDeathDropsHalfReadFrame(this); }
 TEST_F(RDCHelloTests, connectedPeerRetryTriggersContextResend) {
     rdcConnectedPeerRetryTriggersContextResend(this);
 }
@@ -1732,9 +1698,7 @@ TEST_F(RDCHelloTests, linkDeathCancelsPendingContextSend) {
 TEST_F(RDCHelloTests, replugAfterFailedExchangeRecovers) {
     rdcReplugAfterFailedExchangeRecovers(this);
 }
-TEST_F(RDCHelloTests, connectedRetryResendThrottled) {
-    rdcConnectedRetryResendThrottled(this);
-}
+TEST_F(RDCHelloTests, connectedRetryResendThrottled) { rdcConnectedRetryResendThrottled(this); }
 TEST_F(RDCHelloTests, resendContextPushesCurrentProfile) {
     rdcResendContextPushesCurrentProfile(this);
 }
@@ -1744,18 +1708,12 @@ TEST_F(RDCHelloTests, resendContextSkipsUnconnectedJacks) {
 TEST_F(RDCHelloTests, resendContextSupersedesUnackedSend) {
     rdcResendContextSupersedesUnackedSend(this);
 }
-TEST_F(RDCHelloTests, resendContextSendsOncePerPeer) {
-    rdcResendContextSendsOncePerPeer(this);
-}
+TEST_F(RDCHelloTests, resendContextSendsOncePerPeer) { rdcResendContextSendsOncePerPeer(this); }
 TEST_F(RDCHelloTests, connectedJackUpdatesPeerContextOnResend) {
     rdcConnectedJackUpdatesPeerContextOnResend(this);
 }
-TEST_F(RDCHelloTests, contextCarriesOwnChainRole) {
-    rdcContextCarriesOwnChainRole(this);
-}
-TEST_F(RDCHelloTests, linkDeathClearsPeerChainRole) {
-    rdcLinkDeathClearsPeerChainRole(this);
-}
+TEST_F(RDCHelloTests, contextCarriesOwnChainRole) { rdcContextCarriesOwnChainRole(this); }
+TEST_F(RDCHelloTests, linkDeathClearsPeerChainRole) { rdcLinkDeathClearsPeerChainRole(this); }
 TEST_F(RDCHelloTests, duplicateContextSameTickFiresCallbackOnce) {
     rdcDuplicateContextSameTickFiresCallbackOnce(this);
 }
@@ -1769,33 +1727,23 @@ TEST_F(RDCHelloTests, headChangeDropsConfirmedAndReannounces) {
 TEST_F(RDCHelloTests, headChangeStopsTheAnnounceToTheOldHead) {
     rdcHeadChangeStopsTheAnnounceToTheOldHead(this);
 }
-TEST_F(RDCHelloTests, headBuildsAndPrunesRoster) {
-    rdcHeadBuildsAndPrunesRoster(this);
-}
+TEST_F(RDCHelloTests, headBuildsAndPrunesRoster) { rdcHeadBuildsAndPrunesRoster(this); }
 TEST_F(RDCHelloTests, childReportsDownstreamLossToHead) {
     rdcChildReportsDownstreamLossToHead(this);
 }
 TEST_F(RDCHelloTests, ringLatchedNeverAnnouncesOrReportsToSelf) {
     rdcRingLatchedNeverAnnouncesOrReportsToSelf(this);
 }
-TEST_F(RDCHelloTests, demotedHeadTransfersRoster) {
-    rdcDemotedHeadTransfersRoster(this);
-}
+TEST_F(RDCHelloTests, demotedHeadTransfersRoster) { rdcDemotedHeadTransfersRoster(this); }
 TEST_F(RDCHelloTests, headTransferReceiveMergesAndPrunes) {
     rdcHeadTransferReceiveMergesAndPrunes(this);
 }
 TEST_F(RDCHelloTests, announceEvictsStaleUpstreamClaimant) {
     rdcAnnounceEvictsStaleUpstreamClaimant(this);
 }
-TEST_F(RDCHelloTests, fullRosterEvictsStaleThenAdmits) {
-    rdcFullRosterEvictsStaleThenAdmits(this);
-}
-TEST_F(RDCHelloTests, duplicateReannounceDoesNotEvict) {
-    rdcDuplicateReannounceDoesNotEvict(this);
-}
-TEST_F(RDCHelloTests, rosterHoldsFullEventChain) {
-    rdcRosterHoldsFullEventChain(this);
-}
+TEST_F(RDCHelloTests, fullRosterEvictsStaleThenAdmits) { rdcFullRosterEvictsStaleThenAdmits(this); }
+TEST_F(RDCHelloTests, duplicateReannounceDoesNotEvict) { rdcDuplicateReannounceDoesNotEvict(this); }
+TEST_F(RDCHelloTests, rosterHoldsFullEventChain) { rdcRosterHoldsFullEventChain(this); }
 TEST_F(RDCHelloTests, announceOverCapIsDroppedNotAdmitted) {
     rdcAnnounceOverCapIsDroppedNotAdmitted(this);
 }
@@ -1817,9 +1765,7 @@ TEST_F(RDCHelloTests, staleTransferDoesNotReforkClaimedUpstream) {
 TEST_F(RDCHelloTests, outputLossOfOwnHeadSendsNoReport) {
     rdcOutputLossOfOwnHeadSendsNoReport(this);
 }
-TEST_F(RDCHelloTests, headIgnoresSelfDisconnectReport) {
-    rdcHeadIgnoresSelfDisconnectReport(this);
-}
+TEST_F(RDCHelloTests, headIgnoresSelfDisconnectReport) { rdcHeadIgnoresSelfDisconnectReport(this); }
 TEST_F(RDCHelloTests, headTransferDoesNotOverwriteAnnouncedUpstream) {
     rdcHeadTransferDoesNotOverwriteAnnouncedUpstream(this);
 }
@@ -1842,9 +1788,7 @@ TEST_F(RDCHelloTests, inputHeadLinkDeathCancelsPendingContextSend) {
 TEST_F(RDCHelloTests, backToBackReportsBothRetryToHead) {
     rdcBackToBackReportsBothRetryToHead(this);
 }
-TEST_F(RDCHelloTests, pendingReportResentOnHeadChange) {
-    rdcPendingReportResentOnHeadChange(this);
-}
+TEST_F(RDCHelloTests, pendingReportResentOnHeadChange) { rdcPendingReportResentOnHeadChange(this); }
 TEST_F(RDCHelloTests, returningDownstreamRetractsItsReport) {
     rdcReturningDownstreamRetractsItsReport(this);
 }
@@ -1868,15 +1812,11 @@ TEST(RDCHelloStandalone, byteModeSuppressesStringAssembly) {
     rdcHelloByteModeSuppressesStringAssembly();
 }
 
-TEST_F(RDCHelloTests, chainRoleReadsJackPresence) {
-    rdcChainRoleReadsJackPresence(this);
-}
+TEST_F(RDCHelloTests, chainRoleReadsJackPresence) { rdcChainRoleReadsJackPresence(this); }
 TEST_F(RDCHelloTests, chainInheritsAndReadvertisesHead) {
     rdcChainInheritsAndReadvertisesHead(this);
 }
-TEST_F(RDCHelloTests, chainNonLowestHeadDetectsRing) {
-    rdcChainNonLowestHeadDetectsRing(this);
-}
+TEST_F(RDCHelloTests, chainNonLowestHeadDetectsRing) { rdcChainNonLowestHeadDetectsRing(this); }
 TEST_F(RDCHelloTests, ringClaimOverUnestablishedUpstreamIsIgnored) {
     rdcRingClaimOverUnestablishedUpstreamIsIgnored(this);
 }
@@ -1887,12 +1827,8 @@ TEST_F(RDCHelloTests, chainHeadTransferClearsInheritedHead) {
 TEST_F(RDCHelloTests, chainPhantomHeadClearedOnSupplierLoss) {
     rdcChainPhantomHeadClearedOnSupplierLoss(this);
 }
-TEST_F(RDCHelloTests, chainRingOpensOnInputDrop) {
-    rdcChainRingOpensOnInputDrop(this);
-}
-TEST_F(RDCHelloTests, chainRingOpensOnOutputDrop) {
-    rdcChainRingOpensOnOutputDrop(this);
-}
+TEST_F(RDCHelloTests, chainRingOpensOnInputDrop) { rdcChainRingOpensOnInputDrop(this); }
+TEST_F(RDCHelloTests, chainRingOpensOnOutputDrop) { rdcChainRingOpensOnOutputDrop(this); }
 TEST_F(RDCHelloTests, chainRingOpensWhenReturnedHeadChanges) {
     rdcChainRingOpensWhenReturnedHeadChanges(this);
 }
@@ -1900,22 +1836,14 @@ TEST_F(RDCHelloTests, chainRingLatchesOnMergeWithConnectedInput) {
     rdcChainRingLatchesOnMergeWithConnectedInput(this);
 }
 
-TEST_F(RDCHelloTests, chainSecondaryJackLossKeepsRing) {
-    rdcChainSecondaryJackLossKeepsRing(this);
-}
-TEST_F(RDCHelloTests, chainPeerSwapClearsStaleRing) {
-    rdcChainPeerSwapClearsStaleRing(this);
-}
-TEST(RDCHelloStandalone, chainTwoNodeRingCloses) {
-    rdcChainTwoNodeRingCloses();
-}
+TEST_F(RDCHelloTests, chainSecondaryJackLossKeepsRing) { rdcChainSecondaryJackLossKeepsRing(this); }
+TEST_F(RDCHelloTests, chainPeerSwapClearsStaleRing) { rdcChainPeerSwapClearsStaleRing(this); }
+TEST(RDCHelloStandalone, chainTwoNodeRingCloses) { rdcChainTwoNodeRingCloses(); }
 TEST(RDCHelloStandalone, ringMembershipReachesEveryMember) {
     rdcRingMembershipReachesEveryMember();
 }
 
-TEST(RDCHelloStandalone, chainDualLatchSettlesByLowerMac) {
-    rdcChainDualLatchSettlesByLowerMac();
-}
+TEST(RDCHelloStandalone, chainDualLatchSettlesByLowerMac) { rdcChainDualLatchSettlesByLowerMac(); }
 TEST(RDCHelloStandalone, oneWayCableTimesOutInsteadOfGhostChild) {
     rdcHelloOneWayCableTimesOutInsteadOfGhostChild();
 }
@@ -1927,24 +1855,14 @@ TEST_F(RDCHelloTests, chainRingYieldsToHigherHeadAfterEvidenceTimeout) {
 // RDC PUBLIC API SURFACE (#159)
 // ============================================
 
-TEST_F(RDCHelloTests, peerMacReadsHelloLink) {
-    rdcPeerMacReadsHelloLink(this);
-}
-TEST_F(RDCHelloTests, peerUserIdLiftedFromContext) {
-    rdcPeerUserIdLiftedFromContext(this);
-}
-TEST_F(RDCHelloTests, peerUserIdAbsentForFdnContext) {
-    rdcPeerUserIdAbsentForFdnContext(this);
-}
+TEST_F(RDCHelloTests, peerMacReadsHelloLink) { rdcPeerMacReadsHelloLink(this); }
+TEST_F(RDCHelloTests, peerUserIdLiftedFromContext) { rdcPeerUserIdLiftedFromContext(this); }
+TEST_F(RDCHelloTests, peerUserIdAbsentForFdnContext) { rdcPeerUserIdAbsentForFdnContext(this); }
 TEST_F(RDCHelloTests, chainRoleChangeFiresOnConnectAndLinkDeath) {
     rdcChainRoleChangeFiresOnConnectAndLinkDeath(this);
 }
-TEST_F(RDCHelloTests, chainRoleChangeReportsRingLatch) {
-    rdcChainRoleChangeReportsRingLatch(this);
-}
-TEST_F(RDCHelloTests, unprovenUpstreamIsNeverAdopted) {
-    rdcUnprovenUpstreamIsNeverAdopted(this);
-}
+TEST_F(RDCHelloTests, chainRoleChangeReportsRingLatch) { rdcChainRoleChangeReportsRingLatch(this); }
+TEST_F(RDCHelloTests, unprovenUpstreamIsNeverAdopted) { rdcUnprovenUpstreamIsNeverAdopted(this); }
 TEST_F(RDCHelloTests, emitHelloReadsPublishedSnapshotOnly) {
     rdcEmitHelloReadsPublishedSnapshotOnly(this);
 }
@@ -2175,26 +2093,66 @@ TEST_F(PosseMultiDeviceFixture, shootoutFourDeviceTwoTournamentsBackToBack) {
 // SHOOTOUT MANAGER TESTS
 // ============================================
 
-TEST_F(ShootoutManagerTests, coordinatorIsTheRingHeadThatDrew) { coordinatorIsTheRingHeadThatDrew(this); }
-TEST_F(ShootoutManagerTests, ringClosedAnnouncesRosterToMembers) { ringClosedAnnouncesRosterToMembers(this); }
-TEST_F(ShootoutManagerTests, ringClosureFromCoordinatorAnnouncesRing) { ringClosureFromCoordinatorAnnouncesRing(this); }
-TEST_F(ShootoutManagerTests, ringClosedBroadcastPromotesOnlyItsOwnMembers) { ringClosedBroadcastPromotesOnlyItsOwnMembers(this); }
-TEST_F(ShootoutManagerTests, openRingRefusesProposalDespiteLatchedRoster) { openRingRefusesProposalDespiteLatchedRoster(this); }
-TEST_F(ShootoutManagerTests, ringHeadMembersComeFromRdcRoster) { ringHeadMembersComeFromRdcRoster(this); }
-TEST_F(ShootoutManagerTests, foreignRingBracketLeavesLiveTournamentIntact) { foreignRingBracketLeavesLiveTournamentIntact(this); }
-TEST_F(ShootoutManagerTests, onlyTheRingHeadDrawsTheBracket) { onlyTheRingHeadDrawsTheBracket(this); }
-TEST_F(ShootoutManagerTests, memberJoinsOnlyItsRingHeadsBracket) { memberJoinsOnlyItsRingHeadsBracket(this); }
-TEST_F(ShootoutManagerTests, headKeepsWaitingOnAMemberPrunedFromTheRoster) { headKeepsWaitingOnAMemberPrunedFromTheRoster(this); }
-TEST_F(ShootoutManagerTests, deviceThatComesToHeadTheRingDrawsTheBracket) { deviceThatComesToHeadTheRingDrawsTheBracket(this); }
-TEST_F(ShootoutManagerTests, deviceWaitingOnABracketStillCountsConfirms) { deviceWaitingOnABracketStillCountsConfirms(this); }
-TEST_F(ShootoutManagerTests, memberKeepsConfirmingUntilItHoldsABracket) { memberKeepsConfirmingUntilItHoldsABracket(this); }
-TEST_F(ShootoutManagerTests, memberTakesItsHeadsRosterDuringTheProposal) { memberTakesItsHeadsRosterDuringTheProposal(this); }
-TEST_F(ShootoutManagerTests, followerReacksItsCoordinatorsBracketRetransmit) { followerReacksItsCoordinatorsBracketRetransmit(this); }
-TEST_F(ShootoutManagerTests, abortedRingReclaimsWhileStillCabled) { abortedRingReclaimsWhileStillCabled(this); }
-TEST_F(ShootoutManagerTests, anAbortRetiresTheMatchTheTournamentPrimed) { anAbortRetiresTheMatchTheTournamentPrimed(this); }
-TEST_F(ShootoutManagerTests, aTournamentResetLeavesACableMatchAlone) { aTournamentResetLeavesACableMatchAlone(this); }
-TEST_F(ShootoutManagerTests, ringClosedReannouncesWhileMembersUnconfirmed) { ringClosedReannouncesWhileMembersUnconfirmed(this); }
-TEST_F(ShootoutManagerTests, laggingRosterDoesNotRunSoloTournament) { laggingRosterDoesNotRunSoloTournament(this); }
+TEST_F(ShootoutManagerTests, coordinatorIsTheRingHeadThatDrew) {
+    coordinatorIsTheRingHeadThatDrew(this);
+}
+TEST_F(ShootoutManagerTests, ringClosedAnnouncesRosterToMembers) {
+    ringClosedAnnouncesRosterToMembers(this);
+}
+TEST_F(ShootoutManagerTests, ringClosureFromCoordinatorAnnouncesRing) {
+    ringClosureFromCoordinatorAnnouncesRing(this);
+}
+TEST_F(ShootoutManagerTests, ringClosedBroadcastPromotesOnlyItsOwnMembers) {
+    ringClosedBroadcastPromotesOnlyItsOwnMembers(this);
+}
+TEST_F(ShootoutManagerTests, openRingRefusesProposalDespiteLatchedRoster) {
+    openRingRefusesProposalDespiteLatchedRoster(this);
+}
+TEST_F(ShootoutManagerTests, ringHeadMembersComeFromRdcRoster) {
+    ringHeadMembersComeFromRdcRoster(this);
+}
+TEST_F(ShootoutManagerTests, foreignRingBracketLeavesLiveTournamentIntact) {
+    foreignRingBracketLeavesLiveTournamentIntact(this);
+}
+TEST_F(ShootoutManagerTests, onlyTheRingHeadDrawsTheBracket) {
+    onlyTheRingHeadDrawsTheBracket(this);
+}
+TEST_F(ShootoutManagerTests, memberJoinsOnlyItsRingHeadsBracket) {
+    memberJoinsOnlyItsRingHeadsBracket(this);
+}
+TEST_F(ShootoutManagerTests, headKeepsWaitingOnAMemberPrunedFromTheRoster) {
+    headKeepsWaitingOnAMemberPrunedFromTheRoster(this);
+}
+TEST_F(ShootoutManagerTests, deviceThatComesToHeadTheRingDrawsTheBracket) {
+    deviceThatComesToHeadTheRingDrawsTheBracket(this);
+}
+TEST_F(ShootoutManagerTests, deviceWaitingOnABracketStillCountsConfirms) {
+    deviceWaitingOnABracketStillCountsConfirms(this);
+}
+TEST_F(ShootoutManagerTests, memberKeepsConfirmingUntilItHoldsABracket) {
+    memberKeepsConfirmingUntilItHoldsABracket(this);
+}
+TEST_F(ShootoutManagerTests, memberTakesItsHeadsRosterDuringTheProposal) {
+    memberTakesItsHeadsRosterDuringTheProposal(this);
+}
+TEST_F(ShootoutManagerTests, followerReacksItsCoordinatorsBracketRetransmit) {
+    followerReacksItsCoordinatorsBracketRetransmit(this);
+}
+TEST_F(ShootoutManagerTests, abortedRingReclaimsWhileStillCabled) {
+    abortedRingReclaimsWhileStillCabled(this);
+}
+TEST_F(ShootoutManagerTests, anAbortRetiresTheMatchTheTournamentPrimed) {
+    anAbortRetiresTheMatchTheTournamentPrimed(this);
+}
+TEST_F(ShootoutManagerTests, aTournamentResetLeavesACableMatchAlone) {
+    aTournamentResetLeavesACableMatchAlone(this);
+}
+TEST_F(ShootoutManagerTests, ringClosedReannouncesWhileMembersUnconfirmed) {
+    ringClosedReannouncesWhileMembersUnconfirmed(this);
+}
+TEST_F(ShootoutManagerTests, laggingRosterDoesNotRunSoloTournament) {
+    laggingRosterDoesNotRunSoloTournament(this);
+}
 TEST_F(ShootoutManagerTests, bracketSizeAndByeMatchMemberCount) { bracketSizeAndByeMatchMemberCount(this); }
 TEST_F(ShootoutManagerTests, localConfirmIsRecordedAndBroadcast) { localConfirmIsRecordedAndBroadcast(this); }
 TEST_F(ShootoutManagerTests, receivingAllConfirmsAdvancesToBracketReveal) { receivingAllConfirmsAdvancesToBracketReveal(this); }
@@ -2202,7 +2160,9 @@ TEST_F(ShootoutManagerTests, confirmRebroadcastsEverySecondDuringProposal) { con
 TEST_F(ShootoutManagerTests, coordinatorBroadcastsBracketOnAdvance) { coordinatorBroadcastsBracketOnAdvance(this); }
 TEST_F(ShootoutManagerTests, bracketAckClearsPendingForThatPeer) { bracketAckClearsPendingForThatPeer(this); }
 TEST_F(ShootoutManagerTests, bracketRetriesThreeTimesThenAborts) { bracketRetriesThreeTimesThenAborts(this); }
-TEST_F(ShootoutManagerTests, matchStartWaitsOutTheBracketRevealWindow) { matchStartWaitsOutTheBracketRevealWindow(this); }
+TEST_F(ShootoutManagerTests, matchStartWaitsOutTheBracketRevealWindow) {
+    matchStartWaitsOutTheBracketRevealWindow(this);
+}
 TEST_F(ShootoutManagerTests, nonCoordinatorReceivingMatchStartIdentifiesRole) { nonCoordinatorReceivingMatchStartIdentifiesRole(this); }
 TEST_F(ShootoutManagerTests, winnerBroadcastsMatchResultAndAdvancesLocally) { winnerBroadcastsMatchResultAndAdvancesLocally(this); }
 TEST_F(ShootoutManagerTests, matchResultReceivedAdvancesLocalBracket) { matchResultReceivedAdvancesLocalBracket(this); }
@@ -2218,45 +2178,103 @@ TEST_F(ShootoutManagerTests, heldResultTheNextStartDoesNotProveIsDropped) {
 TEST_F(ShootoutManagerTests, resultHeldBeforePlayStartsNeverCounts) {
     resultHeldBeforePlayStartsNeverCounts(this);
 }
-TEST_F(ShootoutManagerTests, eachMatchGetsItsOwnResultRetry) { eachMatchGetsItsOwnResultRetry(this); }
-TEST_F(ShootoutManagerTests, staleResultDoesNotEndTheCurrentMatch) { staleResultDoesNotEndTheCurrentMatch(this); }
-TEST_F(ShootoutManagerTests, coordinatorMissingOurResultIsRecoveredBySender) { coordinatorMissingOurResultIsRecoveredBySender(this); }
-TEST_F(ShootoutManagerTests, matchStartRetriesToSilentMemberThenAborts) { matchStartRetriesToSilentMemberThenAborts(this); }
+TEST_F(ShootoutManagerTests, eachMatchGetsItsOwnResultRetry) {
+    eachMatchGetsItsOwnResultRetry(this);
+}
+TEST_F(ShootoutManagerTests, staleResultDoesNotEndTheCurrentMatch) {
+    staleResultDoesNotEndTheCurrentMatch(this);
+}
+TEST_F(ShootoutManagerTests, coordinatorMissingOurResultIsRecoveredBySender) {
+    coordinatorMissingOurResultIsRecoveredBySender(this);
+}
+TEST_F(ShootoutManagerTests, matchStartRetriesToSilentMemberThenAborts) {
+    matchStartRetriesToSilentMemberThenAborts(this);
+}
 TEST_F(ShootoutManagerTests, resetCancelsInFlightFanOuts) { resetCancelsInFlightFanOuts(this); }
-TEST_F(ShootoutManagerTests, spectatorDoesNotRepaintATornDownMatch) { spectatorDoesNotRepaintATornDownMatch(this); }
+TEST_F(ShootoutManagerTests, spectatorDoesNotRepaintATornDownMatch) {
+    spectatorDoesNotRepaintATornDownMatch(this);
+}
 TEST_F(ShootoutManagerTests, ackIsMatchedBySeqIdAlone) { ackIsMatchedBySeqIdAlone(this); }
-TEST_F(ShootoutManagerTests, reAnnouncedMatchIsNotReplayedOnceFinished) { reAnnouncedMatchIsNotReplayedOnceFinished(this); }
-TEST_F(ShootoutManagerTests, abortDoesNotTearDownAFinishedTournament) { abortDoesNotTearDownAFinishedTournament(this); }
-TEST_F(ShootoutManagerTests, abandonedMatchStartIsJudgedAgainstItsOwnMatch) { abandonedMatchStartIsJudgedAgainstItsOwnMatch(this); }
-TEST_F(ShootoutManagerTests, silentSpectatorDoesNotAbortMatchStart) { silentSpectatorDoesNotAbortMatchStart(this); }
+TEST_F(ShootoutManagerTests, reAnnouncedMatchIsNotReplayedOnceFinished) {
+    reAnnouncedMatchIsNotReplayedOnceFinished(this);
+}
+TEST_F(ShootoutManagerTests, abortDoesNotTearDownAFinishedTournament) {
+    abortDoesNotTearDownAFinishedTournament(this);
+}
+TEST_F(ShootoutManagerTests, abandonedMatchStartIsJudgedAgainstItsOwnMatch) {
+    abandonedMatchStartIsJudgedAgainstItsOwnMatch(this);
+}
+TEST_F(ShootoutManagerTests, silentSpectatorDoesNotAbortMatchStart) {
+    silentSpectatorDoesNotAbortMatchStart(this);
+}
 TEST_F(ShootoutManagerTests, finalMatchResultTriggersTournamentEnd) { finalMatchResultTriggersTournamentEnd(this); }
 TEST_F(ShootoutManagerTests, startProposalClearsAllPriorTournamentState) { startProposalClearsAllPriorTournamentState(this); }
 TEST_F(ShootoutManagerTests, tournamentEndRetriesUntilAcked) { tournamentEndRetriesUntilAcked(this); }
 TEST_F(ShootoutManagerTests, matchResultRetriesUntilAcked) { matchResultRetriesUntilAcked(this); }
 TEST_F(ShootoutManagerTests, duplicateMatchResultDoesNotDoubleAdvance) { duplicateMatchResultDoesNotDoubleAdvance(this); }
 TEST_F(ShootoutManagerTests, confirmRecordsPeerName) { confirmRecordsPeerName(this); }
-TEST_F(ShootoutManagerTests, shootoutLeavesStandingRoleAlone) { shootoutLeavesStandingRoleAlone(this); }
-TEST_F(ShootoutManagerTests, aLateResultDoesNotReopenACrownedTournament) { aLateResultDoesNotReopenACrownedTournament(this); }
-TEST_F(ShootoutManagerTests, endingSurvivesTheTerminalScreenExit) { endingSurvivesTheTerminalScreenExit(this); }
-TEST_F(ShootoutManagerTests, anAbortSurvivesTheAbortedScreenExit) { anAbortSurvivesTheAbortedScreenExit(this); }
+TEST_F(ShootoutManagerTests, shootoutLeavesStandingRoleAlone) {
+    shootoutLeavesStandingRoleAlone(this);
+}
+TEST_F(ShootoutManagerTests, aLateResultDoesNotReopenACrownedTournament) {
+    aLateResultDoesNotReopenACrownedTournament(this);
+}
+TEST_F(ShootoutManagerTests, endingSurvivesTheTerminalScreenExit) {
+    endingSurvivesTheTerminalScreenExit(this);
+}
+TEST_F(ShootoutManagerTests, anAbortSurvivesTheAbortedScreenExit) {
+    anAbortSurvivesTheAbortedScreenExit(this);
+}
 TEST_F(ShootoutManagerTests, theEndingOutlivesAReProposal) { theEndingOutlivesAReProposal(this); }
-TEST_F(ShootoutManagerTests, aBracketDoesNotReopenAnEndedTournament) { aBracketDoesNotReopenAnEndedTournament(this); }
-TEST_F(ShootoutManagerTests, aStaleShortRosterWindowDoesNotAbortTheNextProposal) { aStaleShortRosterWindowDoesNotAbortTheNextProposal(this); }
-TEST_F(ShootoutManagerTests, aLocalWinDoesNotWalkBackAnAbortedTournament) { aLocalWinDoesNotWalkBackAnAbortedTournament(this); }
-TEST_F(ShootoutManagerTests, aRingTooSmallToPlayGivesUpOnTheProposal) { aRingTooSmallToPlayGivesUpOnTheProposal(this); }
-TEST_F(ShootoutManagerTests, aRosterThatFillsInsideTheWindowStillRuns) { aRosterThatFillsInsideTheWindowStillRuns(this); }
-TEST_F(ShootoutManagerTests, tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody) { tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody(this); }
-TEST_F(ShootoutManagerTests, frameFromANonCoordinatorIsRefused) { frameFromANonCoordinatorIsRefused(this); }
-TEST_F(ShootoutManagerTests, admittedFrameWithBadContentIsStillAcked) { admittedFrameWithBadContentIsStillAcked(this); }
-TEST_F(ShootoutManagerTests, settledRingBreakAbortsALiveTournament) { settledRingBreakAbortsALiveTournament(this); }
+TEST_F(ShootoutManagerTests, aBracketDoesNotReopenAnEndedTournament) {
+    aBracketDoesNotReopenAnEndedTournament(this);
+}
+TEST_F(ShootoutManagerTests, aStaleShortRosterWindowDoesNotAbortTheNextProposal) {
+    aStaleShortRosterWindowDoesNotAbortTheNextProposal(this);
+}
+TEST_F(ShootoutManagerTests, aLocalWinDoesNotWalkBackAnAbortedTournament) {
+    aLocalWinDoesNotWalkBackAnAbortedTournament(this);
+}
+TEST_F(ShootoutManagerTests, aRingTooSmallToPlayGivesUpOnTheProposal) {
+    aRingTooSmallToPlayGivesUpOnTheProposal(this);
+}
+TEST_F(ShootoutManagerTests, aRosterThatFillsInsideTheWindowStillRuns) {
+    aRosterThatFillsInsideTheWindowStillRuns(this);
+}
+TEST_F(ShootoutManagerTests, tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody) {
+    tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody(this);
+}
+TEST_F(ShootoutManagerTests, frameFromANonCoordinatorIsRefused) {
+    frameFromANonCoordinatorIsRefused(this);
+}
+TEST_F(ShootoutManagerTests, admittedFrameWithBadContentIsStillAcked) {
+    admittedFrameWithBadContentIsStillAcked(this);
+}
+TEST_F(ShootoutManagerTests, settledRingBreakAbortsALiveTournament) {
+    settledRingBreakAbortsALiveTournament(this);
+}
 TEST_F(ShootoutManagerTests, abortIsAckedByItsRecipient) { abortIsAckedByItsRecipient(this); }
-TEST_F(ShootoutManagerTests, transientRingBreakDoesNotAbortATournament) { transientRingBreakDoesNotAbortATournament(this); }
-TEST_F(ShootoutManagerTests, aFreshTournamentGetsAFullGraceWindow) { aFreshTournamentGetsAFullGraceWindow(this); }
-TEST_F(ShootoutManagerTests, abortRuleReachesEveryStateThatDeclaresIt) { abortRuleReachesEveryStateThatDeclaresIt(this); }
-TEST_F(ShootoutManagerTests, bracketFanOutIsOneFrameBeyondPeerTable) { bracketFanOutIsOneFrameBeyondPeerTable(this); }
-TEST_F(ShootoutManagerTests, bracketRetryIsOneFramePerRound) { bracketRetryIsOneFramePerRound(this); }
-TEST_F(ShootoutManagerTests, foreignBracketIsNeitherAdoptedNorAcked) { foreignBracketIsNeitherAdoptedNorAcked(this); }
-TEST_F(ShootoutManagerTests, strayRingCommandsLeaveTournamentUntouched) { strayRingCommandsLeaveTournamentUntouched(this); }
+TEST_F(ShootoutManagerTests, transientRingBreakDoesNotAbortATournament) {
+    transientRingBreakDoesNotAbortATournament(this);
+}
+TEST_F(ShootoutManagerTests, aFreshTournamentGetsAFullGraceWindow) {
+    aFreshTournamentGetsAFullGraceWindow(this);
+}
+TEST_F(ShootoutManagerTests, abortRuleReachesEveryStateThatDeclaresIt) {
+    abortRuleReachesEveryStateThatDeclaresIt(this);
+}
+TEST_F(ShootoutManagerTests, bracketFanOutIsOneFrameBeyondPeerTable) {
+    bracketFanOutIsOneFrameBeyondPeerTable(this);
+}
+TEST_F(ShootoutManagerTests, bracketRetryIsOneFramePerRound) {
+    bracketRetryIsOneFramePerRound(this);
+}
+TEST_F(ShootoutManagerTests, foreignBracketIsNeitherAdoptedNorAcked) {
+    foreignBracketIsNeitherAdoptedNorAcked(this);
+}
+TEST_F(ShootoutManagerTests, strayRingCommandsLeaveTournamentUntouched) {
+    strayRingCommandsLeaveTournamentUntouched(this);
+}
 TEST_F(ShootoutManagerTests, matchIndexAdvancesMonotonicallyAcrossRounds) {
     matchIndexAdvancesMonotonicallyAcrossRounds(this);
 }

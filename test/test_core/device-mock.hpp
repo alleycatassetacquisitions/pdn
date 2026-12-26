@@ -81,9 +81,7 @@ class FakeHWSerialWrapper : public HWSerialWrapper {
     }
 
     /** Routes RX bytes to the byte callback; see HWSerialWrapper. */
-    void setByteCallback(const SerialByteCallback& callback) override {
-        byteCallback = callback;
-    }
+    void setByteCallback(const SerialByteCallback& callback) override { byteCallback = callback; }
 
     deque<char> msgQueue;
     SerialStringCallback stringCallback;
@@ -198,7 +196,8 @@ public:
     MOCK_METHOD(PeerCommsState, getPeerCommsState, (), (override));
     /** Mocked so tests can capture the handler and replay a radio SEND_SUCCESS;
      *  on channels with no reply packet that result IS the delivery signal. */
-    MOCK_METHOD(void, setSendStatusHandler, (PktType, const SendStatusCallback&, void*), (override));
+    MOCK_METHOD(void, setSendStatusHandler, (PktType, const SendStatusCallback&, void*),
+                (override));
     /** Paired with setSendStatusHandler; dropped when an owner goes away. */
     MOCK_METHOD(void, clearSendStatusHandler, (PktType), (override));
 };
@@ -271,15 +270,19 @@ public:
         setPeerDeviceType(id, DeviceType::PDN);
         PlayerProfile profile{};
         profile.gameRole = isHunter ? 1 : 0;
-        if (id == SerialIdentifier::OUTPUT_JACK) outputProfile = profile;
-        else if (id == SerialIdentifier::INPUT_JACK) inputProfile = profile;
+        if (id == SerialIdentifier::OUTPUT_JACK)
+            outputProfile = profile;
+        else if (id == SerialIdentifier::INPUT_JACK)
+            inputProfile = profile;
     }
 
     /** Returns the seeded peer profile on `id`, or nullptr if unset. */
     const uint8_t* getPeerProfile(SerialIdentifier id, size_t& length) const override {
         const std::optional<PlayerProfile>* slot = nullptr;
-        if (id == SerialIdentifier::OUTPUT_JACK) slot = &outputProfile;
-        else if (id == SerialIdentifier::INPUT_JACK) slot = &inputProfile;
+        if (id == SerialIdentifier::OUTPUT_JACK)
+            slot = &outputProfile;
+        else if (id == SerialIdentifier::INPUT_JACK)
+            slot = &inputProfile;
         if (slot == nullptr || !slot->has_value()) {
             length = 0;
             return nullptr;
@@ -404,8 +407,7 @@ public:
     /** Delivers frame from senderMac into this tap's own receiveHandler. */
     void deliverFrameFrom(const uint8_t* senderMac, const MatchPacket* frame) {
         if (frame == nullptr) return;
-        deliverBytesTo(senderMac, reinterpret_cast<const uint8_t*>(frame),
-                       sizeof(*frame));
+        deliverBytesTo(senderMac, reinterpret_cast<const uint8_t*>(frame), sizeof(*frame));
     }
 
     /** Feeds raw wire bytes into this radio's manager as the driver would. */
@@ -459,7 +461,7 @@ public:
         // The real driver registers a permanent broadcast peer at radio init and
         // hands its address back here; broadcast fan-out is unreachable without it.
         ON_CALL(*mockPeerComms, getGlobalBroadcastAddress())
-            .WillByDefault(testing::Return(BROADCAST_MAC));
+        .WillByDefault(testing::Return(BROADCAST_MAC));
     }
 
     ~MockDevice() {

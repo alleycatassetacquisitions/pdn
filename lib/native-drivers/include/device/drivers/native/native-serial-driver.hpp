@@ -37,9 +37,7 @@ public:
     }
 
     /** Returns one when the input queue has data, zero otherwise. */
-    int available() override {
-        return inputBuffer.empty() ? 0 : 1;
-    }
+    int available() override { return inputBuffer.empty() ? 0 : 1; }
 
     int peek() override {
         if (inputBuffer.empty()) return -1;
@@ -102,9 +100,7 @@ public:
     }
 
     /** Routes RX bytes to the byte callback in exec(); see HWSerialWrapper. */
-    void setByteCallback(const SerialByteCallback& callback) override {
-        byteCallback = callback;
-    }
+    void setByteCallback(const SerialByteCallback& callback) override { byteCallback = callback; }
 
     /**
      * True when a byte callback is installed (HELLO/binary mode), so the cable
@@ -130,7 +126,7 @@ public:
             inputBuffer.pop();  // Drop oldest
         }
         inputBuffer.push(input);
-        
+
         // Clean the message by stripping framing (if present)
         // Framing: STRING_START (*) at beginning, STRING_TERM (\r) at end
         std::string cleanMsg = input;
@@ -163,7 +159,7 @@ public:
     // Message history access for CLI display
     const std::deque<std::string>& getSentHistory() const { return sentHistory_; }
     const std::deque<std::string>& getReceivedHistory() const { return receivedHistory_; }
-    
+
     /** Returns the number of input queue entries for the simulator. */
     size_t getInputQueueSize() const { return inputBuffer.size(); }
     /** Returns the buffered output size for the simulator. */

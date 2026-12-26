@@ -34,16 +34,14 @@ TEST(ReliableTransportTest, seqIdReachesTheBytesHandedToTheRadio) {
     WirelessManager wm(&mockComms, nullptr);
     ReliableTransport transport(&wm);
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     ASSERT_NE(ch, nullptr);
 
     std::vector<uint8_t> onTheWire;
     EXPECT_CALL(mockComms, sendData(_, PktType::kChainGameEvent, _, _))
-        .WillOnce(DoAll(Invoke([&onTheWire](const uint8_t*, PktType,
-                                           const uint8_t* data, const size_t len) {
-                            onTheWire.assign(data, data + len);
-                        }),
-                        Return(1)));
+    .WillOnce(DoAll(Invoke([&onTheWire](const uint8_t*, PktType, const uint8_t* data,
+                                        const size_t len) { onTheWire.assign(data, data + len); }),
+                    Return(1)));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload payload{};
@@ -52,7 +50,7 @@ TEST(ReliableTransportTest, seqIdReachesTheBytesHandedToTheRadio) {
     ASSERT_NE(seq, 0);
     ASSERT_EQ(onTheWire.size(), sizeof(TransportTestPayload));
     EXPECT_EQ(onTheWire[offsetof(TransportTestPayload, seqId)], seq)
-        << "the seqId the channel returned is not in the bytes the radio was given";
+    << "the seqId the channel returned is not in the bytes the radio was given";
     EXPECT_EQ(payload.seqId, seq) << "the id did not reach the caller's struct";
 }
 
@@ -64,10 +62,10 @@ TEST(ReliableTransportTest, reclaimSamePayloadReturnsSameChannel) {
     WirelessManager wm(&mockComms, nullptr);
     ReliableTransport transport(&wm);
     ReliableChannel<TransportTestPayload>* first = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     ASSERT_NE(first, nullptr);
     ReliableChannel<TransportTestPayload>* again = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     EXPECT_EQ(again, first);
 }
 
@@ -84,10 +82,10 @@ TEST(ReliableTransportTest, reclaimDifferentPayloadOnSameTypeRejected) {
     WirelessManager wm(&mockComms, nullptr);
     ReliableTransport transport(&wm);
     ReliableChannel<TransportTestPayload>* first = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     ASSERT_NE(first, nullptr);
-    ReliableChannel<WiderPayload>* collision = transport.channel<WiderPayload>(
-        PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
+    ReliableChannel<WiderPayload>* collision =
+    transport.channel<WiderPayload>(PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     EXPECT_EQ(collision, nullptr);
 }
 
@@ -97,8 +95,7 @@ TEST(ReliableTransportTest, deliverIncomingReturnsFalseWhenChannelMissing) {
     ReliableTransport transport(&wm);
     uint8_t from[6] = {1, 2, 3, 4, 5, 6};
     uint8_t data[4] = {0};
-    EXPECT_FALSE(transport.deliverIncoming(
-        PktType::kChainGameEvent, from, data, sizeof(data)));
+    EXPECT_FALSE(transport.deliverIncoming(PktType::kChainGameEvent, from, data, sizeof(data)));
 }
 
 TEST(ReliableTransportTest, sendReliableTriggersAck) {
@@ -108,8 +105,7 @@ TEST(ReliableTransportTest, sendReliableTriggersAck) {
 
     bool abandoned = false;
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [&](uint8_t, const uint8_t*) { abandoned = true; });
+    PktType::kChainGameEvent, [&](uint8_t, const uint8_t*) { abandoned = true; });
 
     bool received = false;
     TransportTestPayload deliveredP{};
@@ -121,8 +117,8 @@ TEST(ReliableTransportTest, sendReliableTriggersAck) {
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -144,10 +140,8 @@ TEST(ReliableTransportTest, sendReliableTriggersAck) {
     TransportTestPayload incoming{};
     incoming.cmd = 99;
     incoming.seqId = 42;
-    transport.deliverIncoming(PktType::kChainGameEvent,
-                              target,
-                              reinterpret_cast<const uint8_t*>(&incoming),
-                              sizeof(incoming));
+    transport.deliverIncoming(PktType::kChainGameEvent, target,
+                              reinterpret_cast<const uint8_t*>(&incoming), sizeof(incoming));
     ASSERT_TRUE(received);
     ASSERT_EQ(deliveredP.cmd, 99);
 }
@@ -158,14 +152,13 @@ TEST(ReliableTransportTest, sendFailLeavesPendingForBackoffRetry) {
     ReliableTransport transport(&wm);
 
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -187,14 +180,13 @@ TEST(ReliableTransportTest, sendResultSeqIdZeroDoesNotAck) {
     ReliableTransport transport(&wm);
 
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -206,7 +198,8 @@ TEST(ReliableTransportTest, sendResultSeqIdZeroDoesNotAck) {
     TransportTestPayload fireAndForget{};
     fireAndForget.seqId = 0;
     transport.onSendResult(PktType::kChainGameEvent, target,
-                           reinterpret_cast<const uint8_t*>(&fireAndForget), sizeof(fireAndForget), true);
+                           reinterpret_cast<const uint8_t*>(&fireAndForget), sizeof(fireAndForget),
+                           true);
     EXPECT_TRUE(ch->isPending(target));
 }
 
@@ -219,18 +212,17 @@ TEST(ReliableTransportTest, abandonWhenSpanRunsOut) {
     uint8_t abandonedSeqId = 0;
     std::array<uint8_t, 6> abandonedMac{};
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [&](uint8_t seqId, const uint8_t* mac) {
-            abandonCount++;
-            abandonedSeqId = seqId;
-            std::memcpy(abandonedMac.data(), mac, 6);
-        });
+    PktType::kChainGameEvent, [&](uint8_t seqId, const uint8_t* mac) {
+        abandonCount++;
+        abandonedSeqId = seqId;
+        std::memcpy(abandonedMac.data(), mac, 6);
+    });
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -263,8 +255,7 @@ TEST(ReliableTransportTest, aSendTheRadioNeverTookIsAbandonedOnTime) {
 
     int abandonCount = 0;
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [&](uint8_t, const uint8_t*) { abandonCount++; });
+    PktType::kChainGameEvent, [&](uint8_t, const uint8_t*) { abandonCount++; });
 
     using ::testing::_;
     using ::testing::Return;
@@ -278,8 +269,7 @@ TEST(ReliableTransportTest, aSendTheRadioNeverTookIsAbandonedOnTime) {
     ch->sendReliable(target, p);
 
     // Still inside the span: the frame keeps being offered to the path.
-    for (unsigned long elapsed = 0; elapsed < Resender::RETRANSMIT_SPAN_MS - 100;
-         elapsed += 20) {
+    for (unsigned long elapsed = 0; elapsed < Resender::RETRANSMIT_SPAN_MS - 100; elapsed += 20) {
         clock.advance(20);
         transport.sync();
     }
@@ -306,16 +296,15 @@ TEST(ReliableTransportTest, ackRoutesByPktType) {
     ReliableTransport transport(&wm);
 
     ReliableChannel<TransportTestPayload>* chA = transport.channel<TransportTestPayload>(
-        PktType::kShootoutCommand,
-        [](uint8_t, const uint8_t*) {});
+    PktType::kShootoutCommand, [](uint8_t, const uint8_t*) {});
     ReliableChannel<TransportTestPayload>* chB =
     transport.channel<TransportTestPayload>(PktType::kMatchCommand, [](uint8_t, const uint8_t*) {});
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -350,18 +339,18 @@ TEST(ReliableTransportTest, droppedNonFinalSlotStillRetransmits) {
     int abandonCount = 0;
     uint8_t abandonedSeqId = 0;
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kShootoutCommand,
-        [&](uint8_t seqId, const uint8_t*) {
-            abandonCount++;
-            abandonedSeqId = seqId;
-        },
-        Resender::SendMode::KEEP_DISTINCT);  // stream channel, like BRACKET_ENTRY
+    PktType::kShootoutCommand,
+    [&](uint8_t seqId, const uint8_t*) {
+        abandonCount++;
+        abandonedSeqId = seqId;
+    },
+    Resender::SendMode::KEEP_DISTINCT);  // stream channel, like BRACKET_ENTRY
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t target[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -402,15 +391,14 @@ TEST(ReliableTransportTest, duplicateReliableDeliveryDispatchesOnce) {
 
     int deliveries = 0;
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     ch->onReceive([&](const uint8_t*, const TransportTestPayload&) { deliveries++; });
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t from[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -440,15 +428,14 @@ TEST(ReliableTransportTest, unsequencedDeliveryNeverDeduped) {
 
     int deliveries = 0;
     ReliableChannel<TransportTestPayload>* ch = transport.channel<TransportTestPayload>(
-        PktType::kChainGameEvent,
-        [](uint8_t, const uint8_t*) {});
+    PktType::kChainGameEvent, [](uint8_t, const uint8_t*) {});
     ch->onReceive([&](const uint8_t*, const TransportTestPayload&) { deliveries++; });
 
     using ::testing::_;
     using ::testing::Return;
     EXPECT_CALL(mockComms, sendData(_, _, _, _))
-        .Times(::testing::AnyNumber())
-        .WillRepeatedly(Return(1));
+    .Times(::testing::AnyNumber())
+    .WillRepeatedly(Return(1));
 
     uint8_t from[6] = {1, 2, 3, 4, 5, 6};
     TransportTestPayload p{};
@@ -469,15 +456,15 @@ TEST(ReliableTransportTest, destroyingAChannelStopsItsPendingSends) {
     int frames = 0;
     ON_CALL(comms, getPeerCommsState()).WillByDefault(::testing::Return(PeerCommsState::ENABLED));
     ON_CALL(comms, sendData(::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillByDefault([&frames](const uint8_t*, PktType, const uint8_t*, const size_t) {
-            frames++;
-            return 1;
-        });
+    .WillByDefault([&frames](const uint8_t*, PktType, const uint8_t*, const size_t) {
+        frames++;
+        return 1;
+    });
 
     const uint8_t peer[6] = {0x02, 0, 0, 0, 0, 0x09};
     {
-        ReliableChannel<TransportTestPayload> channel(
-            &wm, &resender, PktType::kShootoutCommand, nullptr);
+        ReliableChannel<TransportTestPayload> channel(&wm, &resender, PktType::kShootoutCommand,
+                                                      nullptr);
         TransportTestPayload p{};
         channel.sendReliable(peer, p);
         ASSERT_EQ(frames, 1);

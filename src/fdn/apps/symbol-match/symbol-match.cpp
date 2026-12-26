@@ -8,9 +8,7 @@ SymbolMatchApp::SymbolMatchApp(RemoteDeviceCoordinator* remoteDeviceCoordinator,
     , symbolManager(new SymbolManager())
     , symbolWirelessManager(symbolWirelessManager) {}
 
-SymbolMatchApp::~SymbolMatchApp() {
-    delete symbolManager;
-}
+SymbolMatchApp::~SymbolMatchApp() { delete symbolManager; }
 
 void SymbolMatchApp::populateStateMap() {
     auto* selection = new Selection(symbolManager, remoteDeviceCoordinator, symbolWirelessManager);

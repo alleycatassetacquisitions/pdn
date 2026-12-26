@@ -176,9 +176,7 @@ public:
     }
 
     /** Routes RX bytes to the byte callback in exec(); see HWSerialWrapper. */
-    void setByteCallback(const SerialByteCallback& callback) override {
-        byteCallback = callback;
-    }
+    void setByteCallback(const SerialByteCallback& callback) override { byteCallback = callback; }
 
 private:
     int readByte(uint32_t timeoutMs) {

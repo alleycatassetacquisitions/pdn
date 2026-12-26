@@ -9,8 +9,7 @@ Lose::Lose(const GameContext& ctx)
     : TypedState<PDN>(LOSE)
     , player(ctx.player)
     , posseManager(ctx.posseManager)
-    , matchManager(ctx.matchManager) {
-}
+    , matchManager(ctx.matchManager) {}
 
 Lose::~Lose() {
     player = nullptr;

@@ -35,18 +35,17 @@ ReliableChannelBase::ReliableChannelBase(WirelessManager* wirelessManager, Resen
     // arrive retries to abandonment in silence.
     if (this->wirelessManager == nullptr) return;
     this->wirelessManager->setEspNowPacketHandler(
-        type,
-        [](const uint8_t* src, const uint8_t* data, const size_t len, void* ctx) {
-            static_cast<ReliableChannelBase*>(ctx)->deliverBytes(src, data, len);
-        },
-        this);
+    type,
+    [](const uint8_t* src, const uint8_t* data, const size_t len, void* ctx) {
+        static_cast<ReliableChannelBase*>(ctx)->deliverBytes(src, data, len);
+    },
+    this);
     this->wirelessManager->setEspNowSendStatusHandler(
-        type,
-        [](const uint8_t* dst, const uint8_t* data, const size_t len,
-           bool success, void* ctx) {
-            static_cast<ReliableChannelBase*>(ctx)->onSendResult(dst, data, len, success);
-        },
-        this);
+    type,
+    [](const uint8_t* dst, const uint8_t* data, const size_t len, bool success, void* ctx) {
+        static_cast<ReliableChannelBase*>(ctx)->onSendResult(dst, data, len, success);
+    },
+    this);
 }
 
 ReliableChannelBase::~ReliableChannelBase() {
@@ -66,9 +65,7 @@ bool ReliableChannelBase::isPending(const uint8_t* mac) const {
     return resender->isPending(packetType, mac);
 }
 
-void ReliableChannelBase::cancel(const uint8_t* mac) {
-    resender->cancel(packetType, mac);
-}
+void ReliableChannelBase::cancel(const uint8_t* mac) { resender->cancel(packetType, mac); }
 
 uint8_t ReliableChannelBase::nextSeqId() {
     // 0 is reserved for "no ack expected"; skip it on wrap.
@@ -98,6 +95,6 @@ bool ReliableChannelBase::isDuplicateReliableRx(const uint8_t* fromMac, uint8_t 
 }
 
 void ReliableChannelBase::logLengthMismatch(PktType type, size_t got, size_t want) {
-    LOG_W(RELIABLE_CHANNEL_TAG, "reliable rx len mismatch type=%u got=%zu want=%zu",
-          (unsigned)type, got, want);
+    LOG_W(RELIABLE_CHANNEL_TAG, "reliable rx len mismatch type=%u got=%zu want=%zu", (unsigned)type,
+          got, want);
 }

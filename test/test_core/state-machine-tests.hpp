@@ -258,14 +258,10 @@ public:
     }
 
     /** Reports whether the test machine has a pending transition. */
-    bool getTransitionReadyFlag() {
-        return pendingTransition != nullptr;
-    }
+    bool getTransitionReadyFlag() { return pendingTransition != nullptr; }
 
     /** Returns the pending destination or null if no transition is ready. */
-    State* getNewState() {
-        return pendingTransition ? pendingTransition->getNextState() : nullptr;
-    }
+    State* getNewState() { return pendingTransition ? pendingTransition->getNextState() : nullptr; }
 };
 
 class StateMachineTestSuite : public testing::Test {

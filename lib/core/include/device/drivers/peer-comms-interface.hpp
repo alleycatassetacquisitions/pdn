@@ -14,7 +14,8 @@ public:
     using PacketCallback = std::function<void(const uint8_t* src, const uint8_t* data, const size_t length, void* ctx)>;
     // Accepted packets report the radio verdict or immediate radio refusal; this is
     // reliable transport's only delivery signal. disable() can drop frames silently.
-    using SendStatusCallback = std::function<void(const uint8_t* dst, const uint8_t* data, const size_t length, bool success, void* ctx)>;
+    using SendStatusCallback = std::function<void(const uint8_t* dst, const uint8_t* data,
+                                                  const size_t length, bool success, void* ctx)>;
 
     virtual ~PeerCommsInterface() = default;
     virtual int sendData(const uint8_t* dst, PktType packetType, const uint8_t* data, const size_t length) = 0;

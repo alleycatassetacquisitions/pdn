@@ -45,9 +45,7 @@ MatchManager::MatchManager(WirelessManager* wirelessManager)
     });
 }
 
-void MatchManager::sync() {
-    resender.sync();
-}
+void MatchManager::sync() { resender.sync(); }
 
 uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* matchId,
                                   long drawTime, unsigned long boostMs, bool isHunter) {
@@ -107,8 +105,7 @@ void MatchManager::clearCurrentMatch() {
     activeMatchState = ActiveMatchState{};
 }
 
-void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac,
-                              bool localIsHunter) {
+void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter) {
     activeMatchState.localIsHunter = localIsHunter;
     activeMatchState.match.emplace(matchId);
     activeMatchState.match->setPlayer(localIsHunter, player->getServerPlayerId(),

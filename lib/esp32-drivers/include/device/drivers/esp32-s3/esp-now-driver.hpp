@@ -184,8 +184,7 @@ public:
             // back), and set_channel fails until it resolves. Without the retry,
             // ESP-NOW runs on whatever channel the scan stopped at until the
             // next mode switch.
-            LOG_E("ENC", "channel pin to %d failed; retrying from exec()",
-                  ESPNOW_CHANNEL);
+            LOG_E("ENC", "channel pin to %d failed; retrying from exec()", ESPNOW_CHANNEL);
             lastChannelPinMs = nowMs();
         }
 
@@ -255,8 +254,8 @@ public:
 
         // One frame carries the whole payload (ESP-NOW v2.0). Build header +
         // data in a single buffer and queue it.
-        uint8_t* buf = static_cast<uint8_t*>(
-            heap_caps_malloc(sizeof(DataPktHdr) + length, MALLOC_CAP_SPIRAM));
+        uint8_t* buf =
+        static_cast<uint8_t*>(heap_caps_malloc(sizeof(DataPktHdr) + length, MALLOC_CAP_SPIRAM));
         if (!buf) {
             LOG_E("ENC", "Failed to allocate %lu byte buffer for ESP-NOW send\n",
                   sizeof(DataPktHdr) + length);
@@ -303,7 +302,8 @@ public:
      * SEND_SUCCESS or a final SEND_FAIL for a packet of this type. Drives the
      * reliable-transport ack.
      */
-    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback, void* ctx) override {
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback,
+                              void* ctx) override {
         sendStatusHandlers[(int)packetType].first = callback;
         sendStatusHandlers[(int)packetType].second = ctx;
     }
@@ -334,8 +334,7 @@ public:
         const uint64_t macAddr64 = MacToUInt64(macAddr);
         int rssi = RSSI_UNKNOWN;
         xSemaphoreTake(recvMutex, portMAX_DELAY);
-        std::unordered_map<uint64_t, int>::const_iterator entry =
-            rssiTracker.find(macAddr64);
+        std::unordered_map<uint64_t, int>::const_iterator entry = rssiTracker.find(macAddr64);
         if (entry != rssiTracker.end()) rssi = entry->second;
         xSemaphoreGive(recvMutex);
         return rssi;
@@ -367,8 +366,10 @@ private:
         : PeerCommsDriverInterface(name)
         , recvMutex(xSemaphoreCreateMutex())
         , sendMutex(xSemaphoreCreateMutex())
-        , pktHandlerCallbacks((int)PktType::kNumPacketTypes, std::pair<PacketCallback, void*>(nullptr, nullptr))
-        , sendStatusHandlers((int)PktType::kNumPacketTypes, std::pair<SendStatusCallback, void*>(nullptr, nullptr)) {
+        , pktHandlerCallbacks((int)PktType::kNumPacketTypes,
+                              std::pair<PacketCallback, void*>(nullptr, nullptr))
+        , sendStatusHandlers((int)PktType::kNumPacketTypes,
+                             std::pair<SendStatusCallback, void*>(nullptr, nullptr)) {
         // ESP-NOW initialization happens in enable() -> initializeEspNow()
         // after WiFi has been set up. RSSI is read directly from each receive
         // callback (esp_now_recv_info_t::rx_ctrl), so no promiscuous mode.
@@ -461,9 +462,8 @@ private:
         // parameter is documented for removal in a future IDF release. The two
         // enums share values (ESP_NOW_SEND_SUCCESS == WIFI_SEND_SUCCESS).
         manager->pendingCompletion.store(
-            esp_now_info->tx_status == WIFI_SEND_SUCCESS ? Completion::SUCCEEDED
-                                                        : Completion::FAILED,
-            std::memory_order_release);
+        esp_now_info->tx_status == WIFI_SEND_SUCCESS ? Completion::SUCCEEDED : Completion::FAILED,
+        std::memory_order_release);
     }
 
     /**
@@ -478,7 +478,7 @@ private:
      */
     void applySendResult() {
         const Completion outcome =
-            pendingCompletion.exchange(Completion::NONE, std::memory_order_acquire);
+        pendingCompletion.exchange(Completion::NONE, std::memory_order_acquire);
         if (outcome == Completion::NONE) return;
         // An empty slot means the verdict is for a frame disable() already
         // released: drop it.
@@ -495,8 +495,7 @@ private:
         // gets, and several senders have no retry but this one.
         if (inFlightRetries < MAX_SEND_RETRIES) {
             ++inFlightRetries;
-            LOG_W("ENC", "Send FAILED (retry %d/%d)", inFlightRetries,
-                  MAX_SEND_RETRIES);
+            LOG_W("ENC", "Send FAILED (retry %d/%d)", inFlightRetries, MAX_SEND_RETRIES);
             if (transmitInFlight()) return;
             // Refused, so no completion is coming for it either.
             finishInFlight(false);
@@ -571,9 +570,8 @@ private:
         if (type < (int)PktType::kNumPacketTypes) {
             SendStatusCallback cb = sendStatusHandlers[type].first;
             if (cb) {
-                cb(frame.dstMac, frame.ptr + sizeof(DataPktHdr),
-                   frame.len - sizeof(DataPktHdr), success,
-                   sendStatusHandlers[type].second);
+                cb(frame.dstMac, frame.ptr + sizeof(DataPktHdr), frame.len - sizeof(DataPktHdr),
+                   success, sendStatusHandlers[type].second);
             }
         }
         free(frame.ptr);
@@ -611,8 +609,7 @@ private:
         // called to do and turn the send into a guaranteed NOT_FOUND.
         esp_now_peer_num_t num_peers = {};
         const esp_err_t countErr = esp_now_get_peer_num(&num_peers);
-        if (countErr != ESP_OK)
-            LOG_W("ENC", "ESP-NOW peer count unavailable: 0x%X", countErr);
+        if (countErr != ESP_OK) LOG_W("ENC", "ESP-NOW peer count unavailable: 0x%X", countErr);
         if (num_peers.total_num >= ESP_NOW_MAX_TOTAL_PEER_NUM) {
             // Full: give up a slot so the send can go out. Which one barely
             // matters, because whoever still wants the evicted MAC re-registers
@@ -700,16 +697,13 @@ private:
         uint8_t primary;
         wifi_second_chan_t secondary;
         esp_wifi_get_channel(&primary, &secondary);
-        LOG_I("ENC", "WiFi channel set to: %d (requested: %d)", primary,
-              ESPNOW_CHANNEL);
+        LOG_I("ENC", "WiFi channel set to: %d (requested: %d)", primary, ESPNOW_CHANNEL);
         return primary == ESPNOW_CHANNEL;
     }
 
     // esp_timer counts microseconds since boot in 64 bits; narrowing is what
     // makes this wrap where a 32-bit millisecond count does.
-    static unsigned long nowMs() {
-        return static_cast<unsigned long>(esp_timer_get_time() / 1000);
-    }
+    static unsigned long nowMs() { return static_cast<unsigned long>(esp_timer_get_time() / 1000); }
 
     static constexpr unsigned long CHANNEL_PIN_RETRY_MS = 100;
     bool channelPinPending = false;

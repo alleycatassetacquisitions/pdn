@@ -78,19 +78,20 @@ void SymbolIdle::onStateMounted(FDN* fdn) {
             if (mountedFdn) { renderSymbolScreen(mountedFdn); syncMatchSideLights(mountedFdn); }
         }, SerialIdentifier::INPUT_JACK_SECONDARY);
 
-    for (SerialIdentifier jack : {SerialIdentifier::INPUT_JACK, SerialIdentifier::INPUT_JACK_SECONDARY}) {
+    for (SerialIdentifier jack :
+         {SerialIdentifier::INPUT_JACK, SerialIdentifier::INPUT_JACK_SECONDARY}) {
         const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(jack);
         if (peerMac) {
             symbolWirelessManager->setMacPeer(peerMac);
-            symbolWirelessManager->sendPacket(
-                SMCommand::SEND_SYMBOL,
-                symbolManager->getSymbol(jack)->getSymbolId(),
-                jack);
+            symbolWirelessManager->sendPacket(SMCommand::SEND_SYMBOL,
+                                              symbolManager->getSymbol(jack)->getSymbolId(), jack);
         }
     }
 
-    leftConnected = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) == JackStatus::CONNECTED;
-    rightConnected = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK_SECONDARY) == JackStatus::CONNECTED;
+    leftConnected =
+    remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) == JackStatus::CONNECTED;
+    rightConnected = remoteDeviceCoordinator->getJackStatus(
+                     SerialIdentifier::INPUT_JACK_SECONDARY) == JackStatus::CONNECTED;
     bool leftLeds  = symbolManager->isMatched(SerialIdentifier::INPUT_JACK) && symbolSentLeft;
     bool rightLeds = symbolManager->isMatched(SerialIdentifier::INPUT_JACK_SECONDARY) && symbolSentRight;
     lastSideLightLeft_  = leftLeds;
@@ -104,8 +105,10 @@ void SymbolIdle::onStateLoop(FDN* fdn) {
         return;
     }
 
-    leftConnected = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) == JackStatus::CONNECTED;
-    rightConnected = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK_SECONDARY) == JackStatus::CONNECTED;
+    leftConnected =
+    remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) == JackStatus::CONNECTED;
+    rightConnected = remoteDeviceCoordinator->getJackStatus(
+                     SerialIdentifier::INPUT_JACK_SECONDARY) == JackStatus::CONNECTED;
 
     if (!leftConnected) {
         symbolManager->setMatched(SerialIdentifier::INPUT_JACK, false);

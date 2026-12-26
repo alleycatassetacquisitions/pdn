@@ -18,6 +18,4 @@ inline uint16_t crc16Update(uint16_t crc, const uint8_t* data, size_t len) {
     return crc;
 }
 
-inline uint16_t crc16(const uint8_t* data, size_t len) {
-    return crc16Update(0x0000, data, len);
-}
+inline uint16_t crc16(const uint8_t* data, size_t len) { return crc16Update(0x0000, data, len); }

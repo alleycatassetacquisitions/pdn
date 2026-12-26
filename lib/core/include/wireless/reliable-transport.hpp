@@ -33,9 +33,9 @@ public:
      * sizes, not different types of equal size.
      */
     template <class P>
-    auto channel(PktType type,
-                                ReliableChannelBase::OnAbandon onAbandon = {},
-                                Resender::SendMode sendMode = Resender::SendMode::SUPERSEDE_PER_TARGET) -> ReliableChannel<P>* {
+    auto channel(PktType type, ReliableChannelBase::OnAbandon onAbandon = {},
+                 Resender::SendMode sendMode = Resender::SendMode::SUPERSEDE_PER_TARGET)
+    -> ReliableChannel<P>* {
         std::map<PktType, ReliableChannelBase*>::iterator it = registry.find(type);
         if (it != registry.end()) {
             if (it->second->payloadSize() != sizeof(P)) {
@@ -45,8 +45,8 @@ public:
             it->second->setOnAbandon(std::move(onAbandon));
             return static_cast<ReliableChannel<P>*>(it->second);
         }
-        ReliableChannel<P>* raw = new ReliableChannel<P>(
-            wirelessManager, &resender, type, std::move(onAbandon), sendMode);
+        ReliableChannel<P>* raw =
+        new ReliableChannel<P>(wirelessManager, &resender, type, std::move(onAbandon), sendMode);
         registry.insert({type, raw});
         return raw;
     }
@@ -57,16 +57,15 @@ public:
      * Not on the driver's path — each channel installs its own send-status
      * handler and the driver calls it directly.
      */
-    void onSendResult(PktType type, const uint8_t* toMac,
-                      const uint8_t* data, size_t len, bool success);
+    void onSendResult(PktType type, const uint8_t* toMac, const uint8_t* data, size_t len,
+                      bool success);
 
     /**
      * Test seam, paired with onSendResult: dispatches an inbound packet to the
      * channel claiming this PktType. Returns false if no channel is registered.
      * Not on the driver's path — each channel installs its own packet handler.
      */
-    bool deliverIncoming(PktType type, const uint8_t* fromMac,
-                         const uint8_t* data, size_t len);
+    bool deliverIncoming(PktType type, const uint8_t* fromMac, const uint8_t* data, size_t len);
 
     /** Drives Resender retransmits and abandon dispatch; must run every tick. */
     void sync();
@@ -75,8 +74,7 @@ private:
     // Logs a PktType claimed with two different payload sizes (a wiring bug).
     static void logChannelTypeCollision(PktType type, size_t got, size_t have);
 
-    void onResenderAbandon(PktType type, uint8_t seqId,
-                           const uint8_t* targetMac);
+    void onResenderAbandon(PktType type, uint8_t seqId, const uint8_t* targetMac);
 
     WirelessManager* wirelessManager;
     Resender resender;

@@ -35,7 +35,7 @@ unsigned long SerialFrameParser::nowMs() {
 size_t SerialFrameParser::opcodePayloadLen(uint8_t opcode) {
     switch (opcode) {
         case OP_HELLO: return HELLO_PAYLOAD_LEN;
-        default:       return 0;
+        default: return 0;
     }
 }
 
@@ -129,12 +129,13 @@ void SerialFrameParser::consumeByte(uint8_t b) {
         case ParseState::READING_CRC:
             parser.crcBytes[parser.crcBytesRead++] = b;
             if (parser.crcBytesRead == 2) {
-                const uint16_t got = (static_cast<uint16_t>(parser.crcBytes[0]) << 8) | static_cast<uint16_t>(parser.crcBytes[1]);
+                const uint16_t got = (static_cast<uint16_t>(parser.crcBytes[0]) << 8) |
+                                     static_cast<uint16_t>(parser.crcBytes[1]);
                 // CRC covers opcode + payload; fold the two spans into a
                 // running CRC to avoid a per-frame copy.
                 uint16_t expected = crc16(&parser.opcode, 1);
-                expected = crc16Update(expected, parser.payloadBuf.data(),
-                                       parser.payloadBuf.size());
+                expected =
+                crc16Update(expected, parser.payloadBuf.data(), parser.payloadBuf.size());
                 if (got != expected) {
                     resyncFromConsumedBytes();
                     break;

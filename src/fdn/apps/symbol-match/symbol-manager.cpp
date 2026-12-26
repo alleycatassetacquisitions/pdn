@@ -30,9 +30,7 @@ void SymbolManager::refreshSymbols() {
           || symbols[SerialIdentifier::INPUT_JACK_SECONDARY]->getSymbolId() == prevRight);
 }
 
-Symbol* SymbolManager::getSymbol(SerialIdentifier jack) {
-    return symbols[jack];
-}
+Symbol* SymbolManager::getSymbol(SerialIdentifier jack) { return symbols[jack]; }
 
 const char* SymbolManager::getSymbolGlyph(SerialIdentifier jack) {
     return symbols[jack]->getSymbolGlyph();

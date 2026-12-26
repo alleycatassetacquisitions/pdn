@@ -50,7 +50,8 @@ public:
     void end() override {}
 
     /** Reads one byte back, or `defaultValue` when the key is unset. */
-    uint8_t readUChar(const std::string& ns, const std::string& key, uint8_t defaultValue) override {
+    uint8_t readUChar(const std::string& ns, const std::string& key,
+                      uint8_t defaultValue) override {
         requireRegisteredNamespace(ns);
         auto it = ucharStorage.find(compositeKey(ns, key));
         return it != ucharStorage.end() ? it->second : defaultValue;

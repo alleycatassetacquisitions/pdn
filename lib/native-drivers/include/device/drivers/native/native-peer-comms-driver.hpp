@@ -66,8 +66,7 @@ public:
             DeferredSendResult& r = sendResultQueue.front();
             auto it = sendStatusHandlers.find(r.type);
             if (it != sendStatusHandlers.end()) {
-                it->second.callback(r.dst, r.data.data(), r.data.size(), true,
-                                    it->second.context);
+                it->second.callback(r.dst, r.data.data(), r.data.size(), true, it->second.context);
             }
             sendResultQueue.pop();
         }
@@ -105,7 +104,7 @@ public:
         entry.packetType = packetType;
         entry.length = length;
         addToHistory(entry);
-        
+
         NativePeerBroker::getInstance().sendPacket(macAddress, dst, packetType, data, length);
 
         // Report SEND_SUCCESS on the next exec() (never inline: that would
@@ -133,7 +132,8 @@ public:
      * Registers the SEND_SUCCESS/SEND_FAIL observer for a PktType; the sim
      * reports success for every send on the next exec().
      */
-    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback, void* ctx) override {
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback,
+                              void* ctx) override {
         sendStatusHandlers[packetType] = {callback, ctx};
     }
 
@@ -148,9 +148,7 @@ public:
     }
 
     /** Returns the address assigned by the native broker. */
-    uint8_t* getMacAddress() override {
-        return macAddress;
-    }
+    uint8_t* getMacAddress() override { return macAddress; }
 
     /**
      * Called by the broker to deliver a packet to this peer.
@@ -176,9 +174,8 @@ public:
      */
     std::string getMacString() const {
         char buf[18];
-        snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
-                 macAddress[0], macAddress[1], macAddress[2],
-                 macAddress[3], macAddress[4], macAddress[5]);
+        snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", macAddress[0], macAddress[1],
+                 macAddress[2], macAddress[3], macAddress[4], macAddress[5]);
         return std::string(buf);
     }
 

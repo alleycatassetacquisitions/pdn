@@ -24,9 +24,7 @@ public:
      * wireless manager outlive the session, so the destructor empties every slot
      * holding `this`.
      */
-    GameSession(Player* player,
-                Device* pdn,
-                SymbolWirelessManager* symbolWirelessManager);
+    GameSession(Player* player, Device* pdn, SymbolWirelessManager* symbolWirelessManager);
     /** Drops the callbacks that capture `this`, then frees the managers it owns. */
     ~GameSession();
 
@@ -55,8 +53,8 @@ private:
 
     /** Adapts a member handler to the radio's C-style callback; ctx is the GameSession. */
     template <void (GameSession::*Handler)(const uint8_t*, const uint8_t*, size_t)>
-    static void dispatchTo(const uint8_t* fromMac, const uint8_t* data,
-                           const size_t dataLen, void* ctx) {
+    static void dispatchTo(const uint8_t* fromMac, const uint8_t* data, const size_t dataLen,
+                           void* ctx) {
         (static_cast<GameSession*>(ctx)->*Handler)(fromMac, data, dataLen);
     }
 

@@ -19,7 +19,6 @@ inline constexpr int HELLO_LINK_IDLE = 90;
 inline constexpr int HELLO_LINK_CONNECTING = 91;
 inline constexpr int HELLO_LINK_CONNECTED = 92;
 
-
 struct HelloLinkContext {
     SerialIdentifier jack{};
     std::function<unsigned long()> nowMs;
@@ -88,7 +87,8 @@ class HelloConnectingState : public TypedState<Device> {
 public:
     /** Uses the shared jack context for the handshake. */
     explicit HelloConnectingState(HelloLinkContext* context)
-        : TypedState<Device>(HELLO_LINK_CONNECTING), context(context) {}
+        : TypedState<Device>(HELLO_LINK_CONNECTING)
+        , context(context) {}
 
     /** Starts the timeout and requests context for this jack. */
     void onStateMounted(Device*) override {
@@ -120,7 +120,8 @@ class HelloConnectedState : public TypedState<Device> {
 public:
     /** Tracks liveness using the shared jack context. */
     explicit HelloConnectedState(HelloLinkContext* context)
-        : TypedState<Device>(HELLO_LINK_CONNECTED), context(context) {}
+        : TypedState<Device>(HELLO_LINK_CONNECTED)
+        , context(context) {}
 
     /** Reports this jack as connected. */
     void onStateMounted(Device*) override {
@@ -143,7 +144,8 @@ class HelloLinkMachine : public StateMachine {
 public:
     /** Owns the context for one physical jack. */
     explicit HelloLinkMachine(HelloLinkContext context)
-        : StateMachine(HELLO_LINK_MACHINE), context(std::move(context)) {}
+        : StateMachine(HELLO_LINK_MACHINE)
+        , context(std::move(context)) {}
 
     /** Installs the idle, connecting and connected states and their transitions. */
     void populateStateMap() override {
@@ -151,14 +153,14 @@ public:
         auto* connecting = new HelloConnectingState(&context);
         auto* connected = new HelloConnectedState(&context);
 
-        idle->addTransition(new StateTransition(
-            [idle] { return idle->transitionToConnecting(); }, connecting));
+        idle->addTransition(
+        new StateTransition([idle] { return idle->transitionToConnecting(); }, connecting));
         connecting->addTransition(new StateTransition(
-            [connecting] { return connecting->transitionToConnected(); }, connected));
-        connecting->addTransition(new StateTransition(
-            [connecting] { return connecting->transitionToIdle(); }, idle));
-        connected->addTransition(new StateTransition(
-            [connected] { return connected->transitionToIdle(); }, idle));
+        [connecting] { return connecting->transitionToConnected(); }, connected));
+        connecting->addTransition(
+        new StateTransition([connecting] { return connecting->transitionToIdle(); }, idle));
+        connected->addTransition(
+        new StateTransition([connected] { return connected->transitionToIdle(); }, idle));
 
         stateMap.push_back(idle);  // index 0 = initial state
         stateMap.push_back(connecting);

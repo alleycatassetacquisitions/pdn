@@ -51,9 +51,8 @@ public:
      */
     void onStateMounted(Device*) override {
         mountedCount++;
-        setOnJackState([this](SerialIdentifier jack, const JackConnectionState& state) {
-            record(jack, state);
-        });
+        setOnJackState(
+        [this](SerialIdentifier jack, const JackConnectionState& state) { record(jack, state); });
     }
     /** Counts dismounts; paired with mountedCount to tell mounted from not. */
     void onStateDismounted(Device*) override { dismountedCount++; }
@@ -85,8 +84,7 @@ private:
 class ConstructorRegisteredConnectState : public ConnectState<Device> {
 public:
     /** Binds the coordinator and registers the handler in one step. */
-    ConstructorRegisteredConnectState(RemoteDeviceCoordinator* remoteDeviceCoordinator,
-                                      int stateId)
+    ConstructorRegisteredConnectState(RemoteDeviceCoordinator* remoteDeviceCoordinator, int stateId)
         : ConnectState<Device>(remoteDeviceCoordinator, stateId) {
         setOnJackState([this](SerialIdentifier, const JackConnectionState& state) {
             if (state.connected) {
@@ -138,8 +136,8 @@ inline void connectOutJack(RDCHelloTests* suite, uint8_t chainRole, uint16_t use
     suite->deliverHello(suite->outJack, suite->helloFrame(0xA1));
     suite->rdc.sync(&suite->device);
     std::vector<uint8_t> ctx = pdnContextBytes(chainRole, userId, seqId);
-    suite->transport()->deliverIncoming(
-        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
+    suite->transport()->deliverIncoming(PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(),
+                                        ctx.size());
     suite->rdc.sync(&suite->device);
 }
 
@@ -247,7 +245,7 @@ inline void connectStateReplaysConnectedJackAtMount(RDCHelloTests* suite) {
     EXPECT_EQ(state.events[0].jack, SerialIdentifier::OUTPUT_JACK);
     EXPECT_TRUE(state.events[0].connected);
     EXPECT_TRUE(state.events[0].afterMountHook)
-        << "the replay ran before the state's own mount hook";
+    << "the replay ran before the state's own mount hook";
 }
 
 // The replay gate is the jack's live CONNECTED status, not "was ever connected":
@@ -257,17 +255,14 @@ inline void connectStateReplaysOnlyConnectedJacks(RDCHelloTests* suite) {
     connectOutJack(suite, /*chainRole=*/4, /*userId=*/1234);
     suite->fakeClock->advance(RemoteDeviceCoordinator::HELLO_SILENT_LINK_MS + 1);
     suite->rdc.sync(&suite->device);
-    ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK),
-              JackStatus::DISCONNECTED);
+    ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::DISCONNECTED);
 
     RecordingConnectState afterLinkDeath(&suite->rdc, /*stateId=*/1);
     mountState(&afterLinkDeath, &suite->device);
-    EXPECT_TRUE(afterLinkDeath.events.empty())
-        << "a disconnected jack was replayed as connected";
+    EXPECT_TRUE(afterLinkDeath.events.empty()) << "a disconnected jack was replayed as connected";
 
     connectOutJack(suite, /*chainRole=*/4, /*userId=*/1234, /*seqId=*/10);
-    ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK),
-              JackStatus::CONNECTED);
+    ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
 
     RecordingConnectState afterRevival(&suite->rdc, /*stateId=*/2);
     mountState(&afterRevival, &suite->device);
@@ -288,8 +283,7 @@ inline void connectStatePeerFactsClearedOnDisconnect(RDCHelloTests* suite) {
     suite->rdc.sync(&suite->device);
 
     EXPECT_EQ(suite->rdc.getPeerChainRole(SerialIdentifier::OUTPUT_JACK), 0);
-    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK),
-              DeviceType::UNKNOWN);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN);
     EXPECT_EQ(suite->rdc.getPeerProfile(SerialIdentifier::OUTPUT_JACK, profileLen), nullptr);
     EXPECT_EQ(profileLen, 0u);
 }
@@ -343,8 +337,8 @@ inline void rdcHelloPeerDeviceTypeIsTheCablesKind(RDCHelloTests* suite) {
     << "the HELLO alone set the kind";
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/4, /*userId=*/1234, /*seqId=*/9);
-    suite->transport()->deliverIncoming(
-        PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(), ctx.size());
+    suite->transport()->deliverIncoming(PktType::PDN_CONNECTION_CONTEXT, peer, ctx.data(),
+                                        ctx.size());
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN)
     << "a PDN context typed a jack whose HELLO said FDN";
@@ -364,7 +358,7 @@ inline void rdcHelloPeerDeviceTypeIsTheCablesKind(RDCHelloTests* suite) {
     suite->deliverHello(suite->outJack, encodeFramed(swapped));
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN)
-        << "the departed peer's kind survived the swap";
+    << "the departed peer's kind survived the swap";
 }
 
 // A state destroyed while still mounted — app teardown, which never dismounts —

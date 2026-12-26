@@ -332,19 +332,19 @@ inline void matchManagerTracksMatchState(MatchManager* mm, Player* player) {
 // out into a forfeit whose direction that same slot decides.
 inline void eachMatchIsPrimedWithItsOwnDrawSlot(MatchManagerTestSuite* suite) {
     uint8_t opponent[6] = {0x05, 0, 0, 0, 0, 0};
-    suite->matchManager->initializeShootoutMatch(
-        "SHT-00000000000000000000000000000000", opponent, false);
+    suite->matchManager->initializeShootoutMatch("SHT-00000000000000000000000000000000", opponent,
+                                                 false);
     ASSERT_FALSE(suite->matchManager->isLocalHunter());
 
     suite->matchManager->clearCurrentMatch();
     uint8_t nextOpponent[6] = {0x09, 0, 0, 0, 0, 0};
-    suite->matchManager->initializeShootoutMatch(
-        "SHT-00000000000000000000000000000001", nextOpponent, true);
+    suite->matchManager->initializeShootoutMatch("SHT-00000000000000000000000000000001",
+                                                 nextOpponent, true);
 
     EXPECT_TRUE(suite->matchManager->isLocalHunter())
     << "the new match's draw slot was dropped; the next match resolves on the old one";
     EXPECT_TRUE(suite->matchManager->getCurrentMatch().has_value())
-        << "the next match was never primed, so a button press in it is discarded";
+    << "the next match was never primed, so a button press in it is discarded";
 }
 
 inline void matchManagerShootoutDrawSlotDecidesTheWinner(MatchManager* mm, Player* player) {
@@ -777,7 +777,7 @@ TEST_F(MatchManagerTestSuite, abandoningAHandshakeCancelsItsPendingRetries) {
     matchManager->sync();
 
     EXPECT_EQ(sentCommands.size(), beforeClear)
-        << "an abandoned handshake kept retransmitting its SEND_MATCH_ID";
+    << "an abandoned handshake kept retransmitting its SEND_MATCH_ID";
 }
 
 TEST_F(MatchManagerTestSuite, clearingAFinishedMatchKeepsItsResultRetrying) {
@@ -813,7 +813,7 @@ TEST_F(MatchManagerTestSuite, clearingAFinishedMatchKeepsItsResultRetrying) {
         if (sentCommands[i] == MatchCmd::DRAW_RESULT) resultRetried = true;
     }
     EXPECT_TRUE(resultRetried)
-        << "clearing a finished match stripped the retransmits of its DRAW_RESULT";
+    << "clearing a finished match stripped the retransmits of its DRAW_RESULT";
 }
 
 // A fast draw behind a big posse goes below zero. The frame carries the raw

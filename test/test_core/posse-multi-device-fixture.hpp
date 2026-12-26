@@ -117,7 +117,6 @@ public:
             node->mac[4] = 0x00;
             node->mac[5] = static_cast<uint8_t>(0x10 + i);
 
-
             wirePeerCommsMock(*node, i);
 
             node->device.serialManager->setOutputJack(&node->out);
@@ -126,12 +125,11 @@ public:
             // the RDC spawn its cadence task.
             node->rdc.setExternalConnectivityTask(true);
             node->rdc.initialize(node->device.wirelessManager, node->device.serialManager,
-                                  &node->device);
+                                 &node->device);
 
             // PosseManager and chain-event handlers register after RDC so they don't
             // compete with RDC's own setPacketHandler calls.
-            node->posse =
-            new PosseManager(&node->player, node->device.wirelessManager, &node->rdc);
+            node->posse = new PosseManager(&node->player, node->device.wirelessManager, &node->rdc);
             node->shootout =
             new ShootoutManager(&node->player, node->device.wirelessManager, &node->rdc);
             Player* p = &node->player;
@@ -144,7 +142,6 @@ public:
             });
             wireChainEventHandlers(*node);
             wireShootoutHandlers(*node);
-
         }
     }
 

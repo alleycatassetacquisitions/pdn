@@ -135,11 +135,11 @@ public:
         uint32_t ackLatencyMsSum = 0;
         uint32_t ackCount = 0;
     };
-    /** Cumulative resender counts plus delivery latency sampled on kRoleAnnounce (to SEND_SUCCESS) and kChainGameEvent (to Ack). */
+    /** Cumulative resender counts plus delivery latency sampled on kRoleAnnounce (to SEND_SUCCESS)
+     * and kChainGameEvent (to Ack). */
     RetryStats getRetryStats() const {
         const Resender::Stats& carried = resender.getStats();
-        return {carried.sends, carried.retries, carried.abandons,
-                ackLatencyMsSum, ackCount};
+        return {carried.sends, carried.retries, carried.abandons, ackLatencyMsSum, ackCount};
     }
 
 private:
@@ -168,8 +168,8 @@ private:
     // refuse newest: refusing would let anything on the channel — the packet
     // handler cannot prove a sender is a member — wedge the slots shut and
     // silence every real supporter for the round.
-    static void recordMac(MacSlots& slots, std::atomic<size_t>& count,
-                          size_t& writeIndex, const uint8_t* mac);
+    static void recordMac(MacSlots& slots, std::atomic<size_t>& count, size_t& writeIndex,
+                          const uint8_t* mac);
     static bool containsMac(const MacSlots& slots, size_t count, const uint8_t* mac);
 
     size_t lastSupporterChainCount = 0;

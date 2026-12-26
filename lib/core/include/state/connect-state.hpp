@@ -37,8 +37,7 @@ struct JackConnectionState {
  * The coordinator has one jack-observer slot; ConnectState relies on StateMachine
  * dismounting the outgoing state before mounting the next to hand it over.
  */
-template <typename DeviceT>
-class ConnectState : public TypedState<DeviceT> {
+template <typename DeviceT> class ConnectState : public TypedState<DeviceT> {
 public:
     /** Binds the state to the coordinator whose jack statuses it watches. */
     ConnectState(RemoteDeviceCoordinator* remoteDeviceCoordinator, int stateId)
@@ -54,7 +53,7 @@ public:
     }
 
     using JackStateHandler =
-        std::function<void(SerialIdentifier jack, const JackConnectionState& state)>;
+    std::function<void(SerialIdentifier jack, const JackConnectionState& state)>;
 
     /**
      * Handler for every jack edge while mounted, plus a replay of connected jacks at
@@ -62,9 +61,7 @@ public:
      * dismounted is never delivered, and on a disconnect getJackStatus still reads
      * CONNECTED.
      */
-    void setOnJackState(JackStateHandler handler) {
-        jackStateHandler = std::move(handler);
-    }
+    void setOnJackState(JackStateHandler handler) { jackStateHandler = std::move(handler); }
 
     /** The direct peer's hardware kind on the given jack. */
     DeviceType getPeerDeviceType(SerialIdentifier jack) const {
@@ -90,9 +87,7 @@ public:
      * Restart the disconnect window: the next isPersistentlyDisconnected()
      * requires a fresh full debounce regardless of any run already in flight.
      */
-    void resetDisconnectDebounce() {
-        disconnectDebounce.reset();
-    }
+    void resetDisconnectDebounce() { disconnectDebounce.reset(); }
 
 protected:
     RemoteDeviceCoordinator* remoteDeviceCoordinator;
@@ -122,9 +117,7 @@ private:
 
     void subscribe() {
         remoteDeviceCoordinator->setOnJackChange(
-            [this](SerialIdentifier jack, bool connected) {
-                dispatchJackState(jack, connected);
-            });
+        [this](SerialIdentifier jack, bool connected) { dispatchJackState(jack, connected); });
         subscribed = true;
     }
 

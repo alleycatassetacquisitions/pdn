@@ -12,8 +12,7 @@
 SupporterReady::SupporterReady(const GameContext& ctx)
     : ConnectState<PDN>(ctx.remoteDeviceCoordinator, SUPPORTER_READY)
     , player(ctx.player)
-    , posseManager(ctx.posseManager) {
-}
+    , posseManager(ctx.posseManager) {}
 
 SupporterReady::~SupporterReady() {
     player = nullptr;

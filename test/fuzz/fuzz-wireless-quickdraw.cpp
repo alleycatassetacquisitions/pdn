@@ -37,7 +37,8 @@ public:
 
     void clearPacketHandler(PktType type) override { rxHandlers.erase(type); }
 
-    void setSendStatusHandler(PktType type, const SendStatusCallback& callback, void* ctx) override {
+    void setSendStatusHandler(PktType type, const SendStatusCallback& callback,
+                              void* ctx) override {
         txStatusHandlers[type] = SendStatusEntry{callback, ctx};
     }
 
@@ -157,18 +158,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     matchManager.setHandshakeOpen(true);  // so fuzz input reaches the bounty-side handshake
     remotePlayerManager.StartBroadcastingPlayerInfo(&player, 5000);
     wirelessManager.setEspNowPacketHandler(
-        PktType::kPlayerInfoBroadcast,
-        [](const uint8_t* srcMac, const uint8_t* pktData, const size_t pktLen, void* ctx) {
-            static_cast<RemotePlayerManager*>(ctx)->ProcessPlayerInfoPkt(srcMac, pktData, pktLen);
-        },
-        &remotePlayerManager);
+    PktType::kPlayerInfoBroadcast,
+    [](const uint8_t* srcMac, const uint8_t* pktData, const size_t pktLen, void* ctx) {
+        static_cast<RemotePlayerManager*>(ctx)->ProcessPlayerInfoPkt(srcMac, pktData, pktLen);
+    },
+    &remotePlayerManager);
 
     symbolWirelessManager.setPacketReceivedCallback(
-        [](const SymbolMatchCommand& cmd) {
-            volatile int sink = cmd.command ^ static_cast<int>(cmd.symbolId);
-            (void)sink;
-        },
-        SerialIdentifier::INPUT_JACK);
+    [](const SymbolMatchCommand& cmd) {
+        volatile int sink = cmd.command ^ static_cast<int>(cmd.symbolId);
+        (void)sink;
+    },
+    SerialIdentifier::INPUT_JACK);
 
     uint8_t peerMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     symbolWirelessManager.setMacPeer(peerMac);
@@ -310,7 +311,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 break;
             }
             case 13: {
-                // Burst 34 sender MACs to force ReliableChannelBase::rxSeq eviction past MAX_RX_SENDERS (32).
+                // Burst 34 sender MACs to force ReliableChannelBase::rxSeq eviction past
+                // MAX_RX_SENDERS (32).
                 MatchPacket pkt{};
                 uint8_t selector = (pos < size) ? data[pos++] : 0U;
                 pkt.command = static_cast<int>(MatchCmd::SEND_MATCH_ID + (selector % 5U));

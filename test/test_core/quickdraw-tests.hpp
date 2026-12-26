@@ -46,9 +46,10 @@ static const uint8_t kTestMacBytes[] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
 // side in the BOUNTY draw slot — the opposite of the fixtures' standing hunter
 // role, so a reader consulting the wrong one of the two is visible. Returns the
 // opponent's MAC.
-inline std::array<uint8_t, 6> mountShootoutMatchWithBountySlot(
-    ShootoutManager& shootout, MockDevice& device, MatchManager* matchManager,
-    uint8_t* selfMac) {
+inline std::array<uint8_t, 6> mountShootoutMatchWithBountySlot(ShootoutManager& shootout,
+                                                               MockDevice& device,
+                                                               MatchManager* matchManager,
+                                                               uint8_t* selfMac) {
     std::array<uint8_t, 6> me{};
     memcpy(me.data(), selfMac, 6);
     std::array<uint8_t, 6> coordinator = {0x01, 0, 0, 0, 0, 0};
@@ -89,7 +90,8 @@ public:
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
-        posseManager = new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         ctx.player = player;
         ctx.matchManager = matchManager;
@@ -363,7 +365,8 @@ public:
         uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
         matchManager->initializeMatch(dummyMac);
 
-        posseManager = new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         ctx.player = player;
         ctx.matchManager = matchManager;
@@ -601,7 +604,8 @@ public:
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
-        posseManager = new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         // Create a match for testing via the production wireless path
         uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
@@ -642,17 +646,17 @@ public:
 // match, and reading the standing role here sends the wrong device to reportLocalWin.
 inline void matchShootoutTimeoutForfeitsTheMatchHunter(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-        .Times(testing::AnyNumber());
+    .Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
-        .Times(testing::AnyNumber());
+    .Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
 
     suite->matchManager->clearCurrentMatch();
     uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
     ShootoutManager shootout(suite->player, suite->device.wirelessManager,
                              &suite->device.fakeRemoteDeviceCoordinator);
-    std::array<uint8_t, 6> opponent = mountShootoutMatchWithBountySlot(
-        shootout, suite->device, suite->matchManager, selfMac);
+    std::array<uint8_t, 6> opponent =
+    mountShootoutMatchWithBountySlot(shootout, suite->device, suite->matchManager, selfMac);
     suite->ctx.shootoutManager = &shootout;
     ASSERT_TRUE(suite->player->isHunter()) << "the standing role should be the opposite";
     ASSERT_FALSE(suite->matchManager->isLocalHunter());
@@ -841,7 +845,7 @@ inline void matchPushedWaitsForOpponentResult(MatchStateTests* suite) {
     suite->matchManager->setHunterDrawTime(200);
     
     pushedState.onStateMounted(&suite->device);
-    
+
     EXPECT_FALSE(pushedState.transitionToMatchResult());
 
     suite->fakeClock->advance(500);
@@ -1265,8 +1269,8 @@ inline void resultShootoutLoserDoesNotClaimTheWin(MatchResultTests* suite) {
     uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
     ShootoutManager shootout(suite->player, suite->device.wirelessManager,
                              &suite->device.fakeRemoteDeviceCoordinator);
-    std::array<uint8_t, 6> opponent = mountShootoutMatchWithBountySlot(
-        shootout, suite->device, suite->matchManager, selfMac);
+    std::array<uint8_t, 6> opponent =
+    mountShootoutMatchWithBountySlot(shootout, suite->device, suite->matchManager, selfMac);
     suite->ctx.shootoutManager = &shootout;
     ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
     ASSERT_TRUE(suite->player->isHunter()) << "the standing role should be the opposite";
@@ -1284,11 +1288,9 @@ inline void resultShootoutLoserDoesNotClaimTheWin(MatchResultTests* suite) {
     MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
 
-    EXPECT_FALSE(resultState.transitionToShootoutSpectator())
-        << "the loser took the winner branch";
+    EXPECT_FALSE(resultState.transitionToShootoutSpectator()) << "the loser took the winner branch";
     EXPECT_TRUE(resultState.transitionToShootoutEliminated());
-    EXPECT_FALSE(shootout.isEliminated(opponent.data()))
-        << "one match produced two eliminations";
+    EXPECT_FALSE(shootout.isEliminated(opponent.data())) << "one match produced two eliminations";
 
     suite->ctx.shootoutManager = nullptr;
 }
@@ -1312,7 +1314,8 @@ public:
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
-        posseManager = new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
@@ -1390,13 +1393,13 @@ inline void matchAppDismountEndsTheMatch(StateCleanupTests* suite) {
     app.populateStateMap();
 
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-        .Times(testing::AnyNumber());
+    .Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
-        .Times(testing::AnyNumber());
+    .Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks())
-        .Times(testing::AnyNumber());
+    .Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks())
-        .Times(testing::AnyNumber());
+    .Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
     app.onStateMounted(&suite->device);
 
@@ -1452,8 +1455,8 @@ inline void cleanupMatchStateInvalidatesTimer(StateCleanupTests* suite) {
 
     // Player is hunter, so OUTPUT_JACK must be connected for isConnected() to return true.
     // Without this, onStateLoop would transition to idle due to disconnection, not the timer.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
 
     MatchState matchState(suite->ctx);
 
@@ -1730,28 +1733,28 @@ inline void pushedLeavesTheMatchAloneWhenDisconnected(StateCleanupTests* suite) 
     pushedState.onStateDismounted(&suite->device);
 
     EXPECT_TRUE(suite->matchManager->getCurrentMatch().has_value())
-        << "the state cleared a match the app had not finished with";
+    << "the state cleared a match the app had not finished with";
 }
 
 // A one-tick disconnect during countdown must not abandon the match.
 inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     MatchCountdown countdown(suite->ctx);
 
     // Single-tick blip: should be absorbed by the debounce.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 
     // Recovery within the window clears the timer.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 
     // Persistent loss past the debounce window: now the abort fires.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));  // start debounce
     suite->fakeClock->advance(2000);
     EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
@@ -1761,20 +1764,20 @@ inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
 // arrival). A blip here threw away the match before the grace period could
 // resolve it.
 inline void matchPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     MatchPushed pushed(suite->ctx);
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
     suite->fakeClock->advance(2000);
     EXPECT_TRUE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
@@ -1782,20 +1785,20 @@ inline void matchPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
 
 // Same debounce contract on MatchReceivedResult.
 inline void matchReceivedResultDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     MatchReceivedResult received(suite->ctx);
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
     suite->fakeClock->advance(2000);
     EXPECT_TRUE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
@@ -1813,14 +1816,14 @@ inline void countdownFreezesDisconnectDebounceDuringShootout(StateCleanupTests* 
     ASSERT_TRUE(shootout.active());
     suite->ctx.shootoutManager = &shootout;
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     MatchCountdown countdown(suite->ctx);
 
     // Persistent loss during the tournament: suppressed, and the debounce must
     // not age even as wall-clock time passes.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
     suite->fakeClock->advance(2000);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
@@ -1836,11 +1839,11 @@ inline void countdownFreezesDisconnectDebounceDuringShootout(StateCleanupTests* 
     // Ordering 2: the debounce starts BEFORE the tournament activates and
     // expires on wall clock while it is live. Without the in-flight reset the
     // first sample after the shootout ends snaps straight to Idle.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(
-        SerialIdentifier::OUTPUT_JACK, JackStatus::DISCONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
     EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));  // start debounce
     suite->fakeClock->advance(2000);
 
@@ -1898,7 +1901,7 @@ inline void receivedResultLeavesTheMatchAloneWhenDisconnected(StateCleanupTests*
     receivedState.onStateDismounted(&suite->device);
 
     EXPECT_TRUE(suite->matchManager->getCurrentMatch().has_value())
-        << "the state cleared a match the app had not finished with";
+    << "the state cleared a match the app had not finished with";
 }
 
 inline void idleEntersSymbolOnlyFromTheOutputJack(StateCleanupTests* suite) {
@@ -1972,10 +1975,10 @@ public:
 
         ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
         ON_CALL(*device.mockPeerComms, getMacAddress()).WillByDefault(Return(mac));
-        ON_CALL(*device.mockPeerComms, setPacketHandler(testing::Eq(PktType::kChainGameEvent), _, _))
-            .WillByDefault(testing::DoAll(
-                testing::SaveArg<1>(&chainGameEventHandler),
-                testing::SaveArg<2>(&chainGameEventCtx)));
+        ON_CALL(*device.mockPeerComms,
+                setPacketHandler(testing::Eq(PktType::kChainGameEvent), _, _))
+        .WillByDefault(testing::DoAll(testing::SaveArg<1>(&chainGameEventHandler),
+                                      testing::SaveArg<2>(&chainGameEventCtx)));
 
         // Mounting a real state renders, and the display API chains, so an
         // un-stubbed call returns null and the next link dereferences it.
@@ -2076,10 +2079,10 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
     int confirmsSent = 0;
     EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _)).WillRepeatedly(Return(1));
     EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kChainConfirm, _, _))
-        .WillRepeatedly([&confirmsSent](const uint8_t*, PktType, const uint8_t*, const size_t) {
-            confirmsSent++;
-            return 1;
-        });
+    .WillRepeatedly([&confirmsSent](const uint8_t*, PktType, const uint8_t*, const size_t) {
+        confirmsSent++;
+        return 1;
+    });
 
     auto* session = new GameSession(suite->player, &suite->device, nullptr);
     PosseManager* posseManager = session->getContext().posseManager;
@@ -2115,7 +2118,7 @@ inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* 
     suite->sendChainGameEvent(ChainGameEventType::COUNTDOWN, 0);
 
     SupporterReady* supporterReady =
-        static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
+    static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
     EXPECT_TRUE(supporterReady->buttonArmed);
 }
 

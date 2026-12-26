@@ -903,8 +903,7 @@ void cliCommandDisplayAlias(CliDisplayCommandTestSuite* suite) {
 /** Pin entry clears the provider on mount; set PIN after PlayerFetch mounts. */
 inline void cliSkipQuickdrawToFetchUser(cli::DeviceInstance& device) {
     device.playerProvider->setRegistrationPin(device.deviceId.c_str());
-    device.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID),
-                             StateId(PlayerFetchStateId::FETCH_USER));
+    device.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID), StateId(PlayerFetchStateId::FETCH_USER));
 }
 
 class CliCommandTestSuite : public testing::Test {

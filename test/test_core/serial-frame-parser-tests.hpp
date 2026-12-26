@@ -53,16 +53,14 @@ public:
     std::vector<uint8_t> helloPayload(uint8_t firstMacByte = 0x10) {
         std::vector<uint8_t> p = {firstMacByte, 0x20, 0x30, 0x40, 0x50, 0x60,  // source
                                   0x01,                                        // deviceType
-                                  0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,          // headMac
+                                  0xAA,         0xBB, 0xCC, 0xDD, 0xEE, 0xFF,  // headMac
                                   0x00};                                       // flags
         EXPECT_EQ(p.size(), HELLO_PAYLOAD_LEN);
         return p;
     }
 
     /** Feeds the whole byte vector to the parser in one burst. */
-    void feed(const std::vector<uint8_t>& bytes) {
-        parser.feed(bytes.data(), bytes.size());
-    }
+    void feed(const std::vector<uint8_t>& bytes) { parser.feed(bytes.data(), bytes.size()); }
 
     SerialFrameParser parser;
     FakePlatformClock* fakeClock = nullptr;
@@ -71,7 +69,10 @@ public:
 TEST_F(SerialFrameParserTests, validFrameDecodesToHelloPayload) {
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
 
     feed(buildFrame(OP_HELLO, helloPayload()));
 
@@ -95,7 +96,10 @@ TEST_F(SerialFrameParserTests, decodeMapsEveryWireByteToItsField) {
 
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
     feed(frame);
 
     ASSERT_EQ(frameCount, 1);
@@ -123,8 +127,9 @@ TEST_F(SerialFrameParserTests, encodeFramedEmitsExactFrameBytes) {
     hello.flags = 0x01;
 
     // Same bytes the decode oracle above pins: preamble, OP_HELLO, payload, CRC 0xDC48.
-    const std::vector<uint8_t> expected = {0xAA, 0x55, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x01,
-                                           0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x01, 0xDC, 0x48};
+    const std::vector<uint8_t> expected = {0xAA, 0x55, 0x00, 0x11, 0x22, 0x33, 0x44,
+                                           0x55, 0x66, 0x01, 0xDE, 0xAD, 0xBE, 0xEF,
+                                           0x00, 0x01, 0x01, 0xDC, 0x48};
     EXPECT_EQ(encodeFramed(hello), expected);
 
     const std::array<uint8_t, HELLO_FRAME_LEN> fixedFrame = encodeHelloFrame(hello);
@@ -136,7 +141,10 @@ TEST_F(SerialFrameParserTests, encodeFramedRoundTripsThroughParser) {
     // encodeFramed must decode back to the identical field values.
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
 
     HelloPayload sent{};
     sent.source[0] = 0xA7;
@@ -190,7 +198,10 @@ TEST_F(SerialFrameParserTests, unknownOpcodeDrops) {
 TEST_F(SerialFrameParserTests, fragmentedFrameAssembles) {
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
 
     std::vector<uint8_t> frame = buildFrame(OP_HELLO, helloPayload(0x01));
     for (uint8_t b : frame) {
@@ -223,7 +234,10 @@ TEST_F(SerialFrameParserTests, midFrameTimeoutResets) {
 TEST_F(SerialFrameParserTests, truncatedFrameCostsOnlyItsOwnFrame) {
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
 
     // The regime the wire actually produces: a frame cut short, then the next
     // HELLO one cadence later. 20ms never trips the 50ms mid-frame timeout, and
@@ -245,7 +259,10 @@ TEST_F(SerialFrameParserTests, truncatedFrameCostsOnlyItsOwnFrame) {
 TEST_F(SerialFrameParserTests, droppedPayloadByteCostsOnlyItsOwnFrame) {
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
 
     // One byte lost mid-payload: the frame keeps its preamble but is a byte
     // short, so it reads two bytes of the next frame as its CRC. The bytes it
@@ -298,7 +315,10 @@ TEST_F(SerialFrameParserTests, requestResetClearsPartialFrameAtNextFeed) {
 TEST_F(SerialFrameParserTests, garbageThenValidFrameResyncs) {
     int frameCount = 0;
     HelloPayload got{};
-    parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
+    parser.setHelloFrameHandler([&](const HelloPayload& h) {
+        got = h;
+        ++frameCount;
+    });
 
     // Leading line noise with no preamble must be discarded, and the parser must
     // resync on the next 0xAA 0x55 rather than swallowing the following frame.
@@ -331,8 +351,8 @@ TEST_F(SerialFrameParserTests, splitPreambleAcrossFeeds) {
     // The 0xAA and 0x55 of the preamble arrive in separate feed() calls; the
     // GotAA state must survive across reads.
     std::vector<uint8_t> valid = buildFrame(OP_HELLO, helloPayload());
-    feed({valid[0]});                                              // 0xAA
-    feed(std::vector<uint8_t>(valid.begin() + 1, valid.end()));    // 0x55 + body
+    feed({valid[0]});                                            // 0xAA
+    feed(std::vector<uint8_t>(valid.begin() + 1, valid.end()));  // 0x55 + body
 
     EXPECT_EQ(frameCount, 1);
 }

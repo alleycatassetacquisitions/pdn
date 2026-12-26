@@ -17,8 +17,7 @@ Idle::Idle(const GameContext& ctx)
     : ConnectState<PDN>(ctx.remoteDeviceCoordinator, IDLE)
     , player(ctx.player)
     , matchManager(ctx.matchManager)
-    , posseManager(ctx.posseManager) {
-}
+    , posseManager(ctx.posseManager) {}
 
 Idle::~Idle() {
     player = nullptr;

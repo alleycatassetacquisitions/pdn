@@ -156,8 +156,8 @@ static void setup() {
 
     hackedPlayersManager  = new HackedPlayersManager(fdn->getStorage());
 
-    symbolWirelessManager = new SymbolWirelessManager(fdn->getWirelessManager(),
-                                                      fdn->getRemoteDeviceCoordinator());
+    symbolWirelessManager =
+    new SymbolWirelessManager(fdn->getWirelessManager(), fdn->getRemoteDeviceCoordinator());
     fdn->setTickCallback([]() { symbolWirelessManager->sync(); });
 
     setupEspNow(peerCommsDriver);
@@ -172,7 +172,7 @@ static void setup() {
     // Apps
     RemoteDeviceCoordinator* rdc = fdn->getRemoteDeviceCoordinator();
     auto* idleApp =
-        new IdleApp(remotePlayerManager, hackedPlayersManager, fdnConnectWirelessManager, rdc);
+    new IdleApp(remotePlayerManager, hackedPlayersManager, fdnConnectWirelessManager, rdc);
     auto* mainMenuApp = new MainMenuApp(rdc);
     auto* hackingApp = new HackingApp(fdnConnectWirelessManager, hackedPlayersManager, rdc);
     auto* symbolMatchApp = new SymbolMatchApp(rdc, symbolWirelessManager);
@@ -185,10 +185,10 @@ static void setup() {
     vTaskDelay(pdMS_TO_TICKS(SPLASH_HOLD_MS));
 
     AppConfig apps = {
-        {StateId(SYMBOL_MATCH_APP_ID), symbolMatchApp},
-        {StateId(MAIN_MENU_APP_ID), mainMenuApp},
-        {StateId(HACKING_APP_ID), hackingApp},
-        {StateId(IDLE_APP_ID), idleApp},
+    {StateId(SYMBOL_MATCH_APP_ID), symbolMatchApp},
+    {StateId(MAIN_MENU_APP_ID), mainMenuApp},
+    {StateId(HACKING_APP_ID), hackingApp},
+    {StateId(IDLE_APP_ID), idleApp},
     };
     fdn->loadAppConfig(apps, StateId(SYMBOL_MATCH_APP_ID));
 }

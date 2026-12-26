@@ -11,7 +11,8 @@
 using namespace std;
 
 Sleep::Sleep(const GameContext& ctx)
-    : TypedState<PDN>(SLEEP), player(ctx.player) {}
+    : TypedState<PDN>(SLEEP)
+    , player(ctx.player) {}
 
 Sleep::~Sleep() {
     this->player = nullptr;
