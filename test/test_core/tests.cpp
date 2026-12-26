@@ -26,6 +26,7 @@
 #include "reliable-channel-tests.hpp"
 #include "reliable-transport-tests.hpp"
 #include "storage-tests.hpp"
+#include "remote-player-tests.hpp"
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
 #include "device-player-codec-tests.hpp"
@@ -34,6 +35,7 @@
 #include "quickdraw-match-codec-tests.hpp"
 #include "idle-animation-tests.hpp"
 #include "uuid-bytes-tests.hpp"
+#include "soak-smoke-tests.hpp"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -1036,6 +1038,10 @@ TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
     crashCodecReturnZeroWhenBufferTooSmall(this);
 }
 
+TEST(CrashPacketTests, readsDetailsOffAnUnalignedPacket) {
+    crashPacketReadsDetailsOffAnUnalignedPacket();
+}
+
 // ============================================
 // DEVICE PLAYER (PROTOBUF) TESTS
 // ============================================
@@ -1110,12 +1116,16 @@ TEST_F(PlayerFetchTestSuite, fetchUserFailureReturnsToPinAfterPageTimeout) {
     fetchUserFailureReturnsToPinAfterPageTimeout(this);
 }
 
-TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersHub) {
-    chooseTeamTestIdentityRegistersMacPlayerAndEntersHub(this);
+TEST_F(PlayerFetchTestSuite, chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome) {
+    chooseTeamTestIdentityRegistersMacPlayerAndEntersWelcome(this);
 }
 
 TEST_F(PlayerFetchTestSuite, chooseTeamDemoKeepsNilPlayerId) {
     chooseTeamDemoKeepsNilPlayerId(this);
+}
+
+TEST_F(PlayerFetchTestSuite, pinEntryClearsPreviousRegistration) {
+    pinEntryClearsPreviousRegistration(this);
 }
 
 // ============================================
@@ -1256,6 +1266,10 @@ TEST_F(IdleStateTests, transitionsToMatchCountdownWhenMatchIsReady) {
 
 TEST_F(IdleStateTests, dismountClearsUnreadyMatch) {
     idleDismountClearsUnreadyMatch(this);
+}
+
+TEST_F(IdleStateTests, holdsTheMatchForBothRetransmitSpans) {
+    idleHoldsTheMatchForBothRetransmitSpans(this);
 }
 
 // ============================================
@@ -1469,6 +1483,22 @@ TEST_F(StateCleanupTests, winAndLoseStopTheirAnimation) {
     cleanupWinAndLoseStopTheirAnimation(this);
 }
 
+TEST_F(StateCleanupTests, resultScreensLeaveForSleepAfterTheirTimer) {
+    resultScreensLeaveForSleepAfterTheirTimer(this);
+}
+
+TEST_F(StateCleanupTests, resultCardShowsOwnBoostAndPenalty) {
+    resultCardShowsOwnBoostAndPenalty(this);
+}
+
+TEST_F(StateCleanupTests, resultCardShowsNegativeTimesAndNoPenaltyLine) {
+    resultCardShowsNegativeTimesAndNoPenaltyLine(this);
+}
+
+TEST_F(StateCleanupTests, resultCardWithoutABoostHasNoBoostLine) {
+    resultCardWithoutABoostHasNoBoostLine(this);
+}
+
 // ============================================
 // QUICKDRAW STATE TESTS - CONNECTION SUCCESSFUL
 // ============================================
@@ -1483,6 +1513,10 @@ TEST_F(GameSessionLifecycleTests, countdownVoidsStandingConfirm) {
 
 TEST_F(GameSessionLifecycleTests, countdownArmsMountedSupporter) {
     gameSessionCountdownArmsMountedSupporter(this);
+}
+
+TEST_F(GameSessionLifecycleTests, supporterIsCountedOnThePressNotTheRelease) {
+    supporterIsCountedOnThePressNotTheRelease(this);
 }
 
 // ============================================
@@ -1729,6 +1763,9 @@ TEST_F(RDCHelloTests, joinAnnouncesToHeadAndGatesConfirmed) {
 TEST_F(RDCHelloTests, headChangeDropsConfirmedAndReannounces) {
     rdcHeadChangeDropsConfirmedAndReannounces(this);
 }
+TEST_F(RDCHelloTests, headChangeStopsTheAnnounceToTheOldHead) {
+    rdcHeadChangeStopsTheAnnounceToTheOldHead(this);
+}
 TEST_F(RDCHelloTests, headBuildsAndPrunesRoster) {
     rdcHeadBuildsAndPrunesRoster(this);
 }
@@ -1810,6 +1847,9 @@ TEST_F(RDCHelloTests, newDownstreamLeavesReportPending) {
 }
 TEST_F(RDCHelloTests, pendingReportVoidedByBecomingHead) {
     rdcPendingReportVoidedByBecomingHead(this);
+}
+TEST_F(RDCHelloTests, ringClosureVoidsThePendingReport) {
+    rdcRingClosureVoidsThePendingReport(this);
 }
 TEST_F(RDCHelloTests, reportFromHeldHeadNotForwardedBack) {
     rdcReportFromHeldHeadNotForwardedBack(this);
@@ -1910,6 +1950,9 @@ TEST_F(RDCHelloTests, contextOfAnotherKindDoesNotRetypeAConnectedPeer) {
 }
 TEST_F(RDCHelloTests, fdnOnTheOutputJackEndsRelayedRingMembership) {
     rdcFdnOnTheOutputJackEndsRelayedRingMembership(this);
+}
+TEST_F(RDCHelloTests, fdnOnOneJackLetsAPdnConnectOnTheOther) {
+    rdcFdnOnOneJackLetsAPdnConnectOnTheOther(this);
 }
 TEST(RDCHelloStandalone, fdnNeverAdoptsItsPdnsChainHead) { rdcFdnNeverAdoptsItsPdnsChainHead(); }
 
@@ -2211,6 +2254,15 @@ TEST_F(ShootoutManagerTests, matchIndexAdvancesMonotonicallyAcrossRounds) {
 TEST_F(ShootoutManagerTests, resultRetryIsReturnedByTournamentReset) {
     resultRetryIsReturnedByTournamentReset(this);
 }
+
+// ============================================
+// SOAK HARNESS TESTS (virtual event)
+// ============================================
+
+TEST(SoakMedium, clockKeepsWallTimeAcrossSoftReboot) { soakClockKeepsWallTimeAcrossSoftReboot(); }
+TEST(SoakMedium, faultsReplayFromSeed) { soakMediumFaultsReplayFromSeed(); }
+TEST(SoakMedium, routesByMac) { soakMediumRoutesByMac(); }
+TEST(SoakMedium, cablePlugConnectsAndUnplugDrops) { soakCablePlugConnectsAndUnplugDrops(); }
 
 // ============================================
 // MAIN

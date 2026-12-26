@@ -69,15 +69,19 @@ public:
         radioTap.confirmLastSend();
     }
 
-    /** Hunter side: the bounty acks the match with its own player and team. */
+    /** Hunter side: the bounty's ack, with its own player and team, arrives over the radio. */
     void setupAckedMatchAsHunter(
     const UUIDBytes& opponentPlayerId = makeTestUuid(OPPONENT_PLAYER_UUID)) {
         setupMatchAsHunter();
         static const uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
-        MatchCommand ack(dummyMac, MatchCmd::MATCH_ID_ACK,
-                         matchManager->getCurrentMatch()->getMatchId(), 0, false, opponentPlayerId,
-                         makeTestUuid(OPPONENT_TEAM_UUID));
-        matchManager->listenForMatchEvents(ack);
+        MatchPacket ack{};
+        ack.command = MatchCmd::MATCH_ID_ACK;
+        IdGenerator::copyId(ack.matchId, matchManager->getCurrentMatch()->getMatchId());
+        ack.playerUuid = opponentPlayerId;
+        ack.teamUuid = makeTestUuid(OPPONENT_TEAM_UUID);
+        // Fresh per ack, so the channel's dedup passes a test's later ones.
+        ack.seqId = nextAckSeqId++;
+        radioTap.deliverFrameFrom(dummyMac, &ack);
     }
 
     /** The hunter draws in 200 ms against 300 ms and the match finalizes. */
@@ -107,6 +111,7 @@ public:
     FakeRemoteDeviceCoordinator fakeRdc;
     FakePlatformClock* fakeClock;
     QuickdrawRadioTap radioTap;
+    uint8_t nextAckSeqId = 1;
 };
 
 // initializeMatch hands primeMatch the generator's own buffer rather than a copy,
@@ -693,6 +698,42 @@ inline void matchManagerRoleMismatchClearsInitiatorMatch(MatchManager* mm, Playe
     EXPECT_FALSE(mm->isMatchReady());
 }
 
+// Bounties never initiate, so no honest hunter sends one a MATCH_ID_ACK. A stray
+// one must not stand in for the delivery of the bounty's own ack: the bounty
+// stays unready and keeps sending its ack until the hunter has it.
+TEST_F(MatchManagerTestSuite, bountyWaitingOnItsAckIgnoresAMatchIdAck) {
+    player->setIsHunter(false);
+    static const uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    MatchCommand initiation(hunterMac, MatchCmd::SEND_MATCH_ID, "match-id-abc", 0, true);
+    matchManager->listenForMatchEvents(initiation);
+    ASSERT_EQ(radioTap.sentFrames.size(), 1u);
+
+    MatchCommand strayAck(hunterMac, MatchCmd::MATCH_ID_ACK, "match-id-abc", 0, true);
+    matchManager->listenForMatchEvents(strayAck);
+    EXPECT_FALSE(matchManager->isMatchReady()) << "the bounty counted down on a stray ack";
+
+    fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    matchManager->sync();
+    ASSERT_EQ(radioTap.sentFrames.size(), 2u) << "the stray ack stopped the bounty's ack retrying";
+    EXPECT_EQ(radioTap.sentFrames[1].command, MatchCmd::MATCH_ID_ACK);
+    radioTap.confirmLastSend();
+    EXPECT_TRUE(matchManager->isMatchReady());
+}
+
+// A role mismatch answers an initiation, so one that lands after the handshake is
+// stray or forged: carrying the live match ID, it still leaves a ready match held.
+TEST_F(MatchManagerTestSuite, lateRoleMismatchLeavesAReadyMatchHeld) {
+    setupMatchAsBounty();
+    ASSERT_TRUE(matchManager->isMatchReady());
+    static const uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+
+    MatchCommand mismatch(hunterMac, MatchCmd::MATCH_ROLE_MISMATCH, "test-match-id", 0, true);
+    matchManager->listenForMatchEvents(mismatch);
+
+    EXPECT_TRUE(matchManager->getCurrentMatch().has_value()) << "a late mismatch cleared the match";
+    EXPECT_TRUE(matchManager->isMatchReady());
+}
+
 TEST_F(MatchManagerTestSuite, abandoningAHandshakeCancelsItsPendingRetries) {
     using ::testing::_;
     std::vector<int> sentCommands;
@@ -897,6 +938,20 @@ TEST_F(MatchManagerTestSuite, drawResultWithANegativeTimeIsIgnored) {
     EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 0u);
 }
 
+// An anticipated press can land at 0 ms, and 0 is a time, not a missing one.
+// A shootout match keeps the frame unsigned, so this holds with or without signing.
+TEST_F(MatchManagerTestSuite, drawResultOfZeroMsCounts) {
+    uint8_t opponentMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    const char* matchId = "SHT-00000000000000000000000000613";
+    player->setIsHunter(true);
+    matchManager->initializeShootoutMatch(matchId, opponentMac, true);
+
+    MatchCommand instant(opponentMac, MatchCmd::DRAW_RESULT, matchId, 0, false);
+    matchManager->listenForMatchEvents(instant);
+
+    EXPECT_TRUE(matchManager->getHasReceivedDrawResult()) << "a 0 ms result was thrown away";
+}
+
 // ============================================
 // Match record ring
 // ============================================
@@ -1032,6 +1087,20 @@ TEST_F(MatchManagerTestSuite, fullRingRefusesTheNextMatch) {
     EXPECT_TRUE(matchManager->readRecord(33, gone));
 }
 
+TEST_F(MatchManagerTestSuite, fullRingOffersTheOldestMatchFirst) {
+    for (uint32_t i = 0; i < MatchManager::MATCH_RING_CAPACITY; i++) {
+        ASSERT_TRUE(playHunterWin());
+    }
+    MatchRecord first{};
+    ASSERT_TRUE(matchManager->readRecord(1, first));
+
+    uint32_t pending = 0;
+    uint8_t offered[sizeof(MatchRecord)];
+    ASSERT_TRUE(matchManager->readLowestPending(pending, offered));
+    EXPECT_EQ(pending, 1u);
+    EXPECT_EQ(memcmp(offered, &first, sizeof(MatchRecord)), 0);
+}
+
 TEST_F(MatchManagerTestSuite, markCollectedMovesTheFirstPendingRecord) {
     uint32_t pending = 0;
     uint8_t record[MATCH_BINARY_SIZE];
@@ -1072,6 +1141,15 @@ TEST_F(MatchManagerTestSuite, pendingReadSkipsUnreadableRecordsWithoutMovingTheM
     EXPECT_FALSE(matchManager->readLowestPending(pending, bytes));
     EXPECT_EQ(pending, 2u);
     EXPECT_EQ(memcmp(bytes, &secondRecord, sizeof(secondRecord)), 0);
+}
+
+// A stale mark above the newest record must not make an empty ring look full.
+TEST_F(MatchManagerTestSuite, markAboveTheNewestRecordStillStoresTheNextMatch) {
+    storage.writeUInt(MATCH_RING_PREFS_NAMESPACE, "collectedSeq", 20);
+
+    ASSERT_TRUE(playHunterWin()) << "the stale mark refused the match";
+    EXPECT_EQ(storedMatch(matchManager->getMatchSequenceNumber()).getBountyPlayerId(),
+              makeTestUuid(OPPONENT_PLAYER_UUID));
 }
 
 // Matches stored by older firmware stay byte for byte.
@@ -1134,4 +1212,105 @@ TEST_F(MatchManagerTestSuite, shootoutSlotNotStandingRoleDecidesTheLocalSlot) {
     matchManager->listenForMatchEvents(asHunter);
     EXPECT_TRUE(matchManager->getHasReceivedDrawResult());
     EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 250u);
+}
+
+// Only the bounty's MATCH_ID_ACK may drop the match when its retries run out. A
+// DRAW_RESULT nobody confirmed still leaves the duel waiting for the opponent's.
+TEST_F(MatchManagerTestSuite, anUnconfirmedDrawResultKeepsTheDuel) {
+    static const uint8_t bountyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    setupAckedMatchAsHunter();
+    const std::string matchId = matchManager->getCurrentMatch()->getMatchId();
+    matchManager->setMatchLocalStartTime(fakeClock->milliseconds());
+    fakeClock->advance(200);
+    matchManager->getMatchButtonPush()(matchManager);
+    ASSERT_EQ(radioTap.lastFrame()->command, MatchCmd::DRAW_RESULT);
+
+    fakeClock->advance(Resender::RETRANSMIT_SPAN_MS + 1);
+    matchManager->sync();
+    ASSERT_TRUE(matchManager->getCurrentMatch().has_value())
+    << "the duel was dropped because its DRAW_RESULT went unconfirmed";
+
+    MatchCommand result(bountyMac, MatchCmd::DRAW_RESULT, matchId.c_str(), 300, false);
+    matchManager->listenForMatchEvents(result);
+    EXPECT_TRUE(matchManager->matchResultsAreIn());
+    EXPECT_TRUE(matchManager->didWin());
+}
+
+// A player who pressed beats one who never did, even when the pity time equals
+// the press to the millisecond.
+TEST_F(MatchManagerTestSuite, aPressBeatsANeverPressedOfTheSameTime) {
+    static const uint8_t bountyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    setupAckedMatchAsHunter();
+    const std::string matchId = matchManager->getCurrentMatch()->getMatchId();
+    matchManager->setMatchLocalStartTime(fakeClock->milliseconds());
+    fakeClock->advance(300);
+    matchManager->getMatchButtonPush()(matchManager);
+
+    MatchCommand neverPressed(bountyMac, MatchCmd::NEVER_PRESSED, matchId.c_str(), 300, false);
+    matchManager->listenForMatchEvents(neverPressed);
+
+    ASSERT_TRUE(matchManager->matchResultsAreIn());
+    EXPECT_TRUE(matchManager->didWin()) << "a press tied with a NEVER_PRESSED was shown as a loss";
+}
+
+// The first press is the draw. A second one changes neither the time, the
+// player's stats nor what the opponent was told.
+TEST_F(MatchManagerTestSuite, aSecondPressKeepsTheFirstDraw) {
+    setupAckedMatchAsHunter();
+    matchManager->setMatchLocalStartTime(fakeClock->milliseconds());
+    fakeClock->advance(200);
+    matchManager->getMatchButtonPush()(matchManager);
+    const size_t framesAfterFirstPress = radioTap.sentFrames.size();
+
+    fakeClock->advance(150);
+    matchManager->getMatchButtonPush()(matchManager);
+
+    EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 200u);
+    EXPECT_EQ(player->getLastReactionTime(), 200u);
+    EXPECT_EQ(radioTap.sentFrames.size(), framesAfterFirstPress)
+    << "a second press sent the opponent another DRAW_RESULT";
+}
+
+// A posse lowers the time the duel is decided on, not the player's own record.
+TEST_F(MatchManagerTestSuite, playerStatsKeepTheUnboostedTime) {
+    setupAckedMatchAsHunter();
+    matchManager->setBoostProvider([]() -> unsigned long { return 30; });
+    matchManager->setMatchLocalStartTime(fakeClock->milliseconds());
+    fakeClock->advance(200);
+    matchManager->getMatchButtonPush()(matchManager);
+
+    EXPECT_EQ(player->getLastReactionTime(), 200u) << "the boost was taken off the player's stats";
+}
+
+// A standing Hunter drawn into the Bounty slot of a shootout match fills that
+// slot and says so on the radio; naming its standing role instead would have
+// the opponent refuse the frame as naming the opponent's own slot.
+TEST_F(MatchManagerTestSuite, shootoutPressFillsAndNamesTheMatchSlot) {
+    uint8_t opponentMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    player->setIsHunter(true);
+    matchManager->initializeShootoutMatch("SHT-00000000000000000000000000611", opponentMac, false);
+    matchManager->setMatchLocalStartTime(fakeClock->milliseconds());
+    fakeClock->advance(200);
+    matchManager->getMatchButtonPush()(matchManager);
+
+    EXPECT_EQ(matchManager->getCurrentMatch()->getBountyDrawTime(), 200u);
+    EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 0u)
+    << "the press filled the opponent's slot";
+    ASSERT_NE(radioTap.lastFrame(), nullptr);
+    EXPECT_EQ(radioTap.lastFrame()->command, MatchCmd::DRAW_RESULT);
+    EXPECT_FALSE(radioTap.lastFrame()->isHunter) << "the DRAW_RESULT named the standing role";
+}
+
+TEST_F(MatchManagerTestSuite, shootoutNeverPressedNamesTheMatchSlot) {
+    uint8_t opponentMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    player->setIsHunter(true);
+    matchManager->initializeShootoutMatch("SHT-00000000000000000000000000612", opponentMac, false);
+    matchManager->sendNeverPressed(4000);
+
+    EXPECT_EQ(matchManager->getCurrentMatch()->getBountyDrawTime(), 4000u);
+    EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 0u)
+    << "the pity time went in the opponent's slot";
+    ASSERT_NE(radioTap.lastFrame(), nullptr);
+    EXPECT_EQ(radioTap.lastFrame()->command, MatchCmd::NEVER_PRESSED);
+    EXPECT_FALSE(radioTap.lastFrame()->isHunter) << "the NEVER_PRESSED named the standing role";
 }
