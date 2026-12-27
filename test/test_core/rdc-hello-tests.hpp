@@ -1061,6 +1061,44 @@ inline void rdcChainRingOpensWhenReturnedHeadChanges(RDCHelloTests* suite) {
     EXPECT_EQ(0, memcmp(suite->rdc.getHeadMac(), upstream, 6));
 }
 
+// Our own head can return while the INPUT context exchange is still pending.
+inline void rdcLatchWithPendingInput(RDCHelloTests* suite) {
+    connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xB1));
+    const uint8_t upstream[6] = {0, 0, 0, 0, 0, 1};
+    const SerialIdentifier input = SerialIdentifier::INPUT_JACK;
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, nullptr));
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getJackStatus(input), JackStatus::CONNECTING);
+
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, suite->localMac));
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
+    ASSERT_EQ(suite->rdc.getHeadMac(), nullptr);
+}
+
+inline void rdcLateInputConnectionKeepsRingHead(RDCHelloTests* suite) {
+    rdcLatchWithPendingInput(suite);
+    const SerialIdentifier input = SerialIdentifier::INPUT_JACK;
+    suite->rdc.onContextExchangeComplete(input);
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getJackStatus(input), JackStatus::CONNECTED);
+    EXPECT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
+    EXPECT_EQ(suite->rdc.getHeadMac(), nullptr);
+}
+
+inline void rdcLateInputAfterOutputSwapDropsOldHead(RDCHelloTests* suite) {
+    rdcLatchWithPendingInput(suite);
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB2));
+    suite->rdc.sync(&suite->device);
+    ASSERT_FALSE(suite->rdc.isInRing());
+
+    const SerialIdentifier input = SerialIdentifier::INPUT_JACK;
+    suite->rdc.onContextExchangeComplete(input);
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getJackStatus(input), JackStatus::CONNECTED);
+    EXPECT_EQ(suite->rdc.getHeadMac(), nullptr);
+}
+
 // Merge-in-the-middle: two already-connected sub-chains join into a ring, so our
 // own head first returns on an INPUT jack that is ALREADY connected. Latching must
 // gate on OUTPUT presence, not role==HEAD (which demands a disconnected INPUT).

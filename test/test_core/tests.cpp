@@ -1850,6 +1850,12 @@ TEST_F(RDCHelloTests, chainRingOpensOnOutputDrop) {
 TEST_F(RDCHelloTests, chainRingOpensWhenReturnedHeadChanges) {
     rdcChainRingOpensWhenReturnedHeadChanges(this);
 }
+TEST_F(RDCHelloTests, lateInputConnectionKeepsRingHead) {
+    rdcLateInputConnectionKeepsRingHead(this);
+}
+TEST_F(RDCHelloTests, lateInputAfterOutputSwapDropsOldHead) {
+    rdcLateInputAfterOutputSwapDropsOldHead(this);
+}
 TEST_F(RDCHelloTests, chainRingLatchesOnMergeWithConnectedInput) {
     rdcChainRingLatchesOnMergeWithConnectedInput(this);
 }

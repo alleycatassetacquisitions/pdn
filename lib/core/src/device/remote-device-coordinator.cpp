@@ -700,6 +700,8 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
         // ring was forming, or we would sit in RING advertising a stale foreign head.
         const std::array<uint8_t, 6> formingHead = chainHeadMac;
         chainHeadMac.fill(0);
+        // A late INPUT connection must not adopt the claim from before closure.
+        upstreamAdvertisedHead.fill(0);
         chainHeadConfirmed = false;
         // Becoming our own head voids the pending report, or adoptUpstreamHead's
         // successor-chase would ship it to an unrelated new head and prune a live member.
