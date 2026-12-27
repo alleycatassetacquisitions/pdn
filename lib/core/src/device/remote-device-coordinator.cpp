@@ -654,10 +654,7 @@ const uint8_t* RemoteDeviceCoordinator::getHeadMac() const {
 void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
     upstreamRingClosed = (hello.flags & HELLO_FLAG_RING_CLOSED) != 0;
 
-    // The upstream peer's effective head: its advertised headMac if it has one,
-    // else its own MAC (meaning the peer is itself the head). Inheritance is not
-    // an election — the head's MAC flows down the chain unchallenged; MACs are
-    // compared only to break the latched-head conflict below.
+    // An absent headMac means the peer is its own head.
     const uint8_t* peerEffectiveHead =
         MacToUInt64(hello.headMac) != 0 ? hello.headMac : hello.source;
 
@@ -668,16 +665,7 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
     // return IS the evidence the ring still closes through us, so stamp it.
     if (ringLatched && peerHeadIsSelf) lastSelfHeadReturnMs = nowMs();
 
-    // A different head on INPUT while latched is a head conflict: a second
-    // latched head (symmetric 2-ring boot, two heads merging) or a replacement
-    // head propagating hop-by-hop after a break elsewhere in the ring. Lower MAC
-    // wins: stand down at once for a lower head — unlatching
-    // unconditionally lets two latched heads depose each other and re-latch in
-    // lockstep, re-firing ringClosed every cycle. For a higher head, hold the
-    // latch only while self-returns are fresh: in a merge transient our own
-    // claim keeps circulating and refreshing the stamp, but after a physical
-    // break it can no longer complete the ring, so the evidence times out and
-    // the new head must be adopted.
+    // The lower MAC breaks a tie. A higher claim wins only after our own MAC stops returning.
     if (ringLatched && !peerHeadIsSelf) {
         if (MacToUInt64(peerEffectiveHead) > MacToUInt64(selfMac.data()) &&
             nowMs() - lastSelfHeadReturnMs <= RING_EVIDENCE_TIMEOUT_MS) {
@@ -686,32 +674,15 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
         ringLatched = false;
     }
 
-    // Ring: this device's own MAC returns on its INPUT jack, so the head it seeded
-    // traveled the whole ring back. Gate on OUTPUT being a chain link (a downstream
-    // exists), NOT on role==HEAD — two already-connected sub-chains merging into a
-    // ring deliver our head back on an INPUT that is already CONNECTED, where
-    // role==HEAD (which demands INPUT be un-connected) would miss the closure.
+    // Merging chains can return our MAC on a connected INPUT, where HEAD would miss closure.
     if (!ringLatched && peerHeadIsSelf && isChainLink(SerialIdentifier::OUTPUT_JACK)) {
         ringLatched = true;
         // Seed the evidence stamp at closure so a break immediately after still
         // has a valid baseline to time out from.
         lastSelfHeadReturnMs = nowMs();
-        // Our own MAC came back, so we ARE the head: drop any head adopted while the
-        // ring was forming, or we would sit in RING advertising a stale foreign head.
-        const std::array<uint8_t, 6> formingHead = chainHeadMac;
-        chainHeadMac.fill(0);
-        // A late INPUT connection must not adopt the claim from before closure.
-        upstreamAdvertisedHead.fill(0);
-        chainHeadConfirmed = false;
-        // Becoming our own head voids the pending report, or adoptUpstreamHead's
-        // successor-chase would ship it to an unrelated new head and prune a live member.
-        clearPendingReport();
-        cancelHeadRosterTraffic(formingHead.data());
+        clearInheritedHead();
         publishHelloState();
-        // Copied before the call, as the chain-change dispatch is:
-        // the subscriber is a game-layer manager that clears this slot in its own
-        // destructor, so a handler reaching a teardown would free the std::function
-        // whose operator() frame is still live.
+        // Copy the callback because teardown during dispatch can clear its slot.
         RingClosedCallback ringClosed = ringClosedCallback;
         if (ringClosed) ringClosed();
         return;
@@ -762,29 +733,26 @@ void RemoteDeviceCoordinator::adoptUpstreamHead() {
     }
 }
 
+void RemoteDeviceCoordinator::clearInheritedHead() {
+    cancelHeadRosterTraffic(chainHeadMac.data());
+    chainHeadMac.fill(0);
+    // A late INPUT connection could otherwise revive the previous claim.
+    upstreamAdvertisedHead.fill(0);
+    chainHeadConfirmed = false;
+    // A stale disconnect report could prune a live member under the next head.
+    clearPendingReport();
+}
+
 void RemoteDeviceCoordinator::onLinkLost(SerialIdentifier jack) {
     // The FDN secondary input jack is a symbol link, not part of the INPUT/OUTPUT
     // chain, so its teardown must not open the ring or clear the inherited head.
     if (jack == SerialIdentifier::INPUT_JACK_SECONDARY) return;
 
-    // A ring closes through both this device's chain links; losing either the
-    // upstream (INPUT) or downstream (OUTPUT) one breaks the ring, so open it.
     ringLatched = false;
 
-    // Only the upstream (INPUT) peer supplies the inherited head; its loss makes
-    // this device its own head again.
     if (jack == SerialIdentifier::INPUT_JACK) {
-        const std::array<uint8_t, 6> lostHead = chainHeadMac;
-        chainHeadMac.fill(0);
-        chainHeadConfirmed = false;
-        // The departed peer's claim dies with it, or the next upstream to reach
-        // Connected would be adopted as whatever this one last advertised.
-        upstreamAdvertisedHead.fill(0);
         upstreamRingClosed = false;
-        // Becoming our own head voids the pending report, or adoptUpstreamHead's
-        // successor-chase would ship it to an unrelated new head and prune a live member.
-        clearPendingReport();
-        cancelHeadRosterTraffic(lostHead.data());
+        clearInheritedHead();
     }
     publishHelloState();
 }

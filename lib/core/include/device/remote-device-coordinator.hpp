@@ -433,9 +433,7 @@ private:
     unsigned long lastSelfHeadReturnMs = 0;
     // Last role reported to chainRoleChangeCallback, for edge-triggered firing.
     ChainRole lastChainRole = ChainRole::STANDALONE;
-    // The effective head the INPUT peer last advertised (all-zero = none), kept
-    // apart from chainHeadMac: a HELLO can advertise a head long before the
-    // link carrying it is established, and only the latter may be acted on.
+    // Foreign head eligible for adoption once INPUT is a chain link (all-zero = none).
     std::array<uint8_t, 6> upstreamAdvertisedHead{};
 
     static void unpackMac(uint64_t value, uint8_t* out);
@@ -449,6 +447,7 @@ private:
     // Adopts upstreamAdvertisedHead once the INPUT jack is a chain link: hands
     // over the roster and announces. No-op before that.
     void adoptUpstreamHead();
+    void clearInheritedHead();
     void onLinkLost(SerialIdentifier jack);
     void maybeFireChainRoleChange();
     // Roster traffic is addressed to the head as head, so it dies with the role.
