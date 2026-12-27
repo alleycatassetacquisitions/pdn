@@ -67,8 +67,9 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // its receive path live (the transport installs the driver rx handler). The
     // abandon callback is a no-op: an unreachable peer's jack link self-heals to
     // IDLE via the context-exchange timeout (HelloConnectingState, contextTimeoutMs).
-    // The packet's PktType alone picks which channel decodes a context; the
-    // HELLO deviceType is not consulted. RDC forwards the profile bytes opaquely.
+    // The packet's PktType picks the channel that decodes a context; a jack takes
+    // it only if that kind is the one its cable HELLO declared. RDC forwards the
+    // profile bytes opaquely, reading only FdnProfile::utcUnixMs for the clock.
     transport = new ReliableTransport(wirelessManager);
     pdnContextChannel = transport->channel<PdnConnectionContext>(
         PktType::kPdnConnectionContext);
@@ -194,9 +195,10 @@ void RemoteDeviceCoordinator::setChainChangeCallback(std::function<void()> callb
 }
 
 DeviceType RemoteDeviceCoordinator::getPeerDeviceType(SerialIdentifier jack) const {
-    // The kind comes from the peer's context, so it reads UNKNOWN until that
-    // exchange completes.
-    return helloByJack[jackIndex(jack)].peerDeviceType;
+    // The cable HELLO's kind, reported once a context of that kind has landed.
+    const JackHelloLink& link = helloByJack[jackIndex(jack)];
+    if (link.machine == nullptr || link.peerProfileLen == 0) return DeviceType::UNKNOWN;
+    return link.machine->peerType();
 }
 
 const uint8_t* RemoteDeviceCoordinator::getPeerMac(SerialIdentifier jack) const {
@@ -297,7 +299,9 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
         context.onLinkDown = [this, jack](SerialIdentifier j, const std::array<uint8_t, 6>& mac) {
             helloByJack[jackIndex(jack)].parser.requestReset();
             if (MacToUInt64(mac.data()) != 0) {
-                const bool wasFdn = getPeerDeviceType(j) == DeviceType::FDN;
+                // An FDN can leave before its wireless profile arrives.
+                const bool wasFdn =
+                helloByJack[jackIndex(j)].machine->peerType() == DeviceType::FDN;
                 releaseHelloPeer(j, mac.data());
                 // Downstream (OUTPUT) departures are this device's to report: it
                 // is the only node that sees that HELLO go silent. An FDN was
@@ -356,6 +360,9 @@ void RemoteDeviceCoordinator::onHelloReceived(SerialIdentifier jack, const Hello
     if (MacToUInt64(hello.source) == 0) return;
     if (memcmp(hello.source, selfMac.data(), 6) == 0) return;
 
+    const auto type = static_cast<DeviceType>(hello.deviceType);
+    if (type != DeviceType::PDN && type != DeviceType::FDN) return;
+
     // The machine records the peer MAC and, for a first HELLO on any Idle jack,
     // fires onContextRequest -> initiateContextExchange as it enters Connecting.
     JackHelloLink& link = helloByJack[jackIndex(jack)];
@@ -375,7 +382,7 @@ void RemoteDeviceCoordinator::initiateContextExchange(SerialIdentifier jack) {
     // Apply any context that beat this jack's HELLO and was cached while it was still
     // Idle. Runs for every jack entering Connecting, before the send-collapse below,
     // so the second jack of a 2-node ring still gets the cached context.
-    drainBufferedContext(jack, mac);
+    drainBufferedContext(jack);
     // In a 2-node ring both our jacks face the same peer and connect in the same
     // tick; our context is identical on each, so one copy suffices. Skip if a send
     // to this MAC is already pending rather than putting a second frame on the air
@@ -441,37 +448,15 @@ bool RemoteDeviceCoordinator::isContextSendPending(const uint8_t* mac) const {
 void RemoteDeviceCoordinator::onContextReceived(const uint8_t* fromMac, DeviceType peerType,
                                                 uint8_t chainRole, uint16_t peerUserId,
                                                 const uint8_t* profile, size_t len) {
-    // Every jack sends its own context on connecting, so receiving the peer's just
-    // completes our matching jack(s); no reply in the normal exchange. Cache it keyed by MAC AND
-    // apply it now: caching (not only applying) covers a jack that reaches CONNECTING
-    // AFTER this arrives. That happens two ways — a context beats its own HELLO
-    // (ESP-NOW vs serial) so no jack is CONNECTING yet, and in a 2-node ring the two
-    // jacks facing this peer enter CONNECTING one tick apart (sync() drives them in
-    // order), so the later jack must still find the context. The TTL clears the cache.
-    // A peer cannot change kind while its link stays up; chain role reads the
-    // kind, and this frame arrives over unauthenticated ESP-NOW.
-    for (SerialIdentifier jack : HELLO_JACKS) {
-        const JackHelloLink& link = helloByJack[jackIndex(jack)];
-        if (link.machine == nullptr || link.peerDeviceType == DeviceType::UNKNOWN) continue;
-        if (memcmp(link.machine->peer().data(), fromMac, 6) != 0) continue;
-        if (link.peerDeviceType != peerType) {
-            LOG_W("RDC", "ignoring a context of another device kind for a live jack");
-            return;
-        }
-    }
+    // Radio can beat serial, including on the second jack of a two-device ring.
+    // Keep a copy for late HELLOs and match each live jack independently.
     bufferContext(fromMac, peerType, chainRole, peerUserId, profile, len);
-    applyContextToJacks(fromMac, peerType, chainRole, peerUserId, profile, len);
-}
-
-void RemoteDeviceCoordinator::applyContextToJacks(const uint8_t* fromMac, DeviceType peerType,
-                                                  uint8_t chainRole, uint16_t peerUserId,
-                                                  const uint8_t* profile, size_t len) {
     bool appliedToConnectingJack = false;
     JackHelloLink* firstConnectedLink = nullptr;
     for (SerialIdentifier jack : HELLO_JACKS) {
         JackHelloLink& link = helloByJack[jackIndex(jack)];
         if (link.machine == nullptr) continue;
-        if (memcmp(link.machine->peer().data(), fromMac, 6) != 0) continue;
+        if (!link.machine->matchesPeer(fromMac, peerType)) continue;
         const int state = link.machine->currentStateId();
         if (state == HELLO_LINK_CONNECTING) {
             completeJackContext(jack, peerType, chainRole, peerUserId, profile, len);
@@ -494,7 +479,7 @@ void RemoteDeviceCoordinator::applyContextToJacks(const uint8_t* fromMac, Device
         JackHelloLink& link = helloByJack[jackIndex(jack)];
         if (link.machine == nullptr || link.machine->currentStateId() != HELLO_LINK_CONNECTED)
             continue;
-        if (memcmp(link.machine->peer().data(), fromMac, 6) != 0) continue;
+        if (!link.machine->matchesPeer(fromMac, peerType)) continue;
         if (resend) link.contextResendThrottleTimer.setTimer(CONTEXT_EXCHANGE_TIMEOUT_MS);
         if (handler) handler(jack, peerType, profile, len);
     }
@@ -504,11 +489,6 @@ void RemoteDeviceCoordinator::recordJackContext(SerialIdentifier jack, DeviceTyp
                                                 uint8_t chainRole, uint16_t peerUserId,
                                                 const uint8_t* profile, size_t len) {
     JackHelloLink& link = helloByJack[jackIndex(jack)];
-    // The kind comes from the channel that decoded this context, not the HELLO
-    // deviceType byte: the two are independently spoofable, and a consumer reading
-    // peerDeviceType to decide how to cast the profile bytes needs the kind that
-    // produced them.
-    link.peerDeviceType = peerType;
     link.peerChainRole = chainRole;
     // The bound is belt-and-braces: ReliableChannel rejects any frame whose length
     // is not exactly sizeof(P), so both callers pass a compile-time size that fits.
@@ -546,7 +526,8 @@ void RemoteDeviceCoordinator::bufferContext(const uint8_t* fromMac, DeviceType p
     BufferedContext* slot = nullptr;
     BufferedContext* oldest = &contextBuffer[0];
     for (BufferedContext& e : contextBuffer) {
-        if (e.valid && memcmp(e.mac.data(), fromMac, 6) == 0) {  // latest for a MAC wins
+        // Replace only the same MAC and kind while space remains.
+        if (e.valid && e.peerType == peerType && memcmp(e.mac.data(), fromMac, 6) == 0) {
             slot = &e;
             break;
         }
@@ -567,7 +548,8 @@ void RemoteDeviceCoordinator::bufferContext(const uint8_t* fromMac, DeviceType p
     slot->valid = true;
 }
 
-void RemoteDeviceCoordinator::drainBufferedContext(SerialIdentifier jack, const uint8_t* mac) {
+void RemoteDeviceCoordinator::drainBufferedContext(SerialIdentifier jack) {
+    const HelloLinkMachine& machine = *helloByJack[jackIndex(jack)].machine;
     const unsigned long now = nowMs();
     for (BufferedContext& e : contextBuffer) {
         if (!e.valid) continue;
@@ -575,7 +557,7 @@ void RemoteDeviceCoordinator::drainBufferedContext(SerialIdentifier jack, const 
             e.valid = false;  // expired before its jack ever connected (stale/attacker)
             continue;
         }
-        if (memcmp(e.mac.data(), mac, 6) != 0) continue;
+        if (!machine.matchesPeer(e.mac.data(), e.peerType)) continue;
         // Apply to THIS jack only, and leave the entry valid: the peer's other jack (a
         // 2-node ring) drains its own copy when it connects a tick later. Applying
         // per-jack keeps the context callback firing exactly once per jack. TTL clears it.
@@ -587,7 +569,6 @@ void RemoteDeviceCoordinator::releaseHelloPeer(SerialIdentifier jack, const uint
     // Per-jack residue clears unconditionally: the next peer on this jack must
     // not inherit the departed peer's chainRole during its CONNECTING window.
     helloByJack[jackIndex(jack)].peerChainRole = 0;
-    helloByJack[jackIndex(jack)].peerDeviceType = DeviceType::UNKNOWN;
     helloByJack[jackIndex(jack)].peerUserId = PEER_USER_ID_NONE;
     helloByJack[jackIndex(jack)].peerProfileLen = 0;
     // Defence in depth: the zeroed length already hides the bytes from
