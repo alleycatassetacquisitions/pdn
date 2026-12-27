@@ -13,6 +13,8 @@
 
 class MatchManagerTestSuite : public testing::Test {
 public:
+    static constexpr uint8_t INPUT_MAC[6] = {1, 2, 3, 4, 5, 6};
+
     void SetUp() override {
         fakeClock = new FakePlatformClock();
         SimpleTimer::setPlatformClock(fakeClock);
@@ -33,11 +35,7 @@ public:
         ON_CALL(mockStorage, writeUChar(_, _, _)).WillByDefault(::testing::Return(1));
         ON_CALL(mockStorage, readUChar(_, _, _)).WillByDefault(::testing::Return(0));
         ON_CALL(mockStorage, read(_, _, _)).WillByDefault(::testing::Return(""));
-        // Bounty-side tests that feed SEND_MATCH_ID via setupMatchAsBounty use
-        // this dummyMac as the fake hunter. Stub the RDC to accept it as a
-        // direct peer so the MAC-peering gate passes.
-        uint8_t defaultHunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
-        fakeRdc.setPeerMac(SerialIdentifier::INPUT_JACK, defaultHunterMac);
+        fakeRdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, INPUT_MAC);
         matchManager->setRemoteDeviceCoordinator(&fakeRdc);
         matchManager->clearCurrentMatch();
     }
@@ -364,9 +362,9 @@ inline void matchManagerRejectsWrongMatchId(MatchManager* mm, Player* player) {
     EXPECT_FALSE(mm->getHasReceivedDrawResult());
 }
 
-// SEND_MATCH_ID from a MAC that isn't an RDC direct peer must be rejected.
-// The fixture stubs INPUT_JACK peer to 0x01,0x02,...; this test sends from a
-// different MAC and verifies the gate refuses it.
+// SEND_MATCH_ID from a MAC other than the Connected PDN on the opponent jack must
+// be rejected. The fixture stubs the INPUT_JACK peer as 0x01,0x02,...; this test
+// sends from a different MAC.
 inline void matchManagerSendMatchIdRejectsUnknownPeer(MatchManager* mm, Player* player) {
     player->setIsHunter(false);
     uint8_t strangerMac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
@@ -375,6 +373,58 @@ inline void matchManagerSendMatchIdRejectsUnknownPeer(MatchManager* mm, Player* 
     mm->listenForMatchEvents(cmd);
 
     EXPECT_FALSE(mm->getCurrentMatch().has_value());
+}
+
+// Initiation needs the opponent jack to report Connected, not Connecting.
+TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredUntilOpponentJackConnected) {
+    player->setIsHunter(false);
+    fakeRdc.setJackStatus(SerialIdentifier::INPUT_JACK, JackStatus::CONNECTING);
+    MatchCommand early(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "match-id-early", "hunt", 0, true);
+    matchManager->listenForMatchEvents(early);
+
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value())
+    << "the bounty primed a match over a Connecting jack";
+    EXPECT_TRUE(radioTap.sentFrames.empty()) << "the bounty acked over a Connecting jack";
+
+    fakeRdc.setJackStatus(SerialIdentifier::INPUT_JACK, JackStatus::CONNECTED);
+    // A fresh initiation after the connection completes.
+    MatchCommand retry(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "match-id-retry", "hunt", 0, true);
+    matchManager->listenForMatchEvents(retry);
+
+    ASSERT_TRUE(matchManager->getCurrentMatch().has_value());
+    EXPECT_STREQ(matchManager->getCurrentMatch()->getMatchId(), "match-id-retry");
+    ASSERT_EQ(radioTap.sentFrames.size(), 1u);
+    EXPECT_EQ(radioTap.sentFrames[0].command, MatchCmd::MATCH_ID_ACK);
+}
+
+// The sender must sit on the receiver's opponent jack: input for a bounty, output
+// for a hunter.
+TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredFromOtherJack) {
+    static const uint8_t SENDER_MAC[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    fakeRdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, SENDER_MAC);
+    player->setIsHunter(false);
+    MatchCommand toBounty(SENDER_MAC, MatchCmd::SEND_MATCH_ID, "match-id-bounty", "hunt", 0, true);
+    matchManager->listenForMatchEvents(toBounty);
+
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    EXPECT_TRUE(radioTap.sentFrames.empty()) << "a bounty answered its output jack";
+
+    player->setIsHunter(true);
+    MatchCommand toHunter(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "match-id-hunter", "hunt", 0, true);
+    matchManager->listenForMatchEvents(toHunter);
+
+    EXPECT_TRUE(radioTap.sentFrames.empty()) << "a hunter answered its input jack";
+}
+
+// Only a PDN initiates a match; another device kind on the opponent jack is ignored.
+TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredFromNonPdnPeer) {
+    player->setIsHunter(false);
+    fakeRdc.setPeerDeviceType(SerialIdentifier::INPUT_JACK, DeviceType::FDN);
+    MatchCommand cmd(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "match-id-fdn", "hunt", 0, true);
+    matchManager->listenForMatchEvents(cmd);
+
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    EXPECT_TRUE(radioTap.sentFrames.empty());
 }
 
 // Legitimate path: command with correct MAC + matchId is accepted.
@@ -543,6 +593,7 @@ inline void matchManagerBountyReadiesWhenItsAckIsDelivered(MatchManagerTestSuite
 inline void matchManagerBountyIgnoresDeliveryOfAnotherFrame(MatchManagerTestSuite* suite) {
     static const uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->player->setIsHunter(true);
+    suite->fakeRdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, dummyMac);
     MatchCommand sameRole(dummyMac, MatchCmd::SEND_MATCH_ID, "match-id-aaa", "hunt", 0, true);
     suite->matchManager->listenForMatchEvents(sameRole);
     suite->player->setIsHunter(false);
@@ -863,4 +914,12 @@ TEST_F(MatchManagerTestSuite, shootoutSlotNotStandingRoleDecidesTheLocalSlot) {
     matchManager->listenForMatchEvents(asHunter);
     EXPECT_TRUE(matchManager->getHasReceivedDrawResult());
     EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 250u);
+}
+
+TEST_F(MatchManagerTestSuite, missingSenderCannotStartMatch) {
+    player->setIsHunter(false);
+    MatchCommand cmd(nullptr, MatchCmd::SEND_MATCH_ID, "missing-sender", "hunt", 0, true);
+    matchManager->listenForMatchEvents(cmd);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    EXPECT_TRUE(radioTap.sentFrames.empty());
 }
