@@ -1,6 +1,5 @@
 #include "apps/player-fetch/station-link.hpp"
 
-#include <algorithm>
 #include <cstring>
 
 #include "device/drivers/logger.hpp"
@@ -35,11 +34,9 @@ void StationLink::onQuery(const uint8_t* fromMac, const uint8_t* data, size_t le
     if (query.code[0] != '\0' && playerHandler && !playerProvider->hasRegistrationPin()) {
         char code[PLAYER_CODE_LENGTH + 1] = {};
         std::memcpy(code, query.code, PLAYER_CODE_LENGTH);
-        const bool isCode = std::all_of(code, code + PLAYER_CODE_LENGTH,
-                                        [](char digit) { return digit >= '0' && digit <= '9'; });
         const std::string player(reinterpret_cast<const char*>(data) + sizeof(query),
                                  length - sizeof(query));
-        if (isCode && playerHandler(code, player)) {
+        if (isPlayerCode(code) && playerHandler(code, player)) {
             LOG_I(TAG, "station gave this PDN player %s", code);
             // A PDN otherwise learns the time from the server it now has no need to reach.
             PlatformClock* clock = SimpleTimer::getPlatformClock();

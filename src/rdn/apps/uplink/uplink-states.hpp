@@ -45,12 +45,8 @@ public:
      */
     void onStateMounted(RDN* rdn) override;
 
-    /** True when the driver could not even open the session. */
-    bool wasRefused() const;
-
 private:
     UplinkContext* context;
-    bool refused = false;
 };
 
 /** Broker reached: presence published, subscriptions made, status reports flowing. */

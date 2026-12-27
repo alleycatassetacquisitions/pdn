@@ -89,42 +89,27 @@ public:
         }
     }
 
-    /** True from a successful setup until a command goes unanswered. */
-    bool isReady() override { return ready; }
-
     /** The tag as of the last finished scan. */
     NfcTag getTag() override { return tag; }
 
-    /** See NfcInterface; also false when no tag is on the reader. */
-    bool readPages(uint8_t page, PageData& data) override {
+    /** See NfcInterface. */
+    bool readBlock(uint8_t block, BlockData& data) override {
         std::vector<uint8_t> reply;
-        if (!exchange({TAG_READ, page}, reply) || reply.size() < data.size()) return false;
+        if (!authenticate(block) || !exchange({CLASSIC_READ, block}, reply) ||
+            reply.size() < data.size()) {
+            return false;
+        }
         for (size_t i = 0; i < data.size(); i++) data[i] = reply[i];
         return true;
     }
 
-    /** See NfcInterface; also false when no tag is on the reader. */
-    bool writePage(uint8_t page, const Page& data) override {
-        if (page < FIRST_USER_PAGE) {
-            LOG_E(TAG, "refused to write page %u, which can lock the tag for good", page);
-            return false;
-        }
-        std::vector<uint8_t> reply;
-        return exchange({TAG_WRITE, page, data[0], data[1], data[2], data[3]}, reply);
-    }
-
     /** See NfcInterface. */
-    bool readBlock(uint8_t block, PageData& data, const Key& key) override {
-        return authenticate(block, key) && readPages(block, data);
-    }
-
-    /** See NfcInterface. */
-    bool writeBlock(uint8_t block, const PageData& data, const Key& key) override {
+    bool writeBlock(uint8_t block, const BlockData& data) override {
         if (!isClassicDataBlock(block)) {
             LOG_E(TAG, "refused to write block %u, which is not a data block", block);
             return false;
         }
-        if (!authenticate(block, key)) return false;
+        if (!authenticate(block)) return false;
         std::vector<uint8_t> command = {CLASSIC_WRITE, block};
         command.insert(command.end(), data.begin(), data.end());
         std::vector<uint8_t> reply;
@@ -153,8 +138,8 @@ private:
     static constexpr uint8_t RF_CONFIGURATION = 0x32;
     static constexpr uint8_t DATA_EXCHANGE = 0x40;
     static constexpr uint8_t LIST_PASSIVE_TARGET = 0x4A;
-    static constexpr uint8_t TAG_READ = 0x30;
-    static constexpr uint8_t TAG_WRITE = 0xA2;
+    static constexpr uint8_t CLASSIC_READ = 0x30;
+    static constexpr std::array<uint8_t, 6> FACTORY_KEY = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     static constexpr uint8_t CLASSIC_AUTH_KEY_A = 0x60;
     static constexpr uint8_t CLASSIC_WRITE = 0xA0;
 
@@ -288,12 +273,13 @@ private:
         LOG_I(TAG, "tag %s, SAK %02X", text, tag.sak);
     }
 
-    /** Opens a MIFARE Classic block's sector. Each scan closes it again. */
-    bool authenticate(uint8_t block, const Key& key) {
+    /** Opens a MIFARE Classic block's sector with the factory key A, which anyone with a phone
+     * also has. Each scan closes it again. */
+    bool authenticate(uint8_t block) {
         finishScan();
         if (!tag.isClassic()) return false;
         std::vector<uint8_t> command = {CLASSIC_AUTH_KEY_A, block};
-        command.insert(command.end(), key.begin(), key.end());
+        command.insert(command.end(), FACTORY_KEY.begin(), FACTORY_KEY.end());
         // The last four bytes of the UID.
         command.insert(command.end(), tag.uid.begin() + tag.uidLength - 4,
                        tag.uid.begin() + tag.uidLength);

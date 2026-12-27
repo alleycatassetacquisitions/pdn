@@ -10,7 +10,7 @@
 #endif
 
 /* Struct definitions */
-typedef PB_BYTES_ARRAY_T(16) alleycat_rdn_RdnConfig_event_id_t;
+typedef PB_BYTES_ARRAY_T(32) alleycat_rdn_RdnConfig_event_id_t;
 /* How one RDN should currently behave.
 
  The backend publishes one per node, retained, on
@@ -79,7 +79,7 @@ extern const pb_msgdesc_t alleycat_rdn_RdnConfig_msg;
 
 /* Maximum encoded size of messages (where known) */
 #define ALLEYCAT_RDN_RDN_CONFIG_PB_H_MAX_SIZE    alleycat_rdn_RdnConfig_size
-#define alleycat_rdn_RdnConfig_size              101
+#define alleycat_rdn_RdnConfig_size              117
 
 #ifdef __cplusplus
 } /* extern "C" */

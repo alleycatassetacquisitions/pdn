@@ -45,7 +45,8 @@ public:
         std::function<bool()> isOnline;
     };
 
-    /** Everything in `config` is borrowed and must outlive the forwarder. */
+    /** Starts hearing match and crash record frames. Everything in `config` is borrowed and must
+     * outlive the forwarder. */
     explicit RecordForwarder(const Config& config);
 
     /** Stops hearing record frames. */
@@ -56,9 +57,6 @@ public:
     /** Handlers registered with `this` cannot follow an assignment. */
     RecordForwarder& operator=(const RecordForwarder&) = delete;
 
-    /** Starts hearing match and crash record frames. */
-    void begin();
-
     /** For telemetry. */
     const ForwarderStats& getStats() const { return stats; }
 
@@ -67,5 +65,4 @@ private:
 
     Config config;
     ForwarderStats stats;
-    bool listening = false;
 };

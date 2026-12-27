@@ -6,7 +6,7 @@ The RDN is a `Device`. Each distinct capability is a driver registered by name; 
 | --- | --- | --- | --- |
 | `mesh` | `MeshInterface` | `Esp32S3TreeMeshDriver` | The Wi-Fi interface: AP+STA, one-channel country lock, join and leave, static addressing, address translation |
 | `uplink` | `UplinkInterface` | `W5500EthernetDriver` | The wired link and its address |
-| `mqtt_client` | `MqttClientInterface` | `EspMqttClientDriver` | The broker session on a task of its own, the one wanted-session slot and the publish queue to it, the inbound queue, and delivery acknowledgements |
+| `mqtt_client` | `MqttClientInterface` | `EspMqttClientDriver` | The broker session on a task of its own, the one wanted-session slot and the publish queue to it, and the inbound queue |
 | `peer_comms` | `PeerCommsInterface` | `EspNowDriver` (shared-radio mode) | ESP-NOW only; it neither sets the Wi-Fi mode nor drops the association |
 | `storage`, `logger`, `platform_clock` | existing | existing | unchanged |
 

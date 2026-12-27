@@ -16,7 +16,6 @@ void UplinkApp::populateStateMap() {
     offline->addTransition([this]() { return context->backhaul->hasRoute(); }, connecting);
 
     connecting->addTransition(routeGone, offline);
-    connecting->addTransition([connecting]() { return connecting->wasRefused(); }, offline);
     connecting->addTransition([this]() { return context->mqtt->isConnected(); }, online);
 
     online->addTransition(routeGone, offline);

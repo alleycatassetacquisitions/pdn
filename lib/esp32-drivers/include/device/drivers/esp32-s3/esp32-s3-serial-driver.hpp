@@ -270,6 +270,13 @@ public:
                   inputJack,
                   {inputJack.rxPin, inputJack.txPin}} {}
 
+    /** Opens the UART listening on the first wiring: nothing is sent until startSending(). */
+    int initialize() override {
+        const int result = Esp32s3SerialJack::initialize();
+        if (result == 0) listenOn(current);
+        return result;
+    }
+
     /** Both jacks, both ways round. */
     size_t wiringCount() const override { return wirings.size(); }
 

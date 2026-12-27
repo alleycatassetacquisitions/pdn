@@ -88,7 +88,6 @@ public:
 /** A keeper over the things a config acts on, all owned here. */
 struct Rig {
     BackhaulContext backhaul;
-    PdnRegistry registry;
     CountingStorage storage;
     FakeTimeSync timeSync;
     /** The server the firmware was built with; a test sets it before restore(). */
@@ -102,15 +101,11 @@ struct Rig {
     void attach(RdnConfigKeeper& other) {
         RdnConfigKeeper::Targets targets;
         targets.backhaul = &backhaul;
-        targets.registry = &registry;
         targets.storage = &storage;
         targets.timeSync = &timeSync;
         targets.defaultTimeServer = defaultTimeServer;
         other.attach(targets);
     }
-
-    /** True when the registry holds an event, which `out` then carries. */
-    bool event(std::array<uint8_t, 16>& out) const { return registry.getEvent(out); }
 };
 
 }  // namespace RdnConfigTest
@@ -153,6 +148,14 @@ inline void rdnConfigReadsABadEventOrPinAsNone() {
     message.event_id.size = 8;
     EXPECT_FALSE(resolveRdnConfig(message).hasEvent) << "half a UUID is no event";
 
+    // Too long is no event too, and the rest of the config is still applied.
+    message = fullMessage();
+    message.event_id.size = 17;
+    Rig rig;
+    ASSERT_TRUE(rig.keeper.receive(encode(message)));
+    EXPECT_FALSE(rig.keeper.current().hasEvent);
+    EXPECT_EQ(rig.keeper.current().version, message.version);
+
     message = fullMessage();
     message.pinned_parent = 200;
     EXPECT_EQ(resolveRdnConfig(message).pinnedParent, 0) << "a parent that cannot exist is no pin";
@@ -173,9 +176,8 @@ inline void rdnConfigTakesEffectOnTheNode() {
     EXPECT_EQ(rig.keeper.current().version, 12u);
     EXPECT_TRUE(rig.backhaul.frozen);
     EXPECT_EQ(rig.backhaul.pinnedParent, 3);
-    std::array<uint8_t, 16> event{};
-    ASSERT_TRUE(rig.event(event));
-    EXPECT_EQ(event, EVENT);
+    ASSERT_TRUE(rig.keeper.current().hasEvent);
+    EXPECT_EQ(rig.keeper.current().eventId, EVENT);
     EXPECT_EQ(rig.keeper.getStats().received, 1u);
     EXPECT_EQ(rig.keeper.getStats().changed, 1u);
 }
@@ -195,8 +197,7 @@ inline void rdnConfigEachMessageReplacesTheLast() {
     EXPECT_EQ(rig.keeper.current().timeServer, "192.168.1.21");
     EXPECT_FALSE(rig.backhaul.frozen) << "the freeze outlived the message that set it";
     EXPECT_EQ(rig.backhaul.pinnedParent, 0) << "the pin outlived the message that set it";
-    std::array<uint8_t, 16> event{};
-    EXPECT_FALSE(rig.event(event)) << "the event outlived the message that set it";
+    EXPECT_FALSE(rig.keeper.current().hasEvent) << "the event outlived the message that set it";
 
     // A lower version is applied like any other: the node never compares them.
     alleycat_rdn_RdnConfig older = fullMessage();

@@ -50,11 +50,11 @@ message RdnStatus {
   bool has_route = 12;
   // Wireless hops below a root. 0 for a root.
   uint32 depth = 13;
-  // Node id of the current parent. 0 when there is none.
+  // Node id of the parent, or of the one being joined. 0 when there is none.
   uint32 parent_id = 14;
-  // Signal of the parent's most recent beat, in dBm. 0 when there is no parent.
+  // Smoothed signal of the parent's beats, in dBm. 0 when there is no parent.
   sint32 parent_rssi = 15;
-  // RDNs joined to this node's access point.
+  // Stations associated to this node's access point, RDN or not.
   uint32 child_count = 16;
   // Node ids from the root down to this node, this node last. At most 8.
   repeated uint32 path = 17;
@@ -74,8 +74,7 @@ message RdnStatus {
   // Attempts to join a parent that failed.
   uint32 join_failures = 33;
   uint32 beats_sent = 34;
-  // Beats heard and refused (malformed, or from a sender not allowed to move
-  // the tree).
+  // Beats this node tried to send that the radio refused.
   uint32 beats_refused = 35;
   // Broker sessions opened.
   uint32 broker_sessions = 36;
@@ -113,9 +112,7 @@ message RdnStatus {
   // 1970. 0 when never synced.
   uint64 utc_ms = 82;
 
-  // 60-69 were drafted for a traffic-load block and removed on 2026-12-24
-  // before anything filled or sent them, so those numbers are free to use
-  // again. Numbers from 90 are free.
+  // Numbers 60-69 and from 90 are free.
 
   // The node's backhaul state.
   enum Role {

@@ -933,12 +933,11 @@ inline void rdnBeatsAreSentAtTheBeatInterval() {
 
 class RdnFakeMqtt : public MqttClientInterface {
 public:
-    /** Records the session asked for; refused when `refuseStart` is set. */
-    bool start(const MqttSessionConfig& config) override {
+    /** Records the session asked for. */
+    void start(const MqttSessionConfig& config) override {
         ++starts;
         running = true;
         last = config;
-        return !refuseStart;
     }
     /** Closes the session and the connection. */
     void stop() override {
@@ -949,18 +948,11 @@ public:
     bool isConnected() override { return running && connected; }
     /** Connections the test has made with connect(). */
     uint32_t connectionCount() override { return connections; }
-    /** Records the publish under a new ticket; 0 when unconnected or `refusePublishes` is set. */
-    uint32_t publish(const std::string& topic, const std::string& payload, int qos,
-                     bool retain) override {
-        if (!isConnected() || refusePublishes) return 0;
-        published.push_back({topic, payload, retain, qos, ++tickets});
-        return tickets;
-    }
-    /** Takes the oldest ticket the test put in `delivered`. */
-    bool takeDelivered(uint32_t& ticket) override {
-        if (delivered.empty()) return false;
-        ticket = delivered.front();
-        delivered.erase(delivered.begin());
+    /** Records the publish; false when unconnected or `refusePublishes` is set. */
+    bool publish(const std::string& topic, const std::string& payload, int qos,
+                 bool retain) override {
+        if (!isConnected() || refusePublishes) return false;
+        published.push_back({topic, payload, retain, qos});
         return true;
     }
     /** Records the subscription. */
@@ -982,18 +974,14 @@ public:
         std::string payload;
         bool retain;
         int qos;
-        uint32_t ticket;
     };
     int starts = 0;
     bool running = false;
     bool connected = false;
-    bool refuseStart = false;
     bool refusePublishes = false;
     uint32_t connections = 0;
-    uint32_t tickets = 0;
     MqttSessionConfig last;
     std::vector<Published> published;
-    std::vector<uint32_t> delivered;
     std::vector<std::string> subscriptions;
 };
 

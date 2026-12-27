@@ -1,6 +1,5 @@
 #include "registration/registration-station.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -29,20 +28,18 @@ template <typename BYTES> void copyBytes(BYTES& to, const uint8_t* from, size_t 
     std::memcpy(to.bytes, from, size);
 }
 
-void copyText(char (&to)[BandRecord::CODE_LENGTH + 1], const std::string& from) {
-    const size_t length = std::min(from.size(), BandRecord::CODE_LENGTH);
-    std::memcpy(to, from.data(), length);
-    to[length] = '\0';
+void copyText(char (&to)[PLAYER_CODE_LENGTH + 1], const std::string& from) {
+    to[from.copy(to, PLAYER_CODE_LENGTH)] = '\0';
 }
 
 }  // namespace
 
 RegistrationStation::RegistrationStation(const Config& config)
     : config(config)
-    , scanId((config.bootCount << 16) | 1) {}
+    , scanId((config.bootCount << 16) | 1)
+    , placementScanId(scanId) {}
 
 void RegistrationStation::loop(uint32_t nowMs) {
-    if (config.nfc == nullptr) return;
     if (config.pdn != nullptr) config.pdn->loop(nowMs);
     if (work == Work::WRITE_PDN) {
         writePdn(nowMs);
@@ -69,7 +66,7 @@ void RegistrationStation::followBand() {
     band = seen;
     record = {};
     unreadable = false;
-    ++scanId;
+    placementScanId = ++scanId;
     tries = 0;
     if (band.uidLength != 0) {
         work = Work::READ;
@@ -80,7 +77,7 @@ void RegistrationStation::followBand() {
 }
 
 void RegistrationStation::readBand(uint32_t nowMs) {
-    NfcInterface::PageData block;
+    NfcInterface::BlockData block;
     const bool isRead = config.nfc->readBlock(BandRecord::BLOCK, block);
     // Reading can turn up another band; followBand starts again with that one.
     if (!(config.nfc->getTag() == band)) return;
@@ -112,10 +109,13 @@ bool RegistrationStation::receive(const std::string& payload) {
         return true;
     }
     // With no band an apply can still be for the PDN, which only loop() can give it to.
-    const bool isPdnAlone = message.write_pdn && !message.clear_band && config.nfc != nullptr;
+    const bool isPdnAlone = message.write_pdn && !message.clear_band;
     const bool hasTarget = band.uidLength != 0 || isPdnAlone;
     if (message.scan_id != scanId || !hasTarget) {
-        report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
+        // An earlier scan of this band named a PDN that has since left.
+        const bool isPdnGone = message.scan_id >= placementScanId && message.scan_id < scanId;
+        report(message, isPdnGone ? alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED
+                                  : alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED);
     } else if (message.clear_band) {
         if (message.player_code[0] != '\0' || message.write_pdn || message.player.size != 0) {
             report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
@@ -126,16 +126,20 @@ bool RegistrationStation::receive(const std::string& payload) {
         wanted = {};
         work = Work::WRITE;
         tries = 0;
-    } else if (!BandRecord::isCode(message.player_code) ||
+    } else if (!isPlayerCode(message.player_code) ||
                (message.write_pdn && message.player.size == 0)) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST);
-    } else if (config.node == nullptr || !config.node->current().hasEvent) {
+    } else if (!config.node->current().hasEvent) {
         report(message, alleycat_rdn_RegistrationResult_Outcome_OUTCOME_NO_EVENT);
     } else {
         if (config.pdn != nullptr) config.pdn->stopOffering();
         apply = message;
         wanted.code = message.player_code;
         wanted.eventTag = BandRecord::tagOf(config.node->current().eventId);
+        // The PDN Mission Control was shown, so another plugged in meanwhile never gets this player.
+        if (config.pdn != nullptr) {
+            writingPdn = announcedPdn.isKnown ? announcedPdn.mac : config.pdn->current().mac;
+        }
         if (band.uidLength != 0) {
             work = Work::WRITE;
             tries = 0;
@@ -149,9 +153,9 @@ bool RegistrationStation::receive(const std::string& payload) {
 void RegistrationStation::writeBand(uint32_t nowMs) {
     // Reading first both skips a write the band does not need and, on a retry,
     // finds one that landed although its answer was lost.
-    NfcInterface::PageData block;
-    const NfcInterface::PageData target =
-    apply.clear_band ? NfcInterface::PageData{} : wanted.encode();
+    NfcInterface::BlockData block;
+    const NfcInterface::BlockData target =
+    apply.clear_band ? NfcInterface::BlockData{} : wanted.encode();
     bool holds = config.nfc->readBlock(BandRecord::BLOCK, block) && block == target;
     // Reading can turn up another band, which must not get this player. No scan
     // starts between here and the write.
@@ -177,13 +181,13 @@ void RegistrationStation::writeBand(uint32_t nowMs) {
 }
 
 void RegistrationStation::startPdnWrite() {
-    if (config.pdn == nullptr || !config.pdn->isPresent()) {
+    if (config.pdn == nullptr || !config.pdn->isPresent() ||
+        config.pdn->current().mac != writingPdn) {
         finish(alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
         return;
     }
     work = Work::WRITE_PDN;
     tries = 0;
-    writingPdn = config.pdn->current().mac;
 }
 
 void RegistrationStation::writePdn(uint32_t nowMs) {
@@ -236,6 +240,10 @@ PdnLink::Pdn RegistrationStation::answeredPdn() const {
 }
 
 void RegistrationStation::announce() {
+    const PdnLink::Pdn pdnNow = answeredPdn();
+    // Another PDN, or none, starts a new scan: an apply for the one named before must not reach it.
+    if (announcedPdn.isKnown && pdnNow.mac != announcedPdn.mac) ++scanId;
+    announcedPdn = pdnNow;
     alleycat_rdn_BandScan message = alleycat_rdn_BandScan_init_zero;
     message.scan_id = scanId;
     copyBytes(message.band_id, band.uid.data(), band.uidLength);
@@ -244,7 +252,6 @@ void RegistrationStation::announce() {
         copyText(message.band_code, record.code);
         copyBytes(message.band_event_tag, record.eventTag.data(), record.eventTag.size());
     }
-    announcedPdn = answeredPdn();
     if (announcedPdn.isKnown) {
         message.pdn_state = announcedPdn.code.empty() ? alleycat_rdn_PdnState_PDN_STATE_NO_PLAYER
                                                       : alleycat_rdn_PdnState_PDN_STATE_HAS_PLAYER;
@@ -263,14 +270,14 @@ void RegistrationStation::sendPending() {
     }
     // Results first: they answer scans before the one waiting.
     while (!resultsToSend.empty()) {
-        if (config.mqtt->publish(RdnTopics::registrationResult(config.nodeId),
-                                 resultsToSend.front(), 1, false) == 0) {
+        if (!config.mqtt->publish(RdnTopics::registrationResult(config.nodeId),
+                                  resultsToSend.front(), 1, false)) {
             return;
         }
         resultsToSend.pop_front();
     }
     if (!scanToSend.empty() && config.mqtt->publish(RdnTopics::registrationScan(config.nodeId),
-                                                    scanToSend, 1, false) != 0) {
+                                                    scanToSend, 1, false)) {
         scanToSend.clear();
     }
 }

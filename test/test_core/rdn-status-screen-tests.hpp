@@ -9,8 +9,8 @@
 #include "device/drivers/display.hpp"
 #include "ui/status-screen.hpp"
 
-// The RDN's status screen: it shows the node id and the two counts, redraws only
-// when a number changes, and holds redraws to its minimum interval.
+// The RDN's status screen: what it draws, and that it redraws only on change and
+// no faster than its minimum interval.
 
 namespace RdnStatusScreenTest {
 

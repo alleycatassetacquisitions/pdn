@@ -98,7 +98,6 @@ struct ForwarderBench {
         config.nodeId = 7;
         config.isOnline = [this]() { return online; };
         forwarder = new RecordForwarder(config);
-        forwarder->begin();
     }
 
     /** The forwarder goes first: it unregisters its handlers from the peer. */
@@ -216,7 +215,6 @@ inline void rdnForwarderStopsHearingWhenItGoes() {
     config.registry = &registry;
     config.isOnline = []() { return true; };
     RecordForwarder* forwarder = new RecordForwarder(config);
-    forwarder->begin();
     EXPECT_TRUE(peer.hears(PktType::kMatchRecord));
     EXPECT_TRUE(peer.hears(PktType::kCrashRecord));
     delete forwarder;
@@ -257,17 +255,4 @@ inline void rdnRegistryAppliesAndRemovesEntries() {
 
     EXPECT_TRUE(registry.apply("AABBCCDDEEFF", ""));
     EXPECT_EQ(registry.find(mac), nullptr);
-
-    std::array<uint8_t, 16> event{};
-    EXPECT_FALSE(registry.getEvent(event));
-    const std::array<uint8_t, 16> uuid = {0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x43, 0x33,
-                                          0x84, 0x44, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
-    registry.setEvent(uuid.data());
-    ASSERT_TRUE(registry.getEvent(event));
-    EXPECT_EQ(event, uuid);
-    registry.setEvent(std::array<uint8_t, 16>{}.data());
-    EXPECT_FALSE(registry.getEvent(event)) << "an all-zero event is no event";
-    registry.setEvent(uuid.data());
-    registry.setEvent(nullptr);
-    EXPECT_FALSE(registry.getEvent(event)) << "no event must clear the event";
 }

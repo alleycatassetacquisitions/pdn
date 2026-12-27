@@ -21,8 +21,8 @@ if(PDN_DEVICE STREQUAL "rdn")
     set(rdn_requirements esp_eth mqtt)
 endif()
 
-# "." is src/; ${PDN_DEVICE} is src/pdn or
-# src/fdn, whose headers sit beside their own sources and are included by paths
+# "." is src/; ${PDN_DEVICE} is src/pdn, src/fdn or
+# src/rdn, whose headers sit beside their own sources and are included by paths
 # relative to it. lib/core and lib/esp32-drivers are not listed: PlatformIO
 # still builds those as its own libraries and prepends their include dirs.
 # REQUIRES is not optional here. Without it a component sees only IDF's common

@@ -12,28 +12,24 @@ constexpr size_t MAC_SIZE = 6;
 }  // namespace
 
 RecordForwarder::RecordForwarder(const Config& config)
-    : config(config) {}
-
-RecordForwarder::~RecordForwarder() {
-    if (!listening) return;
-    config.peerComms->clearPacketHandler(PktType::kMatchRecord);
-    config.peerComms->clearPacketHandler(PktType::kCrashRecord);
-}
-
-void RecordForwarder::begin() {
-    config.peerComms->setPacketHandler(
+    : config(config) {
+    this->config.peerComms->setPacketHandler(
     PktType::kMatchRecord,
     [](const uint8_t* source, const uint8_t* data, size_t length, void* self) {
         static_cast<RecordForwarder*>(self)->onFrame(PktType::kMatchRecord, source, data, length);
     },
     this);
-    config.peerComms->setPacketHandler(
+    this->config.peerComms->setPacketHandler(
     PktType::kCrashRecord,
     [](const uint8_t* source, const uint8_t* data, size_t length, void* self) {
         static_cast<RecordForwarder*>(self)->onFrame(PktType::kCrashRecord, source, data, length);
     },
     this);
-    listening = true;
+}
+
+RecordForwarder::~RecordForwarder() {
+    config.peerComms->clearPacketHandler(PktType::kMatchRecord);
+    config.peerComms->clearPacketHandler(PktType::kCrashRecord);
 }
 
 // A dropped frame is counted and costs nothing else, no log line and no publish:
@@ -58,8 +54,8 @@ void RecordForwarder::onFrame(PktType type, const uint8_t* source, const uint8_t
     const char* kind = type == PktType::kMatchRecord ? "match" : "crash";
     // QoS 1 lets the session's own retry cover a short broker drop. Nothing here
     // waits for the acknowledgement or publishes the frame a second time.
-    if (config.mqtt->publish(RdnTopics::record(config.nodeKind, config.nodeId, kind), text, 1,
-                             false) == 0) {
+    if (!config.mqtt->publish(RdnTopics::record(config.nodeKind, config.nodeId, kind), text, 1,
+                              false)) {
         ++stats.droppedOffline;
         return;
     }

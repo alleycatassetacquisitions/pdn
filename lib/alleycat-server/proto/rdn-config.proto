@@ -33,9 +33,8 @@ package alleycat.rdn;
 // Every field has a fixed upper size (see rdn-config.options), so the encoded
 // message never exceeds alleycat_rdn_RdnConfig_size bytes.
 message RdnConfig {
-  // Removed 2026-12-24, before any event used them. The child limit, depth
-  // limit and status interval are firmware constants (4, 3 and 5 s). The rest
-  // return, with new numbers, when the feature that reads them is built.
+  // The child limit, depth limit and status interval are firmware constants
+  // (4, 3 and 5 s). A feature that brings back another takes a new number.
   reserved 11, 30, 31, 41, 43, 50, 70;
   reserved "game_rules_version", "hello_interval_ms", "status_interval_s", "max_children",
            "max_depth", "record_rate_limit", "log_level";

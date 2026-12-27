@@ -97,6 +97,14 @@ static_assert(sizeof(DataPktHdr) == 1, "older builds parse firmware frames with 
 constexpr uint8_t STATION_PROTOCOL_VERSION = 2;
 /** ASCII digits, with no terminator on the wire. */
 constexpr size_t PLAYER_CODE_LENGTH = 4;
+
+/** True for exactly PLAYER_CODE_LENGTH ASCII digits, up to the terminator. */
+constexpr bool isPlayerCode(const char* text) {
+    for (size_t i = 0; i < PLAYER_CODE_LENGTH; i++) {
+        if (text[i] < '0' || text[i] > '9') return false;
+    }
+    return text[PLAYER_CODE_LENGTH] == '\0';
+}
 /** The longest player a station passes on, as the server encoded it. */
 constexpr size_t STATION_PLAYER_MAX_BYTES = 1024;
 

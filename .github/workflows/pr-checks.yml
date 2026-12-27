@@ -94,7 +94,7 @@ jobs:
     - name: Build FDN Release
       run: pio run -e esp32-s3_fdn_release
 
-    # The RDN's entry point and its ESP32 drivers build in no other env. RDN_NODE_ID
+    # The RDN's entry point and its ESP32 drivers build in no PDN or FDN env. RDN_NODE_ID
     # is unset here, so the image stamps no node id on a board.
     - name: Build RDN Release
       run: pio run -e esp32-s3_rdn_release

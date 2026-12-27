@@ -7,15 +7,6 @@
 #include "utils/hex.hpp"
 #include "utils/uuid-bytes.hpp"
 
-void PdnRegistry::setEvent(const uint8_t* uuid) {
-    hasEvent = false;
-    if (uuid == nullptr) return;
-    for (size_t index = 0; index < event.size(); ++index) {
-        if (uuid[index] != 0) hasEvent = true;
-    }
-    if (hasEvent) std::memcpy(event.data(), uuid, event.size());
-}
-
 bool PdnRegistry::apply(std::string_view macHex, const std::string& json) {
     Mac mac;
     if (!Hex::decode(macHex, mac.data(), mac.size())) return false;
@@ -30,7 +21,7 @@ bool PdnRegistry::apply(std::string_view macHex, const std::string& json) {
     const int label = document["label"] | 0;
     PdnRegistryEntry entry;
     UUIDBytes parsed;
-    if (std::strlen(inventory) != UUIDBytes::TEXT_LENGTH || !UUIDBytes::parse(inventory, parsed) ||
+    if (!UUIDBytes::parse(inventory, parsed) ||
         parsed.isZero() || label < 1 || label > 9999 ||
         !Hex::decode(key, entry.publicKey.data(), entry.publicKey.size()) ||
         entry.publicKey[0] != 0x04) {
@@ -48,9 +39,4 @@ const PdnRegistryEntry* PdnRegistry::find(const uint8_t* mac) const {
     std::memcpy(key.data(), mac, key.size());
     const auto found = entries.find(key);
     return found != entries.end() ? &found->second : nullptr;
-}
-
-bool PdnRegistry::getEvent(std::array<uint8_t, 16>& out) const {
-    if (hasEvent) out = event;
-    return hasEvent;
 }

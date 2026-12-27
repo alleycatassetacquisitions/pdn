@@ -22,7 +22,6 @@ PinEntryState::~PinEntryState() {
 }
 
 bool PinEntryState::takeStationPlayer(const char* code, const std::string& encodedPlayer) {
-    if (playerProvider->hasRegistrationPin()) return false;
     if (!DevicePlayerCodec::decode(encodedPlayer, *playerProvider->getPlayer())) return false;
     storeCode(code);
     transitionToWelcomeFromStation = true;

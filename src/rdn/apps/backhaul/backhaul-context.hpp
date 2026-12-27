@@ -26,9 +26,6 @@
 /** Why a joined node gave up its parent. */
 enum class LossCause : uint8_t { NONE, LINK, SILENCE, ROUTE, LOOP };
 inline constexpr size_t LOSS_CAUSE_COUNT = 5;
-/** Telemetry names, indexed by LossCause. */
-inline constexpr std::array<const char*, LOSS_CAUSE_COUNT> LOSS_CAUSE_NAMES = {
-"none", "link", "silence", "route", "loop"};
 
 struct BackhaulTiming {
     /** How often this node beats. */
@@ -115,7 +112,7 @@ struct BackhaulContext {
     /** Recent failed joins that still count, after forgetting those older than the memory time. */
     uint8_t recentFailures();
 
-    /** Freezes or releases the topology, as Mission Control commands. */
+    /** Freezes or releases the topology. */
     void freeze(bool on) { frozen = on; }
 
     /** Pins this node to `parent`, or clears the pin with 0. */

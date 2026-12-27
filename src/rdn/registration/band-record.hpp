@@ -7,6 +7,7 @@
 #include <string>
 
 #include "device/drivers/nfc-interface.hpp"
+#include "device/drivers/peer-comms-types.hpp"
 #include "wireless/crc16.hpp"
 
 /**
@@ -15,7 +16,6 @@
  * openspec/changes/registration-station/design.md.
  */
 struct BandRecord {
-    static constexpr size_t CODE_LENGTH = 4;
     static constexpr size_t EVENT_TAG_LENGTH = 6;
     using EventTag = std::array<uint8_t, EVENT_TAG_LENGTH>;
 
@@ -40,16 +40,10 @@ struct BandRecord {
         return tag;
     }
 
-    /** True for exactly four ASCII digits. */
-    static bool isCode(const std::string& text) {
-        return text.size() == CODE_LENGTH &&
-               std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
-    }
-
-    /** The block to write. `code` must pass isCode. */
-    NfcInterface::PageData encode() const {
-        NfcInterface::PageData block = {MAGIC_0, MAGIC_1, VERSION};
-        std::copy_n(code.begin(), CODE_LENGTH, block.begin() + CODE_AT);
+    /** The block to write. `code` must pass isPlayerCode. */
+    NfcInterface::BlockData encode() const {
+        NfcInterface::BlockData block = {MAGIC_0, MAGIC_1, VERSION};
+        std::copy_n(code.begin(), PLAYER_CODE_LENGTH, block.begin() + CODE_AT);
         std::copy(eventTag.begin(), eventTag.end(), block.begin() + EVENT_TAG_AT);
         const uint16_t crc = crc16(block.data(), CRC_AT);
         block[CRC_AT] = static_cast<uint8_t>(crc & 0xFF);
@@ -58,15 +52,15 @@ struct BandRecord {
     }
 
     /** Reads a block. A blank, foreign or half-written one is a band with no player. */
-    static BandRecord decode(const NfcInterface::PageData& block) {
+    static BandRecord decode(const NfcInterface::BlockData& block) {
         const uint16_t crc = static_cast<uint16_t>(block[CRC_AT] | (block[CRC_AT + 1] << 8));
         if (block[0] != MAGIC_0 || block[1] != MAGIC_1 || block[2] != VERSION ||
             crc != crc16(block.data(), CRC_AT)) {
             return {};
         }
         BandRecord record;
-        record.code.assign(block.begin() + CODE_AT, block.begin() + CODE_AT + CODE_LENGTH);
-        if (!isCode(record.code)) return {};
+        record.code.assign(block.begin() + CODE_AT, block.begin() + CODE_AT + PLAYER_CODE_LENGTH);
+        if (!isPlayerCode(record.code.c_str())) return {};
         std::copy_n(block.begin() + EVENT_TAG_AT, EVENT_TAG_LENGTH, record.eventTag.begin());
         return record;
     }

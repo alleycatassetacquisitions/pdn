@@ -61,7 +61,7 @@ enum class Kind : uint8_t { OTHER, COMMAND, CONFIG, REGISTRY };
 
 struct Inbound {
     Kind kind = Kind::OTHER;
-    /** The action of a COMMAND (`freeze`), or the PDN MAC of a REGISTRY entry. */
+    /** The action of a COMMAND (`reboot`), or the PDN MAC of a REGISTRY entry. */
     std::string_view detail;
 };
 

@@ -12,7 +12,7 @@
 /* Enum definitions */
 /* The player on the PDN in the station's jack. */
 typedef enum _alleycat_rdn_PdnState {
-    alleycat_rdn_PdnState_PDN_STATE_ABSENT = 0, /* no PDN on the cable */
+    alleycat_rdn_PdnState_PDN_STATE_ABSENT = 0, /* no PDN, or one that has not said whether it has a player */
     alleycat_rdn_PdnState_PDN_STATE_NO_PLAYER = 1,
     alleycat_rdn_PdnState_PDN_STATE_HAS_PLAYER = 2
 } alleycat_rdn_PdnState;
@@ -22,7 +22,7 @@ typedef enum _alleycat_rdn_RegistrationResult_Outcome {
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_DONE = 1, /* written and read back */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_REMOVED = 2, /* that placement is over, or no band and no write_pdn */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAND_WRITE_FAILED = 3,
-    alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED = 4, /* no PDN there; a band, if band_id names one, is written */
+    alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED = 4, /* the PDN the scan named is gone; a band, if band_id names one, is written */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_WRITE_FAILED = 5, /* not confirmed; a band, if band_id names one, is written */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_NO_EVENT = 6, /* the station has no event set; nothing written */
     alleycat_rdn_RegistrationResult_Outcome_OUTCOME_BAD_REQUEST = 7 /* not four digits, write_pdn with no player, or clear_band with either; nothing written */
@@ -54,8 +54,8 @@ typedef struct _alleycat_rdn_BandScan {
 
 typedef PB_BYTES_ARRAY_T(1024) alleycat_rdn_RegistrationApply_player_t;
 /* Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
- player. Send it only once the server has linked the band to the player. With no band on
- the reader it can still be for the PDN alone: write_pdn, answering a scan with no band_id. */
+ player, or clear the band. With no band on the reader it can still be for the PDN
+ alone: write_pdn, answering a scan with no band_id. */
 typedef struct _alleycat_rdn_RegistrationApply {
     /* The scan being answered. The station writes nothing when it is not the
  placement on the reader now. */

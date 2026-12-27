@@ -45,7 +45,6 @@ RDN::RDN(DriverConfig& driverConfig, const RdnSettings& settings)
 }
 
 RDN::~RDN() {
-    // The forwarder first: it holds packet handlers that point into it.
     delete recordForwarder;
     delete registrationStation;
     delete pdnLink;
@@ -82,7 +81,6 @@ int RDN::begin() {
     // the node last was.
     RdnConfigKeeper::Targets configTargets;
     configTargets.backhaul = &backhaul;
-    configTargets.registry = &registry;
     configTargets.storage = getStorage();
     configTargets.timeSync = getTimeSync();
     configTargets.defaultTimeServer = settings.defaultTimeServer;
@@ -101,7 +99,6 @@ int RDN::begin() {
     forwarding.nodeId = nodeId;
     forwarding.isOnline = [this]() { return uplinkApp->isOnline(); };
     recordForwarder = new RecordForwarder(forwarding);
-    recordForwarder->begin();
     if (getNfc() != nullptr) {
         RegistrationStation::Config registration;
         registration.nfc = getNfc();
@@ -177,7 +174,6 @@ std::string RDN::buildStatusReport() {
     source.uptimeS = clockMs() / 1000;
     source.bootCount = settings.bootCount;
     source.freeHeap = settings.freeHeap ? settings.freeHeap() : 0;
-    // Read-and-reset, so each report covers the interval since the last one.
     source.parentGapMs = backhaul.takeParentGapMs();
     source.loopStallMs = longestPassMs;
     longestPassMs = 0;
@@ -218,7 +214,6 @@ void RDN::onBrokerMessage(const std::string& topic, const std::string& payload, 
 }
 
 void RDN::onCommand(std::string_view action, const std::string& payload) {
-    // The freeze and the pin are settings, so they arrive in the node's config.
     if (action == "reboot") {
         LOG_W(TAG, "reboot commanded");
         if (settings.restart) settings.restart();

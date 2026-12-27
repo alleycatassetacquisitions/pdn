@@ -2,7 +2,6 @@
 
 #include <atomic>
 #include <deque>
-#include <map>
 #include <string>
 #include <utility>
 
@@ -23,8 +22,8 @@
  * timeout. On the main loop that wait stopped beats for seconds. The interface
  * calls therefore only queue a command, and the worker runs it.
  *
- * Inbound messages and delivery acknowledgements cross back through locked
- * queues and are handed out from exec() on the main loop.
+ * Inbound messages cross back through a locked queue and are handed out from
+ * exec() on the main loop.
  */
 class EspMqttClientDriver : public MqttClientDriverInterface {
 public:
@@ -67,7 +66,7 @@ public:
      * the worker closes whatever is running and opens this one, however many
      * requests arrived while it was busy.
      */
-    bool start(const MqttSessionConfig& config) override {
+    void start(const MqttSessionConfig& config) override {
         xSemaphoreTake(lock, portMAX_DELAY);
         desired = config;
         wanted = true;
@@ -76,7 +75,6 @@ public:
         commands.clear();
         xSemaphoreGive(lock);
         xSemaphoreGive(wake);
-        return true;
     }
 
     /** Asks for the session to be closed. Like start(), only the latest request counts. */
@@ -98,32 +96,17 @@ public:
     /** Incremented on every broker accept. */
     uint32_t connectionCount() override { return connections.load(); }
 
-    /** Queues the publish for the worker; 0 with no connection or a full queue. */
-    uint32_t publish(const std::string& topic, const std::string& payload, int qos,
-                     bool retain) override {
-        if (!connected.load()) return 0;
+    /** Queues the publish for the worker; false with no connection or a full queue. */
+    bool publish(const std::string& topic, const std::string& payload, int qos,
+                 bool retain) override {
+        if (!connected.load()) return false;
         Command command;
         command.kind = Command::Kind::PUBLISH;
         command.topic = topic;
         command.payload = payload;
         command.qos = qos;
         command.retain = retain;
-        // Zero means "not queued", so the counter skips it.
-        if (++nextTicket == 0) ++nextTicket;
-        command.ticket = nextTicket;
-        return push(std::move(command)) ? nextTicket : 0;
-    }
-
-    /** Hands out tickets the broker has acknowledged. */
-    bool takeDelivered(uint32_t& ticket) override {
-        xSemaphoreTake(lock, portMAX_DELAY);
-        const bool any = !delivered.empty();
-        if (any) {
-            ticket = delivered.front();
-            delivered.pop_front();
-        }
-        xSemaphoreGive(lock);
-        return any;
+        return push(std::move(command));
     }
 
     /** Queues the subscription for the worker. */
@@ -151,9 +134,7 @@ private:
     static constexpr size_t INBOX_MAX_BYTES = 64 * 1024;
     /** Publishes and subscriptions that may wait for the worker. Past this they are refused. */
     static constexpr size_t COMMAND_LIMIT = 48;
-    /** Acknowledged tickets held for the caller; older ones are dropped, and read as undelivered.
-     */
-    static constexpr size_t DELIVERED_LIMIT = 64;
+    static constexpr int KEEP_ALIVE_S = 15;
     static constexpr uint32_t STACK_BYTES = 6144;
     // Above the main loop: a queued command should reach the network promptly,
     // and the worker spends its life blocked on the queue or the socket.
@@ -164,8 +145,6 @@ private:
     static constexpr int CONNECT_GIVE_UP_MS = 30000;
     /** How often the worker retries a wanted session that failed to open. */
     static constexpr int RETRY_MS = 1000;
-    /** Acknowledgements kept while the worker has yet to record their publish. */
-    static constexpr size_t EARLY_LIMIT = 8;
 
     struct Command {
         enum class Kind : uint8_t { PUBLISH, SUBSCRIBE };
@@ -174,7 +153,6 @@ private:
         std::string payload;
         int qos = 0;
         bool retain = false;
-        uint32_t ticket = 0;
     };
 
     struct Inbound {
@@ -243,16 +221,13 @@ private:
     // Worker task only.
     void execute(const Command& command) {
         switch (command.kind) {
-            case Command::Kind::PUBLISH: {
-                if (client == nullptr) break;
-                const int id = esp_mqtt_client_publish(
-                client, command.topic.c_str(), command.payload.data(),
-                static_cast<int>(command.payload.size()), command.qos, command.retain ? 1 : 0);
-                // QoS 0 has no acknowledgement to wait for. A QoS 1 publish that
-                // fails here is simply never reported delivered.
-                if (id > 0 && command.qos > 0) noteAwaiting(id, command.ticket);
+            case Command::Kind::PUBLISH:
+                if (client != nullptr) {
+                    esp_mqtt_client_publish(client, command.topic.c_str(), command.payload.data(),
+                                            static_cast<int>(command.payload.size()), command.qos,
+                                            command.retain ? 1 : 0);
+                }
                 break;
-            }
             case Command::Kind::SUBSCRIBE:
                 if (client != nullptr) {
                     esp_mqtt_client_subscribe_single(client, command.topic.c_str(), command.qos);
@@ -266,7 +241,7 @@ private:
         esp_mqtt_client_config_t settings = {};
         settings.broker.address.uri = config.brokerUri.c_str();
         settings.credentials.client_id = config.clientId.c_str();
-        settings.session.keepalive = config.keepAliveSeconds;
+        settings.session.keepalive = KEEP_ALIVE_S;
         if (!config.willTopic.empty()) {
             settings.session.last_will.topic = config.willTopic.c_str();
             settings.session.last_will.msg = config.willPayload.c_str();
@@ -292,34 +267,6 @@ private:
         }
     }
 
-    // The acknowledgement can be handled on esp-mqtt's task before this runs, in
-    // which case its id is waiting in `early` and the ticket is delivered now.
-    // The worker has one publish in hand at a time, so anything else in `early`
-    // belongs to no ticket and is dropped: left there, a stale id could
-    // acknowledge a later publish that reused it.
-    void noteAwaiting(int id, uint32_t ticket) {
-        xSemaphoreTake(lock, portMAX_DELAY);
-        bool alreadyAcknowledged = false;
-        for (const int seen : early) {
-            if (seen == id) alreadyAcknowledged = true;
-        }
-        early.clear();
-        if (alreadyAcknowledged) {
-            deliver(ticket);
-        } else {
-            // With incremental message ids (sdkconfig.defaults.rdn) a live id is
-            // never reused; emplace keeps the first ticket if one ever were.
-            awaiting.emplace(id, ticket);
-        }
-        xSemaphoreGive(lock);
-    }
-
-    // Caller holds `lock`.
-    void deliver(uint32_t ticket) {
-        if (delivered.size() >= DELIVERED_LIMIT) delivered.pop_front();
-        delivered.push_back(ticket);
-    }
-
     // Worker task only. Stops the client and frees it. A stop fails in two
     // cases. The usual one is a client whose own task has already exited: there
     // is nothing to stop, and destroying it is safe and is the only way to get
@@ -338,10 +285,6 @@ private:
         esp_mqtt_client_destroy(client);
         client = nullptr;
         connected.store(false);
-        xSemaphoreTake(lock, portMAX_DELAY);
-        awaiting.clear();
-        early.clear();
-        xSemaphoreGive(lock);
     }
 
     // Runs on the esp-mqtt task.
@@ -353,18 +296,6 @@ private:
             self->connected.store(true);
         } else if (id == MQTT_EVENT_DISCONNECTED) {
             self->connected.store(false);
-        } else if (id == MQTT_EVENT_PUBLISHED) {
-            xSemaphoreTake(self->lock, portMAX_DELAY);
-            const auto found = self->awaiting.find(event->msg_id);
-            if (found != self->awaiting.end()) {
-                self->deliver(found->second);
-                self->awaiting.erase(found);
-            } else {
-                // Not yet recorded by the worker; noteAwaiting() will find it here.
-                if (self->early.size() >= EARLY_LIMIT) self->early.pop_front();
-                self->early.push_back(event->msg_id);
-            }
-            xSemaphoreGive(self->lock);
         } else if (id == MQTT_EVENT_DATA) {
             // A message larger than the buffer arrives in pieces; nothing this
             // node subscribes to is that large, so a fragment is dropped whole.
@@ -395,7 +326,6 @@ private:
     std::atomic<uint32_t> connections{0};
     // Main loop only.
     MessageHandler handler;
-    uint32_t nextTicket = 0;
 
     // Everything below is guarded by `lock`.
     SemaphoreHandle_t lock;
@@ -408,9 +338,4 @@ private:
     std::deque<Inbound> inbox;
     size_t inboxBytes = 0;
     uint32_t droppedMessages = 0;
-    /** esp-mqtt message id to the caller's ticket, for publishes not yet acknowledged. */
-    std::map<int, uint32_t> awaiting;
-    /** Acknowledged message ids the worker has not recorded yet. */
-    std::deque<int> early;
-    std::deque<uint32_t> delivered;
 };

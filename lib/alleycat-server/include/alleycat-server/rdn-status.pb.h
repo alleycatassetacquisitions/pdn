@@ -84,11 +84,11 @@ typedef struct _alleycat_rdn_RdnStatus { /* --- Identity (1-9) --- */
     bool has_route;
     /* Wireless hops below a root. 0 for a root. */
     uint32_t depth;
-    /* Node id of the current parent. 0 when there is none. */
+    /* Node id of the parent, or of the one being joined. 0 when there is none. */
     uint32_t parent_id;
-    /* Signal of the parent's most recent beat, in dBm. 0 when there is no parent. */
+    /* Smoothed signal of the parent's beats, in dBm. 0 when there is no parent. */
     int32_t parent_rssi;
-    /* RDNs joined to this node's access point. */
+    /* Stations associated to this node's access point, RDN or not. */
     uint32_t child_count;
     /* Node ids from the root down to this node, this node last. At most 8. */
     pb_size_t path_count;
@@ -107,8 +107,7 @@ typedef struct _alleycat_rdn_RdnStatus { /* --- Identity (1-9) --- */
     /* Attempts to join a parent that failed. */
     uint32_t join_failures;
     uint32_t beats_sent;
-    /* Beats heard and refused (malformed, or from a sender not allowed to move
- the tree). */
+    /* Beats this node tried to send that the radio refused. */
     uint32_t beats_refused;
     /* Broker sessions opened. */
     uint32_t broker_sessions;

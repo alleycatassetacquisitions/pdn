@@ -2356,6 +2356,7 @@ TEST(StationPdn, leavesThePdnAloneWhenItClearsABand) {
 }
 TEST(StationPdn, givesThePdnItsPlayer) { stationGivesThePdnItsPlayer(); }
 TEST(StationPdn, finishesAPdnWhoseAnswerWasLost) { stationFinishesAPdnWhoseAnswerWasLost(); }
+TEST(StationPdn, givesASwappedInPdnNothing) { stationGivesASwappedInPdnNothing(); }
 TEST(StationPdn, leavesAPdnWithAPlayerAlone) { stationLeavesAPdnWithAPlayerAlone(); }
 TEST(StationPdn, reportsAPdnThatLeavesOrNeverAnswers) {
     stationReportsAPdnThatLeavesOrNeverAnswers();

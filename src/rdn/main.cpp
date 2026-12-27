@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <string>
+#include <string_view>
 
 #include <esp_log.h>
 #include <esp_system.h>
@@ -50,10 +51,7 @@
 
 // The passphrase in wifi_credentials.ini.example is public. A node built with
 // it would let anyone onto its access point and through it to the wired network.
-constexpr bool sameText(const char* left, const char* right) {
-    return *left == *right && (*left == '\0' || sameText(left + 1, right + 1));
-}
-static_assert(!sameText(RDN_MESH_PASSWORD, "change-this-passphrase"),
+static_assert(std::string_view(RDN_MESH_PASSWORD) != "change-this-passphrase",
               "Set a real [rdn_mesh] PASSWORD in wifi_credentials.ini");
 // Anyone in range can record a child joining and then guess the passphrase
 // offline, so it has to be long. WPA2 allows up to 63 characters.

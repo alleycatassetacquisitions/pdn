@@ -13,7 +13,7 @@ package alleycat.rdn;
 
 // The player on the PDN in the station's jack.
 enum PdnState {
-  PDN_STATE_ABSENT = 0;      // no PDN on the cable
+  PDN_STATE_ABSENT = 0;      // no PDN, or one that has not said whether it has a player
   PDN_STATE_NO_PLAYER = 1;
   PDN_STATE_HAS_PLAYER = 2;
 }
@@ -45,8 +45,8 @@ message BandScan {
 }
 
 // Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
-// player. Send it only once the server has linked the band to the player. With no band on
-// the reader it can still be for the PDN alone: write_pdn, answering a scan with no band_id.
+// player, or clear the band. With no band on the reader it can still be for the PDN
+// alone: write_pdn, answering a scan with no band_id.
 message RegistrationApply {
   // The scan being answered. The station writes nothing when it is not the
   // placement on the reader now.
@@ -76,7 +76,7 @@ message RegistrationResult {
     OUTCOME_DONE = 1;               // written and read back
     OUTCOME_BAND_REMOVED = 2;       // that placement is over, or no band and no write_pdn
     OUTCOME_BAND_WRITE_FAILED = 3;
-    OUTCOME_PDN_REMOVED = 4;        // no PDN there; a band, if band_id names one, is written
+    OUTCOME_PDN_REMOVED = 4;        // the PDN the scan named is gone; a band, if band_id names one, is written
     OUTCOME_PDN_WRITE_FAILED = 5;   // not confirmed; a band, if band_id names one, is written
     OUTCOME_NO_EVENT = 6;           // the station has no event set; nothing written
     OUTCOME_BAD_REQUEST = 7;        // not four digits, write_pdn with no player, or clear_band with either; nothing written

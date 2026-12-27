@@ -8,7 +8,6 @@
 #include "apps/backhaul/backhaul-context.hpp"
 #include "device/drivers/storage-interface.hpp"
 #include "device/drivers/time-sync-interface.hpp"
-#include "records/pdn-registry.hpp"
 
 // The RDN's config: the alleycat.rdn.RdnConfig message of
 // lib/alleycat-server/proto/rdn-config.proto, which the backend keeps retained on
@@ -40,7 +39,7 @@ RdnNodeConfig resolveRdnConfig(const alleycat_rdn_RdnConfig& message);
 
 /**
  * Holds the node's config and puts it into effect: the freeze and the pin on the
- * backhaul, the event on the registry and the server on the time client. Keeps the last message applied in
+ * backhaul and the server on the time client. Keeps the last message applied in
  * storage, so a node that restarts out of the broker's reach runs as it did
  * before. Called on the main loop only.
  */
@@ -49,7 +48,6 @@ public:
     /** What a config acts on. Any may be null and is then left alone. */
     struct Targets {
         BackhaulContext* backhaul = nullptr;
-        PdnRegistry* registry = nullptr;
         /** Null: the config is not kept across restarts. */
         StorageInterface* storage = nullptr;
         /** Null on a node with no time client. */

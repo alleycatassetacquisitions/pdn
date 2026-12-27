@@ -22,16 +22,10 @@ namespace RegistrationStationTest {
 /** A reader whose band and faults the test sets. */
 class FakeNfc : public NfcInterface {
 public:
-    /** Always answering. */
-    bool isReady() override { return true; }
     /** As the test set it. */
     NfcTag getTag() override { return tag; }
-    /** Not used by the station. */
-    bool readPages(uint8_t, PageData&) override { return false; }
-    /** Not used by the station. */
-    bool writePage(uint8_t, const Page&) override { return false; }
     /** The block's contents, unless a fault is due. */
-    bool readBlock(uint8_t block, PageData& data, const Key&) override {
+    bool readBlock(uint8_t block, BlockData& data) override {
         ++reads;
         // The driver ends a scan under way before it reads, which can find another band.
         if (take(swapOnRead)) place(9);
@@ -40,7 +34,7 @@ public:
         return true;
     }
     /** Stores the block, unless a fault is due. */
-    bool writeBlock(uint8_t block, const PageData& data, const Key&) override {
+    bool writeBlock(uint8_t block, const BlockData& data) override {
         ++writes;
         if (tag.uidLength == 0 || take(failWrites)) return false;
         blocks[block] = data;
@@ -62,7 +56,7 @@ public:
     void lift() { tag = {}; }
 
     NfcTag tag;
-    std::map<uint8_t, PageData> blocks;
+    std::map<uint8_t, BlockData> blocks;
     int failReads = 0;
     int failWrites = 0;
     int loseWriteAnswers = 0;
@@ -186,17 +180,17 @@ inline BandRecord current(const char* code) {
 inline void bandRecordRoundTripsAndRejectsDamage() {
     using namespace RegistrationStationTest;
     const BandRecord record = current("0042");
-    const NfcInterface::PageData block = record.encode();
+    const NfcInterface::BlockData block = record.encode();
     EXPECT_EQ(BandRecord::decode(block), record);
     for (size_t i = 0; i < block.size(); i++) {
-        NfcInterface::PageData damaged = block;
+        NfcInterface::BlockData damaged = block;
         damaged[i] ^= 0x01;
         EXPECT_TRUE(BandRecord::decode(damaged).code.empty()) << "byte " << i;
     }
     EXPECT_TRUE(BandRecord::decode({}).code.empty()) << "a blank band";
     // The place and layout are shared with every other reader of bands, so they are pinned.
     EXPECT_EQ(static_cast<int>(BandRecord::BLOCK), 124) << "the first block of sector 31";
-    const NfcInterface::PageData expected = {'A',  'C',  1,    '0',  '0',  '4',  '2',
+    const NfcInterface::BlockData expected = {'A',  'C',  1,    '0',  '0',  '4',  '2',
                                              0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x00};
     EXPECT_TRUE(std::equal(expected.begin(), expected.begin() + 14, block.begin()));
 }
@@ -406,7 +400,7 @@ inline void registrationClearsABand() {
     EXPECT_EQ(rig.result().scan_id, scanId);
     EXPECT_STREQ(rig.result().player_code, "");
     auto expected = before;
-    expected[BandRecord::BLOCK] = NfcInterface::PageData{};
+    expected[BandRecord::BLOCK] = NfcInterface::BlockData{};
     EXPECT_EQ(rig.nfc.blocks, expected) << "only the player's block changes";
 
     // The same placement, told again.

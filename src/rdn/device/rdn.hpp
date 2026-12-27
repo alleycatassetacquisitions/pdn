@@ -30,25 +30,22 @@ struct RdnSettings {
 /**
  * A relay data node: backhaul tree, broker session and record forwarding, with a
  * status screen when a display driver is registered and no lights. A registration station (LDN)
- * also works its one jack, through PdnLink rather than the accessors below.
- * Those Device accessors return null; see the follow-up in
- * openspec/changes/rdn-base-firmware/tasks.md.
+ * also drives its jacks, through PdnLink. The Device accessors for lights, Wi-Fi, serial and the
+ * coordinator return null; see the follow-up in openspec/changes/rdn-base-firmware/tasks.md.
  */
 class RDN : public Device {
 public:
     /** Builds an RDN over the given drivers; the drivers are owned by the device from here. */
     static RDN* createRDN(DriverConfig& driverConfig, const RdnSettings& settings);
 
-    /** Releases the forwarder and the uplink app. Not called in the firmware, which never tears a
-     * node down. */
+    /** Not called in the firmware, which never tears a node down. */
     ~RDN() override;
 
-    /** Applies the stored config, then starts the backhaul radio and ESP-NOW; 0 when the radio
+    /** Starts the backhaul radio and ESP-NOW, then applies the stored config; 0 when the radio
      * or the node id refuses. */
     int begin() override;
 
-    /** Drivers and the backhaul app, then the uplink app, then the status screen. Record frames
-     * arrive from the drivers' pass. */
+    /** One main-loop pass. Record frames arrive from the drivers' pass. */
     void loop() override;
 
     /** Sets the node id (2 to 99). Only before begin(); the tree and the broker name the node by

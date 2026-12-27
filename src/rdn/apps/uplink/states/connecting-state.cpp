@@ -7,7 +7,6 @@ UplinkConnectingState::UplinkConnectingState(UplinkContext* context)
     , context(context) {}
 
 void UplinkConnectingState::onStateMounted(RDN*) {
-    refused = false;
     if (context->sessionOpen) return;
     context->sessionEpoch = context->backhaul->routeEpoch;
     MqttSessionConfig config;
@@ -16,9 +15,7 @@ void UplinkConnectingState::onStateMounted(RDN*) {
                       RdnTopics::idSegment(context->nodeId);
     config.willTopic = RdnTopics::status(context->nodeKind, context->nodeId);
     config.willPayload = "offline";
-    refused = !context->mqtt->start(config);
-    context->sessionOpen = !refused;
-    if (!refused) ++context->sessionsOpened;
+    context->mqtt->start(config);
+    context->sessionOpen = true;
+    ++context->sessionsOpened;
 }
-
-bool UplinkConnectingState::wasRefused() const { return refused; }

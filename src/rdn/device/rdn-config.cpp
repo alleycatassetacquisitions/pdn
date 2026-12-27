@@ -96,9 +96,6 @@ void RdnConfigKeeper::apply() {
         targets.backhaul->freeze(config.frozen);
         targets.backhaul->pin(config.pinnedParent);
     }
-    if (targets.registry != nullptr) {
-        targets.registry->setEvent(config.hasEvent ? config.eventId.data() : nullptr);
-    }
     if (targets.timeSync != nullptr) {
         // The driver does nothing when the server has not changed.
         targets.timeSync->setServer(config.timeServer.empty() ? targets.defaultTimeServer

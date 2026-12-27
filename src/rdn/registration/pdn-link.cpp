@@ -90,10 +90,12 @@ void PdnLink::onReply(const uint8_t* fromMac, const uint8_t* data, size_t length
             pdn.code.clear();
             break;
         case PdnPlayerState::HAS_PLAYER:
-            pdn.isKnown = true;
             pdn.code.assign(reply.code, PLAYER_CODE_LENGTH);
+            pdn.isKnown = isPlayerCode(pdn.code.c_str());
+            if (!pdn.isKnown) pdn.code.clear();
             break;
-        // Neither: it is updating its firmware or starting up. Ask again.
+        // Neither: it cannot take a player now, on another screen or waiting on a typed code's
+        // player. Ask again.
         case PdnPlayerState::NOT_READY:
         default:
             pdn.isKnown = false;

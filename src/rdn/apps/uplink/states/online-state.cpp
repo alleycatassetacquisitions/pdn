@@ -29,7 +29,7 @@ void UplinkOnlineState::onStateLoop(RDN*) {
     // An empty report is one that failed to encode, not a report of nothing.
     if (report.empty()) return;
     if (context->mqtt->publish(RdnTopics::statusReport(context->nodeKind, context->nodeId), report,
-                               0, true) != 0) {
+                               0, true)) {
         ++context->statusReportsSent;
     }
 }

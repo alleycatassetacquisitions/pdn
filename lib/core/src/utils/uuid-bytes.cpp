@@ -1,17 +1,12 @@
 #include "utils/uuid-bytes.hpp"
 #include <cstring>
 
+#include "utils/hex.hpp"
+
 namespace {
 
 bool isHyphenPosition(size_t position) {
     return position == 8 || position == 13 || position == 18 || position == 23;
-}
-
-int hexValue(char character) {
-    if (character >= '0' && character <= '9') return character - '0';
-    if (character >= 'a' && character <= 'f') return character - 'a' + 10;
-    if (character >= 'A' && character <= 'F') return character - 'A' + 10;
-    return -1;
 }
 
 }  // namespace
@@ -32,11 +27,11 @@ bool UUIDBytes::parse(const char* text, UUIDBytes& out) {
             }
             continue;
         }
-        const int highNibble = hexValue(text[position]);
+        const int highNibble = Hex::nibble(text[position]);
         if (highNibble < 0) {
             return false;
         }
-        const int lowNibble = hexValue(text[++position]);
+        const int lowNibble = Hex::nibble(text[++position]);
         if (lowNibble < 0) {
             return false;
         }

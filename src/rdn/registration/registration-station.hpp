@@ -28,7 +28,6 @@
 class RegistrationStation {
 public:
     struct Config {
-        /** Null on a node with no reader, which then does nothing. */
         NfcInterface* nfc = nullptr;
         /** Null on a station with no jack, whose PDN steps then end as PDN_REMOVED. */
         PdnLink* pdn = nullptr;
@@ -86,6 +85,8 @@ private:
     BandRecord record;
     bool unreadable = false;
     uint32_t scanId;
+    /** The first scan of the band on the reader now; later ones name another PDN. */
+    uint32_t placementScanId;
 
     /** What the write under way puts on the band, empty to clear it, and the apply that asked for
      * it. */
@@ -94,7 +95,7 @@ private:
 
     /** Encoded and not yet taken by the broker session; empty for none. */
     std::string scanToSend;
-    /** The PDN the last scan named, and the one being given its code. */
+    /** The PDN the last scan named, and the one the apply under way is for. */
     PdnLink::Pdn announcedPdn;
     std::array<uint8_t, 6> writingPdn = {};
     uint32_t pdnWriteAtMs = 0;

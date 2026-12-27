@@ -12,14 +12,14 @@ struct StatusScreenValues {
     uint32_t statusReportsSent = 0;
     /** Record frames forwarded to the broker since boot. */
     uint32_t recordsForwarded = 0;
-    /** RDNs joined to this node's access point right now. */
+    /** Stations on this node's access point right now, RDN or not. */
     uint8_t children = 0;
 
     /** Version of the config in force; 0 on firmware defaults alone. */
     uint32_t configVersion = 0;
     /** Config messages that have arrived since boot. */
     uint32_t configReceived = 0;
-    /** Of those, the ones that changed a setting or the version. */
+    /** Of those, the ones that differed from the message in force. */
     uint32_t configChanged = 0;
     /** Of those, the ones that did not decode. */
     uint32_t configRefused = 0;
@@ -46,9 +46,9 @@ struct StatusScreenValues {
 /**
  * The RDN's one screen, seven rows of small text. The top four are the node id
  * beside the UTC time of day (or NO TIME until the time server has answered),
- * the status reports sent to Mission Control, the records forwarded and the RDNs
- * joined to it. The bottom three are its config: the version in force, how many
- * config messages have arrived, changed something or been refused, and whether
+ * the status reports sent to Mission Control, the records forwarded and the
+ * stations on its access point. The bottom three are its config: the version in force, how many
+ * config messages have arrived, differed from the one in force or been refused, and whether
  * the tree is free, frozen or pinned.
  *
  * It redraws only when something shown has changed, and no more often than

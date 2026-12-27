@@ -301,6 +301,45 @@ inline void stationGivesThePdnItsPlayer() {
     EXPECT_EQ(rig.scan().pdn_state, alleycat_rdn_PdnState_PDN_STATE_ABSENT);
 }
 
+/** Another PDN takes the cable: its HELLO, from an address ending in `id`, until `milliseconds`. */
+inline void plugInAnotherPdn(StationPdnTest::Rig& rig, uint8_t id, uint32_t milliseconds) {
+    rig.isPlugged = false;
+    HelloPayload hello = {};
+    hello.source[0] = 0x02;
+    hello.source[5] = id;
+    hello.deviceType = static_cast<uint8_t>(DeviceType::PDN);
+    const std::array<uint8_t, HELLO_FRAME_LEN> frame = encodeHelloFrame(hello);
+    for (uint32_t passed = 0; passed < milliseconds; passed += 20) {
+        deliverFrame(rig.stationJack, std::vector<uint8_t>(frame.begin(), frame.end()));
+        rig.run(20);
+    }
+}
+
+inline void stationGivesASwappedInPdnNothing() {
+    using namespace StationPdnTest;
+    // Swapped before the apply arrives: the apply names a scan of the PDN that left.
+    Rig before;
+    const uint32_t scanId = before.scan().scan_id;
+    plugInAnotherPdn(before, 0x98, 1000);
+    EXPECT_NE(before.scan().scan_id, scanId) << "a new scan for the new PDN";
+    before.stationRadio.players.clear();
+    before.applyTo(scanId, "0042", serverPlayer(), true);
+    plugInAnotherPdn(before, 0x98, 1000);
+    EXPECT_EQ(before.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+    EXPECT_NE(before.bandCode(), "0042") << "nothing is written";
+    EXPECT_TRUE(before.stationRadio.players.empty());
+
+    // Swapped while the band is written: the band keeps its player, the new PDN gets none.
+    Rig during;
+    during.nfc.failWrites = 1;
+    during.apply("0042");
+    during.stationRadio.players.clear();
+    plugInAnotherPdn(during, 0x98, 1000);
+    EXPECT_EQ(during.outcome(), alleycat_rdn_RegistrationResult_Outcome_OUTCOME_PDN_REMOVED);
+    EXPECT_EQ(during.bandCode(), "0042");
+    EXPECT_TRUE(during.stationRadio.players.empty());
+}
+
 inline void stationFinishesAPdnWhoseAnswerWasLost() {
     using namespace StationPdnTest;
     Rig rig;
