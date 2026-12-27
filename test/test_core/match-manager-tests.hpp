@@ -652,6 +652,42 @@ inline void matchManagerRoleMismatchClearsInitiatorMatch(MatchManager* mm, Playe
     EXPECT_FALSE(mm->isMatchReady());
 }
 
+TEST_F(MatchManagerTestSuite, bountyWaitingOnItsAckIgnoresAMatchIdAck) {
+    player->setIsHunter(false);
+    MatchCommand initiation(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "match-id-abc", "hunt", 0, true);
+    matchManager->listenForMatchEvents(initiation);
+    ASSERT_EQ(radioTap.sentFrames.size(), 1u);
+    ASSERT_EQ(radioTap.sentFrames[0].command, MatchCmd::MATCH_ID_ACK);
+    ASSERT_FALSE(matchManager->isMatchReady());
+    ASSERT_TRUE(matchManager->getCurrentMatch().has_value());
+    ASSERT_STREQ(matchManager->getCurrentMatch()->getMatchId(), "match-id-abc");
+
+    MatchCommand strayAck(INPUT_MAC, MatchCmd::MATCH_ID_ACK, "match-id-abc", "hunt", 0, true);
+    matchManager->listenForMatchEvents(strayAck);
+    EXPECT_FALSE(matchManager->isMatchReady()) << "the bounty counted down on a stray ack";
+
+    fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    matchManager->sync();
+    ASSERT_EQ(radioTap.sentFrames.size(), 2u) << "the stray ack stopped the bounty's ack retrying";
+    EXPECT_EQ(radioTap.sentFrames[1].command, MatchCmd::MATCH_ID_ACK);
+    radioTap.confirmLastSend();
+    EXPECT_TRUE(matchManager->isMatchReady());
+}
+
+TEST_F(MatchManagerTestSuite, lateRoleMismatchLeavesAReadyMatchHeld) {
+    setupMatchAsBounty("test-match-id");
+    ASSERT_TRUE(matchManager->isMatchReady());
+    ASSERT_TRUE(matchManager->getCurrentMatch().has_value());
+    ASSERT_STREQ(matchManager->getCurrentMatch()->getMatchId(), "test-match-id");
+
+    MatchCommand mismatch(INPUT_MAC, MatchCmd::MATCH_ROLE_MISMATCH, "test-match-id", "hunt", 0,
+                          true);
+    matchManager->listenForMatchEvents(mismatch);
+
+    EXPECT_TRUE(matchManager->getCurrentMatch().has_value()) << "a late mismatch cleared the match";
+    EXPECT_TRUE(matchManager->isMatchReady());
+}
+
 TEST_F(MatchManagerTestSuite, abandoningAHandshakeCancelsItsPendingRetries) {
     using ::testing::_;
     std::vector<int> sentCommands;

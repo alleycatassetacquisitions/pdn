@@ -130,6 +130,14 @@ public:
         }
     }
 
+    /** Hears only `frame`, once a second for `seconds`, syncing the receiver each second. */
+    void hearOnlyFor(const std::vector<uint8_t>& frame, int seconds) {
+        for (int i = 0; i < seconds; i++) {
+            receiverRadio.deliver(frame);
+            hearNothingFor(1);
+        }
+    }
+
     /** The index a frame carries. */
     static uint16_t chunkIndex(const std::vector<uint8_t>& frame) {
         FirmwareChunkHeader header{};
@@ -328,6 +336,68 @@ TEST(FirmwareTransportTest, aReceiveWithNoChunksForTooLongIsDropped) {
 
     EXPECT_EQ(f.receiverStore.abortCalls, 1);
     EXPECT_FALSE(f.receiverStore.restarted);
+}
+
+TEST(FirmwareTransportTest, headerOnlyFramesDoNotHoldAStalledReceiveOpen) {
+    FirmwareTransportFixture f;
+    f.deliverFirstFrames(3);
+    ASSERT_EQ(f.receiverStore.beginWriteCalls, 1);
+    ASSERT_GE(f.seedRadio.sent.size(), 2U);
+    ASSERT_GT(f.seedRadio.sent[1].size(), sizeof(FirmwareChunkHeader));
+    const std::vector<uint8_t>& chunkOne = f.seedRadio.sent[1];
+    const std::vector<uint8_t> headerOnly(chunkOne.begin(),
+                                          chunkOne.begin() + sizeof(FirmwareChunkHeader));
+
+    f.hearOnlyFor(headerOnly, 20);
+
+    EXPECT_EQ(f.receiverStore.abortCalls, 1) << "header-only frames kept the receive open";
+    EXPECT_FALSE(f.receiverStore.restarted);
+}
+
+TEST(FirmwareTransportTest, aChunkPastTheEndOfTheImageIsNotWrittenAndHoldsNothingOpen) {
+    FirmwareTransportFixture f;
+    f.deliverFirstFrames(3);
+    ASSERT_EQ(f.receiverStore.beginWriteCalls, 1);
+    ASSERT_GE(f.seedRadio.sent.size(), 2U);
+    ASSERT_GT(f.seedRadio.sent[1].size(), sizeof(FirmwareChunkHeader));
+    const int writesBefore = f.receiverStore.writeCount;
+    std::vector<uint8_t> pastTheEnd = f.seedRadio.sent[1];
+    FirmwareChunkHeader header{};
+    std::memcpy(&header, pastTheEnd.data(), sizeof(header));
+    header.index = FirmwareTransportFixture::CHUNK_COUNT;
+    std::memcpy(pastTheEnd.data(), &header, sizeof(header));
+
+    f.hearOnlyFor(pastTheEnd, 20);
+
+    EXPECT_EQ(f.receiverStore.writeCount, writesBefore) << "a chunk past the image was written";
+    EXPECT_EQ(f.receiverStore.abortCalls, 1) << "a chunk past the image kept the receive open";
+    EXPECT_FALSE(f.receiverStore.restarted);
+}
+
+TEST(FirmwareTransportTest, aChunkOfTheWrongLengthIsNotWrittenAndAWholeCopyFillsIt) {
+    FirmwareTransportFixture f;
+    bool intercepted = false;
+    f.runSeed([&](size_t, const std::vector<uint8_t>& frame) {
+        if (intercepted || frame.size() <= sizeof(FirmwareChunkHeader) ||
+            FirmwareTransportFixture::chunkIndex(frame) != 3) {
+            return false;
+        }
+        intercepted = true;
+        const int writes = f.receiverStore.writeCount;
+        std::vector<uint8_t> malformed(frame.begin(), frame.end() - 1);
+        f.receiverRadio.deliver(malformed);
+        EXPECT_EQ(f.receiverStore.writeCount, writes);
+        malformed.push_back(frame.back());
+        malformed.push_back(0xEE);
+        f.receiverRadio.deliver(malformed);
+        EXPECT_EQ(f.receiverStore.writeCount, writes);
+        return true;  // Drop the original so a later pass must supply this chunk.
+    });
+
+    ASSERT_TRUE(intercepted);
+    EXPECT_EQ(f.receiverStore.slot, f.image) << "a chunk of the wrong length was written";
+    EXPECT_TRUE(f.receiverStore.bootSet);
+    EXPECT_TRUE(f.receiverStore.restarted);
 }
 
 TEST(FirmwareTransportTest, chunksOfAnotherImageAreIgnored) {
