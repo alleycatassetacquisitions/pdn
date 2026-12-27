@@ -15,11 +15,13 @@
 class FakeFirmwareRadio : public PeerCommsInterface {
 public:
     /** Keeps the frame unless refuseSends is set. */
-    int sendData(const uint8_t*, PktType, const uint8_t* data, const size_t length) override {
+    int sendData(const uint8_t*, PktType packetType, const uint8_t* data,
+                 const size_t length) override {
         if (refuseSends) {
             return -1;
         }
         sent.emplace_back(data, data + length);
+        lastPacketType = packetType;
         return 0;
     }
     /** Remembers the handler deliver() calls. */
@@ -52,6 +54,7 @@ public:
     }
 
     std::vector<std::vector<uint8_t>> sent;
+    PktType lastPacketType = PktType::kNumPacketTypes;
     bool queueEmpty = true;
     bool refuseSends = false;
 
@@ -370,4 +373,32 @@ TEST(FirmwareTransportTest, anUnreadableImageIsNotSeeded) {
 
     EXPECT_FALSE(f.seed->beginSeeding());
     EXPECT_FALSE(f.seed->isSeeding());
+}
+
+TEST(FirmwareTransportTest, legacyFdnContextCannotStartFirmwareWrite) {
+    FirmwareTransportFixture f;
+    // Earlier comms-rewrite builds sent a ten-byte FDN context on packet 16.
+    f.receiverRadio.deliver(std::vector<uint8_t>(10, 0xA1));
+    EXPECT_EQ(f.receiverStore.beginWriteCalls, 0);
+}
+
+// Decode chunk one at event-firmware-2026-11b offsets, independent of the current header.
+TEST(FirmwareTransportTest, aChunkFrameParsesWithTheEventFirmwareLayout) {
+    FirmwareTransportFixture f;
+    f.deliverFirstFrames(2);
+    ASSERT_EQ(f.seedRadio.sent.size(), 2U);
+    EXPECT_EQ(static_cast<uint8_t>(f.seedRadio.lastPacketType), 16);
+    EXPECT_EQ(static_cast<uint8_t>(PktType::kFdnConnectionContext), 26);
+
+    // The radio prepends the packet type. These offsets start just after that byte.
+    const std::vector<uint8_t>& chunk = f.seedRadio.sent.back();
+    ASSERT_EQ(chunk.size(), 32 + 4 + 2 + 1400);
+    uint8_t imageId[32] = {};
+    f.seedStore.getRunningImageId(imageId);
+    EXPECT_TRUE(std::equal(chunk.begin(), chunk.begin() + 32, imageId));
+    const uint32_t imageLength =
+    chunk[32] | (chunk[33] << 8) | (chunk[34] << 16) | (static_cast<uint32_t>(chunk[35]) << 24);
+    EXPECT_EQ(imageLength, FirmwareTransportFixture::IMAGE_LENGTH);
+    EXPECT_EQ(chunk[36] | (chunk[37] << 8), 1);
+    EXPECT_TRUE(std::equal(chunk.begin() + 38, chunk.end(), f.image.begin() + 1400));
 }
