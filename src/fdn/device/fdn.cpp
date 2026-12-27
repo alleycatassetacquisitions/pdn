@@ -7,7 +7,13 @@ FDN* FDN::createFDN(DriverConfig& driverConfig) {
     return new FDN(driverConfig);
 }
 
-FDN::~FDN() {}
+FDN::~FDN() {
+    // The coordinator needs both serial and wireless managers to detach callbacks.
+    delete remoteDeviceCoordinator;
+    delete wirelessManager;
+    delete serialManager;
+    delete lightManager;
+}
 
 FDN::FDN(DriverConfig& driverConfig) : Device(driverConfig) {
     lightManager = new FDNLightManager(
