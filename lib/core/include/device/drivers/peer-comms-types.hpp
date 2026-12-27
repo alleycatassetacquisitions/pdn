@@ -51,8 +51,8 @@ struct PlayerProfile {
 
 // PDN-to-neighbour connection context. seqId is stamped by the ReliableChannel.
 // chainRole is the sender's own ChainRole as of the send (0 = standalone), recorded
-// by the receiver. The peer's device kind arrives out-of-band in HELLO and picks
-// which context struct to decode.
+// by the receiver. The packet type selects the decoder. The receiving jack
+// accepts only the context kind declared by its serial HELLO.
 struct PdnConnectionContext {
     uint8_t seqId;
     uint8_t chainRole;

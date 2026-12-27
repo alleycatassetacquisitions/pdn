@@ -97,7 +97,7 @@ public:
      */
     virtual const uint8_t* getPeerMac(SerialIdentifier jack) const;
 
-    /** The direct peer's hardware kind (PDN/FDN) for the given jack. */
+    /** The cable peer's kind, or UNKNOWN until a matching context arrives. */
     virtual DeviceType getPeerDeviceType(SerialIdentifier jack) const;
 
     /**
@@ -316,9 +316,6 @@ private:
         HelloLinkMachine* machine = nullptr;  // per-jack link SM; owned, deleted in dtor
         // Recorded from the peer's received context; consumed by the chain SM.
         uint8_t peerChainRole = 0;
-        // Which context channel the peer's context arrived on, so the kind and the
-        // profile bytes below always describe the same peer and the same moment.
-        DeviceType peerDeviceType = DeviceType::UNKNOWN;
         std::array<uint8_t, MAX_PEER_PROFILE_BYTES> peerProfile{};
         size_t peerProfileLen = 0;
         // The only profile field lifted onto the jack surface; the profile itself
@@ -375,11 +372,8 @@ private:
     void initiateContextExchange(SerialIdentifier jack);
     // Serialize + reliably send this device's context to `mac` per selfDeviceType.
     void sendSelfContext(const uint8_t* mac);
-    // Cache a received peer context by MAC, then apply it to jacks (rationale in .cpp).
     void onContextReceived(const uint8_t* fromMac, DeviceType peerType, uint8_t chainRole,
                            uint16_t peerUserId, const uint8_t* profile, size_t len);
-    void applyContextToJacks(const uint8_t* fromMac, DeviceType peerType, uint8_t chainRole,
-                             uint16_t peerUserId, const uint8_t* profile, size_t len);
     // Assumes `jack` is CONNECTING to this peer; both timing paths route through here,
     // so the context callback fires once per connect.
     void completeJackContext(SerialIdentifier jack, DeviceType peerType, uint8_t chainRole,
@@ -387,9 +381,10 @@ private:
     // Holds a context whose jack is not yet CONNECTING; evicts oldest when full.
     void bufferContext(const uint8_t* fromMac, DeviceType peerType, uint8_t chainRole,
                        uint16_t peerUserId, const uint8_t* profile, size_t len);
-    // Applies any cached context for `jack`'s peer to `jack` as it connects. Leaves
-    // the cache entry for the peer's other jack (2-node ring); the TTL clears it.
-    void drainBufferedContext(SerialIdentifier jack, const uint8_t* mac);
+    // Applies the cached context of the HELLO's kind for `jack`'s peer to `jack` as
+    // it connects. Leaves the cache entry for the peer's other jack (2-node ring);
+    // the TTL clears it.
+    void drainBufferedContext(SerialIdentifier jack);
     // Link death on `jack`: clear the jack's peer residue; kill its context retries
     // unless another jack still faces this peer.
     void releaseHelloPeer(SerialIdentifier jack, const uint8_t* mac);
