@@ -18,7 +18,8 @@ enum class PktType : uint8_t {
     kSymbolMatchCommand = 13,
     kFdnConnect = 14,
     kPdnConnectionContext = 15,
-    kFdnConnectionContext = 16,
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    kFirmwareUpdate = 16,
     kConnectionAnnounce = 17,
     kDisconnectReport = 18,
     kHeadTransfer = 19,
@@ -32,8 +33,9 @@ enum class PktType : uint8_t {
     // rather than renumbering the context types every handler already uses.
     // NOLINTNEXTLINE(readability-identifier-naming)
     kCrashLog = 21,
+    // Earlier rewrite builds used 22 for firmware. Records reserve 23 through 25.
     // NOLINTNEXTLINE(readability-identifier-naming)
-    kFirmwareUpdate = 22,
+    kFdnConnectionContext = 26,
     kNumPacketTypes  // Not a real packet type, DO NOT USE
 };
 
@@ -79,6 +81,8 @@ struct DataPktHdr
     PktType packetType;
 } __attribute__((packed));
 static_assert(sizeof(DataPktHdr) == 1, "older builds parse firmware frames with a one-byte header");
+static_assert(static_cast<uint8_t>(PktType::kFirmwareUpdate) == 16,
+              "event firmware listens for firmware frames on 16");
 
 struct ChainConfirmPayload
 {
