@@ -1629,6 +1629,30 @@ inline void rdcHeadChangeDropsConfirmedAndReannounces(RDCHelloTests* suite) {
               HELLO_FLAG_CONFIRMED);
 }
 
+// A retry to the former head would put this device on the wrong roster.
+inline void rdcHeadChangeStopsTheAnnounceToTheOldHead(RDCHelloTests* suite) {
+    const uint8_t upstream[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    const uint8_t oldHead[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
+    const uint8_t newHead[6] = {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5};
+    RosterSendCapture announce;
+    captureSends(suite, PktType::kConnectionAnnounce, announce);
+    connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
+                chainHelloFrame(upstream, oldHead));
+    ASSERT_EQ(announce.count, 1);
+    ASSERT_EQ(0, memcmp(announce.lastDst.data(), oldHead, 6));
+
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, newHead));
+    ASSERT_EQ(0, memcmp(announce.lastDst.data(), newHead, 6));
+    ASSERT_EQ(announce.count, 2);
+
+    // Both announces are unconfirmed. Keep the cable live through the first retry.
+    suite->fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, newHead));
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(announce.count, 3);
+    EXPECT_EQ(0, memcmp(announce.lastDst.data(), newHead, 6));
+}
+
 // Head side: announces build the roster (member -> upstream), duplicates are
 // absorbed, and a disconnect report prunes the departed member AND everything
 // whose upstream chain passes through it.
@@ -2242,10 +2266,44 @@ inline void rdcPendingReportVoidedByBecomingHead(RDCHelloTests* suite) {
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::STANDALONE);
     const int baseline = report.count;
 
-    // Adopt a fresh head h2 via a new upstream: the voided report must not chase it.
-    suite->deliverHello(suite->inJack, chainHelloFrame(upstream2, h2));
+    // A HELLO alone does not complete adoption of the next head.
+    connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK, chainHelloFrame(upstream2, h2));
+    ASSERT_NE(suite->rdc.getHeadMac(), nullptr);
+    ASSERT_EQ(0, memcmp(suite->rdc.getHeadMac(), h2, 6));
     EXPECT_EQ(report.count, baseline);
     EXPECT_NE(0, memcmp(report.lastDst.data(), h2, 6));
+}
+
+// A stale disconnect report could prune a live member from the next roster.
+inline void rdcRingClosureVoidsThePendingReport(RDCHelloTests* suite) {
+    const uint8_t upstream[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    const uint8_t formingHead[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
+    // Below this device's MAC, so the latched ring stands down for it at once.
+    const uint8_t lowerHead[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+
+    RosterSendCapture report;
+    captureSends(suite, PktType::kDisconnectReport, report);
+    connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
+                chainHelloFrame(upstream, formingHead));
+    connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xD1));
+
+    // The downstream dies: a report to the forming head, never acknowledged.
+    suite->fakeClock->advance(RemoteDeviceCoordinator::HELLO_SILENT_LINK_MS + 1);
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, formingHead));
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(report.count, 1);
+    ASSERT_EQ(0, memcmp(report.lastDst.data(), formingHead, 6));
+
+    // Reconnecting the original downstream would retract the report on its own.
+    connectJack(suite, suite->outJack, SerialIdentifier::OUTPUT_JACK, suite->helloFrame(0xD2));
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, suite->localMac));
+    ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
+    const int baseline = report.count;
+
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, lowerHead));
+    ASSERT_NE(suite->rdc.getHeadMac(), nullptr);
+    ASSERT_EQ(0, memcmp(suite->rdc.getHeadMac(), lowerHead, 6));
+    EXPECT_EQ(report.count, baseline) << "the report the ring voided chased the next head";
 }
 
 // During a head transient two mutually-stale non-authorities can each hold the
@@ -2695,6 +2753,29 @@ inline void rdcFdnOnTheOutputJackEndsRelayedRingMembership(RDCHelloTests* suite)
 
     EXPECT_FALSE(suite->rdc.isInRing())
     << "a ring cannot run through an FDN, yet this PDN still relays the upstream's closure";
+}
+
+// Match the incoming context against its own jack, even when the other peer is an FDN.
+inline void rdcFdnOnOneJackLetsAPdnConnectOnTheOther(RDCHelloTests* suite) {
+    const uint8_t fdn[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
+    const uint8_t upstream[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    connectFdnOnOutput(suite, fdn);
+
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, nullptr));
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
+    std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/1, /*userId=*/7, /*seqId=*/3);
+    suite->transport()->deliverIncoming(PktType::kPdnConnectionContext, upstream, ctx.data(),
+                                        ctx.size());
+    suite->rdc.sync(&suite->device);
+
+    EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTED)
+    << "the FDN on the output jack turned away the upstream PDN's context";
+    EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
+    EXPECT_EQ(suite->rdc.getChainRole(), ChainRole::CHILD);
 }
 
 inline void rdcFdnNeverAdoptsItsPdnsChainHead() {
