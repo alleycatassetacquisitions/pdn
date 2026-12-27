@@ -5,7 +5,6 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <vector>
 #include "device/serial-manager.hpp"
 #include "device/serial-frame-parser.hpp"
@@ -54,9 +53,7 @@ public:
     using ChainRoleChangeCallback = std::function<void(ChainRole role)>;
     /**
      * Fires when the chain member roster changes; read the new roster via
-     * getChainMembers(). Only a head holds a roster, but the last firing comes
-     * as one hands its roster to a successor, so a handler may already read a
-     * role that is no longer HEAD.
+     * getChainMembers(). Only the chain or ring head exposes the list.
      */
     using MembershipChangeCallback = std::function<void()>;
     /**
@@ -135,6 +132,8 @@ public:
      * learn it from the HELLO ring flag relayed down the chain.
      */
     virtual bool isInRing() const;
+    /** True once the head sees both the returned ring flag and the complete ordered path. */
+    virtual bool ringRosterReady() const;
 
     /**
      * Registers the per-jack connect/disconnect observer. The connect fires
@@ -336,9 +335,6 @@ private:
     ReliableTransport* transport = nullptr;
     ReliableChannel<PdnConnectionContext>* pdnContextChannel = nullptr;
     ReliableChannel<FdnConnectionContext>* fdnContextChannel = nullptr;
-    ReliableChannel<ConnectionAnnouncePayload>* connectionAnnounceChannel = nullptr;
-    ReliableChannel<DisconnectReportPayload>* disconnectReportChannel = nullptr;
-    ReliableChannel<HeadTransferPayload>* headTransferChannel = nullptr;
 
     // A context (ESP-NOW) can beat its own HELLO (serial) and arrive before any jack
     // is CONNECTING for that MAC. Rather than drop it, hold it here and apply it when
@@ -412,7 +408,6 @@ private:
     // ---- Device-level chain state machine ----
     // Main-loop-owned; chainHeadMac is all-zero when no upstream head is held.
     std::array<uint8_t, 6> chainHeadMac{};
-    bool chainHeadConfirmed = false;
     // Latched when this structural head sees its own MAC return on the INPUT jack;
     // cleared when any ring link drops. Dominates getChainRole().
     bool ringLatched = false;
@@ -425,7 +420,7 @@ private:
     // Written only by publishHelloState() on the main loop so emitHello() reads
     // a consistent view in one load.
     static constexpr uint64_t HEAD_MAC_MASK = 0xFFFFFFFFFFFFULL;
-    static constexpr uint64_t CONFIRMED_BIT = 1ULL << 48;
+    static constexpr uint64_t CUT_BIT = 1ULL << 48;
     static constexpr uint64_t RING_CLOSED_BIT = 1ULL << 49;
     std::atomic<uint64_t> publishedHelloState{0};
     // Last time the own-MAC head returned on INPUT while latched (seeded at
@@ -446,57 +441,22 @@ private:
     // Ring detection and the latched-head conflict, driven by every INPUT HELLO a
     // PDN hears; taking on a foreign head is left to adoptUpstreamHead.
     void applyUpstreamHead(const HelloPayload& hello);
-    // Adopts upstreamAdvertisedHead once the INPUT jack is a chain link: hands
-    // over the roster and announces. No-op before that.
+    // Adopt the advertised head when the physical INPUT link commits.
     void adoptUpstreamHead();
     void onLinkLost(SerialIdentifier jack);
     void maybeFireChainRoleChange();
-    // Roster traffic is addressed to the head as head, so it dies with the role.
-    // A surviving retransmit would address a device that is no longer the head.
-    void cancelHeadRosterTraffic(const uint8_t* headMac);
 
-    // ---- Head roster ----
-    // member MAC -> its direct upstream MAC. Only the roster authority (see
-    // isRosterAuthority) accepts roster traffic or serves getChainMembers.
-    std::map<std::array<uint8_t, 6>, std::array<uint8_t, 6>> chainRoster;
-    // seqId of the announce most recently sent; delivery of any earlier one is
-    // stale and must not raise the confirmed bit.
-    uint8_t pendingAnnounceSeqId = 0;
-    // disconnectedMac of the report most recently sent whose delivery is not yet
-    // confirmed (all-zero = none). A head change cancels the in-flight report to
-    // the old head, and unlike the announce path nothing re-triggers it, so
-    // adoptUpstreamHead re-sends it to the successor — otherwise the departed
-    // member stays a phantom in the new head's roster.
-    std::array<uint8_t, 6> pendingReportMac{};
-    uint8_t pendingReportSeqId = 0;
-    bool isRosterAuthority() const;
-    // Send ConnectionAnnounce{INPUT peer} to the held head, once the upstream
-    // context exchange has completed. No-op for a head/ring/standalone device.
-    void maybeAnnounceToHead();
-    // OUTPUT (downstream) link death: report to the head (unless the lost link
-    // IS the head), or clear the roster when this device is the head.
-    void reportDownstreamLoss(const uint8_t* lostMac);
-    // Reliable-send a DisconnectReport naming `lostMac` to `headMac`, tracking
-    // it as the pending report until its delivery is confirmed.
-    void sendDisconnectReport(const uint8_t* headMac, const uint8_t* lostMac);
-    // Stop retrying every pending report that names `returnedMac`: delivered after
-    // that peer re-announces, it would erase a live member.
-    void retractReportFor(const uint8_t* returnedMac);
-    void clearPendingReport();
-    // Drop `mac` and every member whose upstream chain passes through it.
-    void removeChainMemberSubtree(const uint8_t* mac);
-    // One OUTPUT jack means one downstream: when `member` announces `upstream`,
-    // any OTHER member still recorded on that upstream is stale — remove it
-    // and its subtree before the new claim lands.
-    void evictStaleUpstreamClaimant(const std::array<uint8_t, 6>& member,
-                                    const std::array<uint8_t, 6>& upstream);
-    // True when some member other than `member` already holds `upstream`. The
-    // transfer path queries this to skip (not evict) a colliding insert.
-    bool isUpstreamHeldByOther(const std::array<uint8_t, 6>& upstream,
-                               const std::array<uint8_t, 6>& member) const;
-    // Demotion handoff: unicast the roster to the successor head, then clear it.
-    void transferRosterTo(const uint8_t* newHeadMac);
-    void onConnectionAnnounce(const uint8_t* fromMac, const ConnectionAnnouncePayload& announce);
-    void onDisconnectReport(const uint8_t* fromMac, const DisconnectReportPayload& report);
-    void onHeadTransfer(const uint8_t* fromMac, const HeadTransferPayload& transfer);
+    using Mac = std::array<uint8_t, 6>;
+    std::vector<Mac> downstream;
+    std::atomic<uint64_t> reverseHello{0};
+    uint8_t acknowledged = 0;
+    bool lookahead = false;
+    bool triedAhead = false;
+    bool cut = false;
+    bool receivedCut = false;
+    uint8_t truncateAt = MAX_CHAIN_MEMBERS;
+    void publishDelta();
+    void receiveDelta(const HelloPayload& hello);
+    void trim(size_t count);
+    void rosterChanged();
 };

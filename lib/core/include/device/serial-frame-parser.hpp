@@ -21,9 +21,8 @@ constexpr uint8_t OP_HELLO = 0x00;
 constexpr size_t HELLO_PAYLOAD_LEN = 14;
 constexpr size_t HELLO_FRAME_LEN = 2 + 1 + HELLO_PAYLOAD_LEN + 2;
 
-// Set once this device's context exchange with the head it currently holds has
-// been delivered; cleared by a head change until re-confirmed under the new one.
-constexpr uint8_t HELLO_FLAG_CONFIRMED = 0x01;
+// Toggles on a downstream cut. The upstream peer echoes it with its prefix length.
+constexpr uint8_t HELLO_FLAG_CUT = 0x01;
 // Asserted by the device whose own MAC came back around the ring and relayed
 // downstream by every child. Ring closure is visible only at that one device,
 // yet every member has to know it sits on a ring, so the fact is propagated
@@ -37,8 +36,8 @@ constexpr uint8_t HELLO_FLAG_RING_CLOSED = 0x02;
 struct HelloPayload {
     uint8_t source[6];   // this device's WiFi MAC
     uint8_t deviceType;  // DeviceType expected for this jack's wireless context
-    uint8_t headMac[6];  // chain head MAC, all-zero if head/standalone; hop-propagated
-    uint8_t flags;       // HELLO_FLAG_* bits
+    uint8_t headMac[6];  // downstream: head MAC. Upstream: member MAC or retained length at slot 0
+    uint8_t flags;       // low bits: cut and closure. Upper six: upstream slot or downstream ACK
 } __attribute__((packed));
 
 static_assert(sizeof(HelloPayload) == HELLO_PAYLOAD_LEN,

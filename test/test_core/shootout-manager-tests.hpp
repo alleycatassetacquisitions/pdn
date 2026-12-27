@@ -37,7 +37,7 @@ public:
 
         rdc.setExternalConnectivityTask(true);
         rdc.initialize(device.wirelessManager, device.serialManager, &device);
-        shootout = new ShootoutManager(&player, device.wirelessManager, &rdc);
+        shootout = new ShootoutManager(&player, device.wirelessManager, &rdc, 1);
     }
 
     /**
@@ -61,6 +61,8 @@ public:
         const uint8_t upstream[6] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00};
         connectJackTo(outJack, peerMac);
         connectJackTo(inJack, upstream, localMac);
+        deliverFrame(outJack, chainHelloFrame(peerMac, upstream, 1 << 2));
+        deliverFrame(inJack, chainHelloFrame(upstream, localMac, HELLO_FLAG_RING_CLOSED));
     }
 
     /**
@@ -80,12 +82,12 @@ public:
      * `members` must start with this device's own MAC.
      */
     void driveToFirstMatch(const std::vector<std::array<uint8_t, 6>>& members) {
-        closeRingOnJacks();
         shootout->setRingMembersForTest(members);
+        closeRingOnJacks();
         shootout->onRingClosed();
         shootout->startProposal();
         for (const std::array<uint8_t, 6>& m : members)
-            shootout->onConfirmReceived(m.data());
+            shootout->onConfirmReceived(m.data(), 1);
         const uint8_t bracketSeq = shootout->getLastBracketSeqId();
         for (size_t i = 1; i < members.size(); ++i) {
             shootout->onCommandAckReceived(members[i].data(), bracketSeq);
@@ -128,7 +130,7 @@ public:
         memberRdc.chainRole = ChainRole::CHILD;
         memberRdc.headMac = head;
         delete shootout;
-        shootout = new ShootoutManager(&player, device.wirelessManager, &memberRdc);
+        shootout = new ShootoutManager(&player, device.wirelessManager, &memberRdc, 1);
     }
 
     /** Rebinds `shootout` to `memberRdc` as a latched ring head serving `served`. */
@@ -136,7 +138,7 @@ public:
         memberRdc.chainRole = ChainRole::RING;
         memberRdc.chainMembers = served;
         delete shootout;
-        shootout = new ShootoutManager(&player, device.wirelessManager, &memberRdc);
+        shootout = new ShootoutManager(&player, device.wirelessManager, &memberRdc, 1);
     }
 
     /** Both cables go quiet: the links lapse and the ring is provably open. */
@@ -174,6 +176,7 @@ inline void localConfirmIsRecordedAndBroadcast(ShootoutManagerTests* suite) {
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
     suite->shootout->setRingMembersForTest({{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}});
+    suite->closeRingOnJacks();
     suite->shootout->startProposal();
     EXPECT_CALL(*suite->device.mockPeerComms,
         sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
@@ -188,8 +191,8 @@ inline void confirmRebroadcastsEverySecondDuringProposal(ShootoutManagerTests* s
     uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}});
+    suite->closeRingOnJacks();
     EXPECT_CALL(*suite->device.mockPeerComms,
         sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
         .Times(testing::AnyNumber())
@@ -211,13 +214,13 @@ inline void coordinatorIsTheRingHeadThatDrew(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> b = {0x01, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> c = {0x03, 0, 0, 0, 0, 0};
 
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({a, b, c});
+    suite->closeRingOnJacks();
     suite->shootout->startProposal();
     EXPECT_FALSE(suite->shootout->isCoordinator()) << "no bracket drawn yet";
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(a.data());
-    suite->shootout->onConfirmReceived(c.data());
+    suite->shootout->onConfirmReceived(a.data(), 1);
+    suite->shootout->onConfirmReceived(c.data(), 1);
 
     EXPECT_TRUE(suite->shootout->isCoordinator());
     EXPECT_EQ(suite->shootout->getCoordinatorMac(), b);
@@ -246,11 +249,7 @@ inline void ringClosedAnnouncesRosterToMembers(ShootoutManagerTests* suite) {
 
     EXPECT_FALSE(suite->shootout->shouldEnterProposal());
 
-    // Head a chain out of OUTPUT, then take our own MAC back on INPUT: the RDC
-    // latches the ring on that and calls the manager back.
-    const uint8_t upstream[6] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00};
-    suite->connectJackTo(suite->outJack, suite->peerMac);
-    suite->connectJackTo(suite->inJack, upstream, suite->localMac);
+    suite->closeRingOnJacks();
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
     EXPECT_TRUE(suite->shootout->shouldEnterProposal());
 
@@ -282,11 +281,7 @@ inline void ringClosureFromCoordinatorAnnouncesRing(ShootoutManagerTests* suite)
                 return 1;
             }));
 
-    // Head a chain out of OUTPUT, then take our own MAC back on INPUT — the only
-    // local evidence that a ring closed.
-    const uint8_t upstream[6] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00};
-    suite->connectJackTo(suite->outJack, suite->peerMac);
-    suite->connectJackTo(suite->inJack, upstream, suite->localMac);
+    suite->closeRingOnJacks();
     ASSERT_TRUE(suite->rdc.isInRing());
 
     // The claim only; entering PROPOSAL is the app's transition, driven off
@@ -301,22 +296,22 @@ inline void ringClosureFromCoordinatorAnnouncesRing(ShootoutManagerTests* suite)
 inline void ringClosedBroadcastPromotesOnlyItsOwnMembers(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> coord = {0x06, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
         .WillByDefault(testing::Return(1));
 
-    suite->joinRelayedRing();
+    suite->joinRelayedRing(coord.data());
     ASSERT_TRUE(suite->rdc.isInRing());
 
     std::array<uint8_t, 6> alienCoord = {0xA1, 0, 0, 0, 0, 0};
-    suite->shootout->onRingClosedReceived(alienCoord.data(), {alienCoord, other});
+    suite->shootout->onRingClosedReceived(alienCoord.data(), 1, {alienCoord, other});
     EXPECT_FALSE(suite->shootout->shouldEnterProposal());
     EXPECT_TRUE(suite->shootout->getRingMembers().empty());
 
-    suite->shootout->onRingClosedReceived(coord.data(), {coord, me, other});
+    suite->shootout->onRingClosedReceived(coord.data(), 1, {me, other, coord});
     EXPECT_TRUE(suite->shootout->shouldEnterProposal());
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 3u);
 
@@ -337,13 +332,13 @@ inline void ringClosedBroadcastPromotesOnlyItsOwnMembers(ShootoutManagerTests* s
 inline void openRingRefusesProposalDespiteLatchedRoster(ShootoutManagerTests* suite) {
     uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> coord = {0x06, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> other = {0x03, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, getMacAddress())
         .WillByDefault(testing::Return(selfMac));
 
-    suite->joinRelayedRing();
-    suite->shootout->onRingClosedReceived(coord.data(), {coord, me, other});
+    suite->joinRelayedRing(coord.data());
+    suite->shootout->onRingClosedReceived(coord.data(), 1, {me, other, coord});
     ASSERT_TRUE(suite->shootout->shouldEnterProposal());
     ASSERT_EQ(suite->shootout->getRingMembers().size(), 3u)
         << "the roster never arrived; nothing below would be testing anything";
@@ -390,11 +385,11 @@ inline void foreignRingBracketLeavesLiveTournamentIntact(ShootoutManagerTests* s
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
         .WillByDefault(testing::Return(1));
 
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me, mine});
+    suite->closeRingOnJacks();
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(mine.data());
+    suite->shootout->onConfirmReceived(mine.data(), 1);
     ASSERT_TRUE(suite->shootout->isCoordinator());
     ASSERT_EQ(suite->shootout->getBracket().size(), 2u);
 
@@ -427,7 +422,7 @@ inline void onlyTheRingHeadDrawsTheBracket(ShootoutManagerTests* suite) {
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(peer.data());
+    suite->shootout->onConfirmReceived(peer.data(), 1);
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
     EXPECT_TRUE(suite->shootout->getBracket().empty())
@@ -456,7 +451,7 @@ inline void memberJoinsOnlyItsRingHeadsBracket(ShootoutManagerTests* suite) {
     EXPECT_EQ(suite->shootout->getCoordinatorMac(), head);
 }
 
-inline void headKeepsWaitingOnAMemberPrunedFromTheRoster(ShootoutManagerTests* suite) {
+inline void headRequiresFreshVotesWhenTheRosterChanges(ShootoutManagerTests* suite) {
     std::array<uint8_t, 6> peer = {0x02, 0, 0, 0, 0, 0};
     std::array<uint8_t, 6> pruned = {0x03, 0, 0, 0, 0, 0};
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
@@ -465,17 +460,20 @@ inline void headKeepsWaitingOnAMemberPrunedFromTheRoster(ShootoutManagerTests* s
     suite->headRingServing({peer});
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    suite->memberRdc.chainMembers = {peer, pruned};
-    suite->shootout->sync();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(peer.data());
-    ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
-
+    suite->memberRdc.chainMembers = {peer, pruned};
+    suite->shootout->onRingClosed();
+    EXPECT_FALSE(suite->shootout->hasConfirmed(suite->localMac));
+    suite->shootout->onConfirmReceived(peer.data(), 2);
+    ASSERT_TRUE(suite->shootout->hasConfirmed(peer.data()));
     suite->memberRdc.chainMembers = {peer};
-    suite->shootout->sync();
-
-    EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "a member pruned from the roster for a moment lost its seat in the bracket";
+    suite->shootout->onRingClosed();
+    suite->shootout->onConfirmReceived(peer.data(), 2);
+    EXPECT_FALSE(suite->shootout->hasConfirmed(peer.data()));
+    suite->shootout->confirmLocal();
+    EXPECT_TRUE(suite->shootout->getBracket().empty());
+    suite->shootout->onConfirmReceived(peer.data(), 3);
+    EXPECT_EQ(suite->shootout->getBracket().size(), 2u);
 }
 
 inline void deviceThatComesToHeadTheRingDrawsTheBracket(ShootoutManagerTests* suite) {
@@ -487,13 +485,15 @@ inline void deviceThatComesToHeadTheRingDrawsTheBracket(ShootoutManagerTests* su
     suite->shootout->setRingMembersForTest({me, peer});
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(peer.data());
+    suite->shootout->onConfirmReceived(peer.data(), 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
     ASSERT_TRUE(suite->shootout->getBracket().empty());
 
     suite->closeRingOnJacks();
     suite->shootout->sync();
-
+    EXPECT_TRUE(suite->shootout->getBracket().empty());
+    suite->shootout->confirmLocal();
+    suite->shootout->onConfirmReceived(peer.data(), 1);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     EXPECT_EQ(suite->shootout->getBracket().size(), 2u)
         << "the device heading the ring never drew the bracket everyone waits on";
@@ -508,14 +508,14 @@ inline void deviceWaitingOnABracketStillCountsConfirms(ShootoutManagerTests* sui
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
-    suite->shootout->onRingClosedReceived(head.data(), {me, head});
+    suite->shootout->onRingClosedReceived(head.data(), 1, {me, head});
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(head.data());
+    suite->shootout->onConfirmReceived(head.data(), 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
 
-    suite->shootout->onRingClosedReceived(head.data(), {me, head, late});
-    suite->shootout->onConfirmReceived(late.data());
+    suite->shootout->onRingClosedReceived(head.data(), 2, {me, late, head});
+    suite->shootout->onConfirmReceived(late.data(), 2);
 
     EXPECT_TRUE(suite->shootout->hasConfirmed(late.data()))
         << "a confirm reaching a device that may have to draw was dropped";
@@ -528,10 +528,10 @@ inline void memberKeepsConfirmingUntilItHoldsABracket(ShootoutManagerTests* suit
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
-    suite->shootout->setRingMembersForTest({me, head});
+    suite->shootout->onRingClosedReceived(head.data(), 1, {me, head});
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(head.data());
+    suite->shootout->onConfirmReceived(head.data(), 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
 
     EXPECT_CALL(*suite->device.mockPeerComms,
@@ -552,15 +552,15 @@ inline void memberTakesItsHeadsRosterDuringTheProposal(ShootoutManagerTests* sui
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
-    suite->shootout->onRingClosedReceived(head.data(), {me});
+    suite->shootout->onRingClosedReceived(head.data(), 1, {me, head});
     suite->shootout->startProposal();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
 
-    suite->shootout->onRingClosedReceived(other.data(), {me, other});
-    EXPECT_EQ(suite->shootout->getRingMembers().size(), 1u)
-        << "a member took its roster from a device that is not its head";
+    suite->shootout->onRingClosedReceived(other.data(), 1, {me, other});
+    EXPECT_EQ(suite->shootout->getRingMembers().size(), 2u)
+    << "a member took its roster from a device that is not its head";
 
-    suite->shootout->onRingClosedReceived(head.data(), {me, head, other});
+    suite->shootout->onRingClosedReceived(head.data(), 2, {me, other, head});
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 3u)
         << "a member kept a roster its head's rebroadcast replaces";
 }
@@ -625,45 +625,23 @@ inline void abortedRingReclaimsWhileStillCabled(ShootoutManagerTests* suite) {
     EXPECT_EQ(ringShootout.getPhase(), ShootoutManager::Phase::PROPOSAL);
 }
 
-// The head's roster fills from announces that can still be in flight when the
-// ring closes. Claiming on a one-entry roster must not run a solo tournament;
-// the re-announce round picks the real members up and play proceeds.
 inline void laggingRosterDoesNotRunSoloTournament(ShootoutManagerTests* suite) {
-    uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> peer = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    std::vector<uint8_t> lastRingClosed;
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, PktType::kShootoutCommand, testing::_, testing::_))
-        .WillByDefault(testing::Invoke(
-            [&lastRingClosed](const uint8_t*, PktType, const uint8_t* data, const size_t len) {
-                if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) {
-                    lastRingClosed.assign(data, data + len);
-                }
-                return 1;
-            }));
-
-    suite->closeRingOnJacks();
-    suite->shootout->setRingMembersForTest({me});
-    suite->shootout->onRingClosed();
+    const uint8_t tail[6] = {3};
+    suite->connectJackTo(suite->outJack, suite->peerMac);
+    suite->connectJackTo(suite->inJack, tail, suite->localMac);
+    deliverFrame(suite->inJack, chainHelloFrame(tail, suite->localMac, HELLO_FLAG_RING_CLOSED));
+    ASSERT_TRUE(suite->rdc.isInRing());
+    suite->runLoopFor(4000);
+    EXPECT_FALSE(suite->shootout->shouldEnterProposal());
+    EXPECT_TRUE(suite->shootout->getBracket().empty());
+    deliverFrame(suite->outJack, chainHelloFrame(suite->peerMac, tail, 1 << 2));
+    ASSERT_TRUE(suite->shootout->shouldEnterProposal());
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
+    suite->shootout->onConfirmReceived(suite->peerMac, 1);
     EXPECT_TRUE(suite->shootout->getBracket().empty());
-
-    // The absent member's announce lands, and the next re-announce round names it
-    // in the frame.
-    suite->shootout->setRingMembersForTest({me, peer});
-    suite->fakeClock->advance(ShootoutManager::kConfirmRebroadcastMs + 100);
-    suite->shootout->sync();
-    ASSERT_EQ(lastRingClosed.size(), 3u + 6u * 2u);
-    EXPECT_EQ(memcmp(&lastRingClosed[9], peer.data(), 6), 0);
-
-    suite->shootout->onConfirmReceived(peer.data());
-    EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
-    EXPECT_EQ(suite->shootout->getBracket().size(), 2u);
+    suite->shootout->onConfirmReceived(tail, 1);
+    EXPECT_EQ(suite->shootout->getBracket().size(), 3u);
 }
 
 // RING_CLOSED carries no ack, so a member that missed the frame would sit in
@@ -685,8 +663,8 @@ inline void ringClosedReannouncesWhileMembersUnconfirmed(ShootoutManagerTests* s
                 return 1;
             }));
 
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me, peer});
+    suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
     ASSERT_EQ(ringClosedFrames, 1);
@@ -699,7 +677,7 @@ inline void ringClosedReannouncesWhileMembersUnconfirmed(ShootoutManagerTests* s
 
     // Once everyone has confirmed there is nobody left to reach.
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(peer.data());
+    suite->shootout->onConfirmReceived(peer.data(), 1);
     int afterConfirmed = ringClosedFrames;
     for (int i = 0; i < 30; i++) {
         suite->fakeClock->advance(100);
@@ -709,12 +687,19 @@ inline void ringClosedReannouncesWhileMembersUnconfirmed(ShootoutManagerTests* s
 }
 
 inline void bracketSizeAndByeMatchMemberCount(ShootoutManagerTests* suite) {
+    uint8_t proposal = 0;
     auto runFor = [&](uint8_t memberCount, bool expectBye) {
         uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
         ON_CALL(*suite->device.mockPeerComms, getMacAddress())
             .WillByDefault(testing::Return(selfMac));
         ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
             .WillByDefault(testing::Return(1));
+        ON_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kShootoutCommand, _, _))
+        .WillByDefault(
+        testing::Invoke([&proposal](const uint8_t*, PktType, const uint8_t* data, size_t) {
+            if (data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) proposal = data[1];
+            return 1;
+        }));
         std::vector<std::array<uint8_t, 6>> members;
         for (uint8_t i = 1; i <= memberCount; i++) members.push_back({i, 0, 0, 0, 0, 0});
         suite->shootout->setRingMembersForTest(members);
@@ -722,7 +707,8 @@ inline void bracketSizeAndByeMatchMemberCount(ShootoutManagerTests* suite) {
         suite->shootout->onRingClosed();
         suite->shootout->startProposal();
         suite->shootout->confirmLocal();
-        for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+        for (auto& m : members)
+            suite->shootout->onConfirmReceived(m.data(), proposal);
         auto bracket = suite->shootout->getBracket();
         EXPECT_EQ(bracket.size(), memberCount);
         EXPECT_EQ(suite->shootout->hasBye(), expectBye);
@@ -744,9 +730,9 @@ inline void receivingAllConfirmsAdvancesToBracketReveal(ShootoutManagerTests* su
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
-    suite->shootout->onConfirmReceived(m2.data());
+    suite->shootout->onConfirmReceived(m2.data(), 1);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
-    suite->shootout->onConfirmReceived(m3.data());
+    suite->shootout->onConfirmReceived(m3.data(), 1);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
 }
 
@@ -757,8 +743,8 @@ inline void coordinatorBroadcastsBracketOnAdvance(ShootoutManagerTests* suite) {
     std::vector<std::array<uint8_t, 6>> members = {
         {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}
     };
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest(members);
+    suite->closeRingOnJacks();
 
     // The fan-out is a single broadcast frame, not one unicast per member, and
     // it still owes an ack from each of the two peers.
@@ -776,7 +762,8 @@ inline void coordinatorBroadcastsBracketOnAdvance(ShootoutManagerTests* suite) {
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
     destinations.clear();  // drop the claim's own RING_CLOSED frame
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->confirmLocal();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()), 2u);
@@ -794,11 +781,12 @@ inline void bracketAckClearsPendingForThatPeer(ShootoutManagerTests* suite) {
     std::vector<std::array<uint8_t, 6>> members = {
         {0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}, {0x03, 0, 0, 0, 0, 0}
     };
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest(members);
+    suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->confirmLocal();
     uint8_t seqId = suite->shootout->getLastBracketSeqId();
     EXPECT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()), 2u);
@@ -822,7 +810,8 @@ inline void bracketRetriesThreeTimesThenAborts(ShootoutManagerTests* suite) {
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->confirmLocal();
     for (int i = 0; i < 60; i++) {
         suite->fakeClock->advance(100);
@@ -843,12 +832,13 @@ inline void matchStartWaitsOutTheBracketRevealWindow(ShootoutManagerTests* suite
     };
     // The RDC has to agree the ring is closed: this case runs the loop for long
     // enough that a ring only the manager believes in reads as one that broke.
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest(members);
+    suite->closeRingOnJacks();
 
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : members) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : members)
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->confirmLocal();
 
     auto bracket = suite->shootout->getBracket();
@@ -907,9 +897,9 @@ inline void nonCoordinatorReceivingMatchStartIdentifiesRole(ShootoutManagerTests
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({me, coord, other});
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(coord.data());
-    suite->shootout->onConfirmReceived(other.data());
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(coord.data(), 1);
+    suite->shootout->onConfirmReceived(other.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {me, coord, other}, 1);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
 
@@ -936,9 +926,9 @@ inline void winnerBroadcastsMatchResultAndAdvancesLocally(ShootoutManagerTests* 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, opMac});
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(coord.data());
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(opMac.data());
+    suite->shootout->onConfirmReceived(coord.data(), 1);
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(opMac.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {me, opMac, coord}, 1);
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), opMac.data(), 0, 2, 0);
 
@@ -962,7 +952,7 @@ inline void matchResultReceivedAdvancesLocalBracket(ShootoutManagerTests* suite)
     suite->shootout->setRingMembersForTest({coord, aMac, bMac, me});
     suite->shootout->startProposal();
     for (auto& m : std::vector<std::array<uint8_t,6>>{coord, aMac, bMac, me}) {
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     }
     suite->shootout->onBracketReceived(coord.data(), {aMac, bMac, coord, me}, 1);
     suite->shootout->onMatchStartReceived(coord.data(), aMac.data(), bMac.data(), 0, 2, 0);
@@ -986,7 +976,7 @@ inline void resultBeforeTheFirstMatchStartsIsIgnored(ShootoutManagerTests* suite
     suite->shootout->setRingMembersForTest({coord, aMac, bMac, me});
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {coord, aMac, bMac, me}) {
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     }
     suite->shootout->onBracketReceived(coord.data(), {aMac, bMac, coord, me}, 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
@@ -1029,7 +1019,7 @@ inline void eachMatchGetsItsOwnResultRetry(ShootoutManagerTests* suite) {
     suite->shootout->setRingMembersForTest({coord, me, other, fourth});
     suite->shootout->startProposal();
     for (const auto& m : {coord, me, other, fourth})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {coord, me, other, fourth}, 1);
 
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
@@ -1071,7 +1061,7 @@ inline void staleResultDoesNotEndTheCurrentMatch(ShootoutManagerTests* suite) {
     suite->shootout->setRingMembersForTest({coord, me, other, fourth});
     suite->shootout->startProposal();
     for (const auto& m : {coord, me, other, fourth})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {coord, me, other, fourth}, 1);
 
     // Match 1 already carries the elimination at bracket index 2.
@@ -1107,9 +1097,9 @@ inline void coordinatorMissingOurResultIsRecoveredBySender(ShootoutManagerTests*
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({coord, me, other});
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(coord.data());
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(other.data());
+    suite->shootout->onConfirmReceived(coord.data(), 1);
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(other.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {coord, me, other}, 1);
 
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
@@ -1258,8 +1248,8 @@ inline void ackIsMatchedBySeqIdAlone(ShootoutManagerTests* suite) {
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(opMac.data());
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(opMac.data(), 1);
     const uint8_t bracketSeq = suite->shootout->getLastBracketSeqId();
     ASSERT_EQ(suite->shootout->getPendingAckCount(bracketSeq), 1u);
 
@@ -1295,9 +1285,9 @@ inline void reAnnouncedMatchIsNotReplayedOnceFinished(ShootoutManagerTests* suit
     // Every member's CONFIRM is broadcast and every device in PROPOSAL records
     // it, so a follower knows the whole ring — which is who a result goes to.
     // Without this the set holds only this device, and a result reaches nobody.
-    suite->shootout->onConfirmReceived(coord.data());
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(other.data());
+    suite->shootout->onConfirmReceived(coord.data(), 1);
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(other.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {coord, me, other}, 1);
 
     // This device fights match 0 and wins it. Reported the way a real winner
@@ -1441,8 +1431,8 @@ inline void finalMatchResultTriggersTournamentEnd(ShootoutManagerTests* suite) {
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(opMac.data());
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(opMac.data(), 1);
     // Self is coord; bracket is already set. Ack bracket from peer.
     uint8_t bSeq = suite->shootout->getLastBracketSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), bSeq);
@@ -1474,8 +1464,8 @@ inline void startProposalClearsAllPriorTournamentState(ShootoutManagerTests* sui
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(opMac.data());
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(opMac.data(), 1);
     uint8_t bSeq = suite->shootout->getLastBracketSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), bSeq);
     suite->fakeClock->advance(6000);
@@ -1507,10 +1497,11 @@ inline void confirmRecordsPeerName(ShootoutManagerTests* suite) {
         {0x01, 0, 0, 0, 0, 0},
         {0x02, 0, 0, 0, 0, 0},
     });
+    suite->closeRingOnJacks();
     suite->shootout->startProposal();
     uint8_t peerMac[6] = {0x02, 0, 0, 0, 0, 0};
     const char* peerName = "alice";
-    suite->shootout->onConfirmReceived(peerMac, peerName);
+    suite->shootout->onConfirmReceived(peerMac, 1, peerName);
     EXPECT_EQ(suite->shootout->getNameForMac(peerMac), "alice");
     // Unknown MAC falls back to hex suffix.
     uint8_t other[6] = {0xAA, 0, 0, 0, 0, 0xBE};
@@ -1535,7 +1526,8 @@ inline void duplicateMatchResultDoesNotDoubleAdvance(ShootoutManagerTests* suite
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    for (auto& m : {me, b, c, d}) suite->shootout->onConfirmReceived(m.data());
+    for (auto& m : {me, b, c, d})
+        suite->shootout->onConfirmReceived(m.data(), 1);
     uint8_t bSeq = suite->shootout->getLastBracketSeqId();
     for (auto& m : {b, c, d})
         suite->shootout->onCommandAckReceived(m.data(), bSeq);
@@ -1592,8 +1584,8 @@ inline void tournamentEndRetriesUntilAcked(ShootoutManagerTests* suite) {
     suite->closeRingOnJacks();
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(me.data());
-    suite->shootout->onConfirmReceived(opMac.data());
+    suite->shootout->onConfirmReceived(me.data(), 1);
+    suite->shootout->onConfirmReceived(opMac.data(), 1);
     uint8_t bSeq = suite->shootout->getLastBracketSeqId();
     suite->shootout->onCommandAckReceived(opMac.data(), bSeq);
     suite->fakeClock->advance(6000);
@@ -1691,7 +1683,7 @@ inline void shootoutLeavesStandingRoleAlone(ShootoutManagerTests* suite) {
     suite->shootout->setRingMembersForTest({me, opMac, third});
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {me, opMac, third})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(opMac.data(), {me, opMac, third}, 1);
     suite->shootout->onMatchStartReceived(opMac.data(), me.data(), opMac.data(), 0, 2, 0);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
@@ -1737,7 +1729,7 @@ inline void anAbortRetiresTheMatchTheTournamentPrimed(ShootoutManagerTests* suit
     suite->shootout->setRingMembersForTest({me, coord, third});
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {me, coord, third})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {me, coord, third}, 1);
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), coord.data(), 0, 2, 0);
     ASSERT_TRUE(matchManager.isMatchReady()) << "MATCH_START did not prime the match";
@@ -1906,76 +1898,31 @@ inline void aLocalWinDoesNotWalkBackAnAbortedTournament(ShootoutManagerTests* su
         << "a match resolving after the abort reopened the tournament";
 }
 
-// A ring that cannot field two players has nothing to draw a bracket from, and
-// allMembersConfirmed refuses a short roster — so without a deadline the
-// coordinator waits on a confirm tally that can never complete. The ring is
-// closed on the jacks throughout: a device cabled to itself is a closed ring of
-// one, and the ring-break guard must not be what ends this.
-inline void aRingTooSmallToPlayGivesUpOnTheProposal(ShootoutManagerTests* suite) {
-    uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
-
-    suite->closeRingOnJacks();
-    suite->shootout->setRingMembersForTest({me});
-    suite->shootout->onRingClosed();
-    suite->shootout->startProposal();
-    suite->shootout->confirmLocal();
-    ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "a lone confirm should not start anything on its own";
-
-    // Arms the window. heldFor is level-triggered and production samples it every
-    // tick, so a test that advances the clock before the first sample would be
-    // measuring from the wrong instant.
-    suite->shootout->sync();
-
-    // Short of the deadline it is still waiting — the roster may yet fill.
-    suite->fakeClock->advance(ShootoutManager::SHORT_ROSTER_TIMEOUT_MS - 500);
-    suite->shootout->sync();
-    EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
-        << "gave up on the proposal before the roster had stopped filling";
-
-    suite->fakeClock->advance(1000);
-    suite->shootout->sync();
-    EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a ring of one waited on a confirm tally that can never complete";
+TEST_F(ShootoutManagerTests, duplicateOrOlderRosterCannotEraseConfirmation) {
+    const std::array<uint8_t, 6> me{1}, head{6}, extra{7};
+    joinRelayedRing(head.data());
+    shootout->onRingClosedReceived(head.data(), 255, {me, head});
+    shootout->onRingClosedReceived(head.data(), 1, {me, extra, head});
+    shootout->startProposal();
+    shootout->confirmLocal();
+    shootout->onRingClosedReceived(head.data(), 1, {me, extra, head});
+    shootout->onRingClosedReceived(head.data(), 255, {me, head});
+    EXPECT_EQ(shootout->getRingMembers().size(), 3u);
+    EXPECT_TRUE(shootout->hasConfirmed(me.data()));
 }
 
-// The deadline must not punish a roster that was merely slow. Announces are still
-// in flight for the first moments after a ring closes, which is the whole reason
-// the abort is held over a window rather than fired the instant the tally reads
-// short.
-inline void aRosterThatFillsInsideTheWindowStillRuns(ShootoutManagerTests* suite) {
-    uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> other = {0x02, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
-
-    suite->closeRingOnJacks();
-    suite->shootout->setRingMembersForTest({me});
-    suite->shootout->onRingClosed();
-    suite->shootout->startProposal();
-    suite->shootout->confirmLocal();
-    suite->shootout->sync();
-
-    suite->fakeClock->advance(ShootoutManager::SHORT_ROSTER_TIMEOUT_MS - 500);
-    suite->shootout->sync();
-
-    // The second member's announce lands late, inside the window.
-    suite->shootout->setRingMembersForTest({me, other});
-    suite->fakeClock->advance(2000);
-    suite->shootout->sync();
-
-    EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a roster that filled before the deadline was still given up on";
+TEST_F(ShootoutManagerTests, restartedHeadCanProposeAfterReconnect) {
+    const std::array<uint8_t, 6> me{1}, head{6};
+    joinRelayedRing(head.data());
+    shootout->onRingClosedReceived(head.data(), 2, {me, head});
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    loseTheRing();
+    shootout->sync();
+    joinRelayedRing(head.data());
+    shootout->onRingClosedReceived(head.data(), 2, {me, head});
+    EXPECT_FALSE(shootout->shouldEnterProposal());
+    shootout->onRingClosedReceived(head.data(), 1, {me, head});
+    EXPECT_TRUE(shootout->shouldEnterProposal());
 }
 
 inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) {
@@ -1990,7 +1937,7 @@ inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) 
 
     suite->followRingHead(coord);
     suite->shootout->setRingMembersForTest({me, coord});
-    suite->shootout->onRingClosedReceived(coord.data(), {me, coord});
+    suite->shootout->onRingClosedReceived(coord.data(), 1, {me, coord});
     suite->shootout->onBracketReceived(coord.data(), {me, coord}, 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
 
@@ -2002,49 +1949,6 @@ inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) 
 
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
         << "a retransmitted bracket pulled an aborted device back into the tournament";
-}
-
-// The short-roster window is only sampled while the phase is PROPOSAL, so a
-// tournament that leaves that phase mid-window must not carry a part-aged timer
-// into the next one — DebouncedCondition is level-triggered and its timer keeps
-// running against the wall clock whether or not anyone is looking.
-inline void aStaleShortRosterWindowDoesNotAbortTheNextProposal(
-    ShootoutManagerTests* suite) {
-    uint8_t selfMac[6] = {0x01, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
-
-    suite->closeRingOnJacks();
-    suite->shootout->setRingMembersForTest({me});
-    suite->shootout->onRingClosed();
-    suite->shootout->startProposal();
-    suite->shootout->confirmLocal();
-    suite->shootout->sync();  // arms the window against a roster of one
-
-    // The proposal ends some other way before the window elapses, and enough time
-    // passes for the abandoned window to have run out unwatched.
-    suite->shootout->resetToIdle();
-    suite->fakeClock->advance(ShootoutManager::SHORT_ROSTER_TIMEOUT_MS * 2);
-
-    // A fresh proposal, still short-rostered — so the condition holds again and a
-    // stale timer would report it as having held all along.
-    suite->shootout->onRingClosed();
-    suite->shootout->startProposal();
-    suite->shootout->confirmLocal();
-    suite->shootout->sync();
-
-    EXPECT_NE(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "a window armed by the previous proposal fired on the first tick of this one";
-
-    // The fresh window still works; it just has to be waited out.
-    suite->fakeClock->advance(ShootoutManager::SHORT_ROSTER_TIMEOUT_MS + 1);
-    suite->shootout->sync();
-    EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ABORTED)
-        << "resetting the window disarmed it for good";
 }
 
 // A player still mounted in a match when TOURNAMENT_END lands resolves its own match and
@@ -2061,11 +1965,11 @@ inline void aLateResultDoesNotReopenACrownedTournament(ShootoutManagerTests* sui
             sendData(testing::_, testing::_, testing::_, testing::_))
         .WillByDefault(testing::Return(1));
 
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({me, other});
+    suite->closeRingOnJacks();
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {me, other})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onTournamentEndReceived(me.data(), me.data(), 2);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::ENDED);
 
@@ -2150,7 +2054,7 @@ inline void frameFromANonCoordinatorIsRefused(ShootoutManagerTests* suite) {
     suite->shootout->setRingMembersForTest({coord, me, other});
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {coord, me, other})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {me, other, coord}, 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     ASSERT_EQ(suite->shootout->getCurrentMatchIndex(), -1);
@@ -2192,7 +2096,7 @@ inline void admittedFrameWithBadContentIsStillAcked(ShootoutManagerTests* suite)
     suite->shootout->setRingMembersForTest({coord, me, other});
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {coord, me, other})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {me, other, coord}, 1);
 
     EXPECT_CALL(*suite->device.mockPeerComms,
@@ -2225,8 +2129,8 @@ inline void transientRingBreakDoesNotAbortATournament(ShootoutManagerTests* suit
             sendData(testing::_, testing::_, testing::_, testing::_))
         .WillByDefault(testing::Return(1));
 
-    suite->closeRingOnJacks();
     suite->shootout->setRingMembersForTest({{0x01, 0, 0, 0, 0, 0}, {0x02, 0, 0, 0, 0, 0}});
+    suite->closeRingOnJacks();
     suite->shootout->startProposal();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
     ASSERT_TRUE(suite->rdc.isInRing());
@@ -2287,7 +2191,7 @@ inline void abortIsAckedByItsRecipient(ShootoutManagerTests* suite) {
 
     suite->shootout->setRingMembersForTest({coord, me});
     suite->shootout->startProposal();
-    suite->shootout->onConfirmReceived(coord.data());
+    suite->shootout->onConfirmReceived(coord.data(), 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
 
     EXPECT_CALL(*suite->device.mockPeerComms,
@@ -2325,7 +2229,7 @@ inline void aFreshTournamentGetsAFullGraceWindow(ShootoutManagerTests* suite) {
 
     // Admitted to a tournament over the radio, with the local ring flag still
     // down — exactly the ordering a member sees.
-    suite->shootout->onRingClosedReceived(coord.data(), {coord, me});
+    suite->shootout->onRingClosedReceived(coord.data(), 1, {coord, me});
     suite->shootout->startProposal();
     ASSERT_FALSE(suite->rdc.isInRing());
     suite->shootout->sync();
@@ -2364,7 +2268,7 @@ inline void bracketFanOutIsOneFrameBeyondPeerTable(ShootoutManagerTests* suite) 
     suite->shootout->startProposal();
     destinations.clear();  // drop the claim's own RING_CLOSED frame
     for (auto& m : members)
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
 
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
     EXPECT_EQ(suite->shootout->getBracket().size(), RING_SIZE);
@@ -2390,7 +2294,7 @@ inline void bracketRetryIsOneFramePerRound(ShootoutManagerTests* suite) {
     suite->shootout->onRingClosed();
     suite->shootout->startProposal();
     for (auto& m : members)
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     ASSERT_EQ(suite->shootout->getPendingAckCount(suite->shootout->getLastBracketSeqId()), 3u);
 
     int sends = 0;
@@ -2457,7 +2361,7 @@ inline void strayRingCommandsLeaveTournamentUntouched(ShootoutManagerTests* suit
     suite->shootout->setRingMembersForTest({coord, me, other});
     suite->shootout->startProposal();
     for (auto& m : {coord, me, other})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(coord.data(), {me, other, coord}, 1);
     suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
@@ -2608,7 +2512,7 @@ inline void matchIndexAdvancesMonotonicallyAcrossRounds(ShootoutManagerTests* su
     suite->shootout->setRingMembersForTest({me, b, c, d});
     suite->shootout->startProposal();
     for (const std::array<uint8_t, 6>& m : {me, b, c, d})
-        suite->shootout->onConfirmReceived(m.data());
+        suite->shootout->onConfirmReceived(m.data(), 1);
     suite->shootout->onBracketReceived(me.data(), {me, b, c, d}, 1);
 
     suite->shootout->onMatchStartReceived(me.data(), b.data(), c.data(), 0, 2, 0);
@@ -2660,7 +2564,7 @@ inline void resultRetryIsReturnedByTournamentReset(ShootoutManagerTests* suite) 
     for (int tournament = 0; tournament < 2; ++tournament) {
         suite->shootout->startProposal();
         for (const std::array<uint8_t, 6>& m : {coord, me, other})
-            suite->shootout->onConfirmReceived(m.data());
+            suite->shootout->onConfirmReceived(m.data(), 1);
         suite->shootout->onBracketReceived(coord.data(), {coord, me, other}, 1);
         suite->shootout->onMatchStartReceived(coord.data(), me.data(), other.data(), 0, 2, 0);
         suite->shootout->finishLocalMatch(true);
@@ -2715,15 +2619,15 @@ TEST_F(ShootoutManagerTests, oversizedRingNeverPublishesPartialBracket) {
 }
 
 TEST_F(ShootoutManagerTests, overflowNotifiesUnconfirmedPeers) {
-    closeRingOnJacks();
     shootout->setRingMembersForTest(numberedRoster(64));
+    closeRingOnJacks();
     shootout->onRingClosed();
     shootout->startProposal();
     shootout->setRingMembersForTest(numberedRoster(65));
-    shootout->sync();
+    shootout->onRingClosed();
     EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
-    // ABORT is the first reliable command of this fresh proposal.
-    EXPECT_EQ(shootout->getPendingAckCount(1), 63u);
+    // The proposal took ID 1, so ABORT takes ID 2.
+    EXPECT_EQ(shootout->getPendingAckCount(2), 63u);
 }
 
 class ShootoutRecovery : public ShootoutManagerTests {

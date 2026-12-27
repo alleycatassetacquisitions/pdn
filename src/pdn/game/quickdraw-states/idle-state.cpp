@@ -103,7 +103,9 @@ void Idle::onStateDismounted(PDN* pdn) {
     pdn->getSecondaryButton()->removeButtonCallbacks();
 }
 
-bool Idle::transitionToMatchCountdown() { return matchManager->isMatchReady(); }
+bool Idle::transitionToMatchCountdown() {
+    return matchManager->isMatchReady() && !remoteDeviceCoordinator->isInRing();
+}
 
 bool Idle::transitionToSupporterReady() { return posseManager->isSupporter(); }
 

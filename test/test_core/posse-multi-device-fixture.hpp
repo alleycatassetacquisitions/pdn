@@ -547,11 +547,11 @@ protected:
             size_t payloadLen = dataLen - 2;
             switch (cmd) {
                 case ShootoutCmd::CONFIRM: {
-                    if (payloadLen < 6) break;
+                    if (payloadLen < 6 || memcmp(payload, fromMac, 6)) break;
                     const char* name = (payloadLen >= 6 + ShootoutManager::kNameLength)
                                        ? reinterpret_cast<const char*>(payload + 6)
                                        : nullptr;
-                    m->onConfirmReceived(payload, name);
+                    m->onConfirmReceived(fromMac, seqId, name);
                     break;
                 }
                 case ShootoutCmd::BRACKET:
@@ -568,7 +568,7 @@ protected:
                     if (cmd == ShootoutCmd::BRACKET) {
                         m->onBracketReceived(fromMac, macs, seqId);
                     } else {
-                        m->onRingClosedReceived(fromMac, macs);
+                        m->onRingClosedReceived(fromMac, seqId, macs);
                     }
                     break;
                 }

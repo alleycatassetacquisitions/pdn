@@ -90,7 +90,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         sentinel.headMac[i] = static_cast<uint8_t>(0xA0 + i);
     }
     sentinel.deviceType = 1;
-    sentinel.flags = HELLO_FLAG_CONFIRMED;
+    sentinel.flags = HELLO_FLAG_CUT;
 
     size_t countBeforeSentinel = decodedCount;
     std::vector<uint8_t> validFrame = encodeFramed(sentinel);
