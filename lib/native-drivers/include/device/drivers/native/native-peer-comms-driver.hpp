@@ -52,8 +52,8 @@ public:
             entry.length = pkt.data.size();
             addToHistory(entry);
 
-            auto it = handlers_.find(pkt.type);
-            if (it != handlers_.end()) {
+            auto it = packetHandlers.find(pkt.type);
+            if (it != packetHandlers.end()) {
                 it->second.callback(pkt.srcMac, pkt.data.data(),
                                     pkt.data.size(), it->second.context);
             }
@@ -122,12 +122,11 @@ public:
     }
 
     void setPacketHandler(PktType packetType, PacketCallback callback, void* ctx) override {
-        handlers_[packetType] = {callback, ctx};
+        packetHandlers[packetType] = {callback, ctx};
     }
 
-    void clearPacketHandler(PktType packetType) override {
-        handlers_.erase(packetType);
-    }
+    /** Stop dispatching received frames of this type. */
+    void clearPacketHandler(PktType packetType) override { packetHandlers.erase(packetType); }
 
     /**
      * Registers the SEND_SUCCESS/SEND_FAIL observer for a PktType; the sim
@@ -141,6 +140,12 @@ public:
     void clearSendStatusHandler(PktType packetType) override {
         sendStatusHandlers.erase(packetType);
     }
+
+    /** Whether any packet receiver is still registered. */
+    bool hasPacketHandlers() const { return !packetHandlers.empty(); }
+
+    /** Whether any send result observer is still registered. */
+    bool hasSendStatusHandlers() const { return !sendStatusHandlers.empty(); }
 
     const uint8_t* getGlobalBroadcastAddress() override {
         return NativePeerBroker::getInstance().getBroadcastAddress();
@@ -218,7 +223,7 @@ private:
         std::vector<uint8_t> data;
     };
 
-    std::map<PktType, HandlerEntry> handlers_;
+    std::map<PktType, HandlerEntry> packetHandlers;
     std::map<PktType, SendStatusEntry> sendStatusHandlers;
     std::queue<DeferredSendResult> sendResultQueue;
     std::mutex recvMutex_;

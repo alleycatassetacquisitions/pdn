@@ -4,8 +4,13 @@
 #pragma once
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
+#include <string>
 
 #include "device-mock.hpp"
+#include "device/drivers/native/native-http-client-driver.hpp"
+#include "device/drivers/native/native-light-strip-driver.hpp"
+#include "device/drivers/native/native-peer-comms-driver.hpp"
+#include "device/drivers/native/native-serial-driver.hpp"
 #include "state/state-machine.hpp"
 
 // Test app IDs - using StateId type for compatibility
@@ -182,3 +187,61 @@ public:
         device->loadAppConfig(std::move(config), launchAppId);
     }
 };
+
+// Inspect the bindings while the drivers are still alive, after the PDN releases its managers.
+class TeardownRadio : public NativePeerCommsDriver {
+public:
+    /** Count this driver at destruction so a skipped destructor fails the test. */
+    TeardownRadio(const std::string& name, int& destroyed)
+        : NativePeerCommsDriver(name)
+        , destroyed(destroyed) {}
+
+    /** Check bindings before the native driver discards them. */
+    ~TeardownRadio() override {
+        ++destroyed;
+        EXPECT_FALSE(hasPacketHandlers());
+        EXPECT_FALSE(hasSendStatusHandlers());
+    }
+
+private:
+    int& destroyed;
+};
+
+class TeardownJack : public NativeSerialDriver {
+public:
+    /** Count this driver at destruction so a skipped destructor fails the test. */
+    TeardownJack(const std::string& name, int& destroyed)
+        : NativeSerialDriver(name)
+        , destroyed(destroyed) {}
+
+    /** Check bindings before the native driver discards them. */
+    ~TeardownJack() override {
+        ++destroyed;
+        EXPECT_FALSE(hasByteCallback());
+    }
+
+private:
+    int& destroyed;
+};
+
+TEST(PdnTeardown, managersUnbindFromDriversBeforeDriversGo) {
+    int destroyed = 0;
+    TeardownRadio* radio = new TeardownRadio(PEER_COMMS_DRIVER_NAME, destroyed);
+    TeardownJack* output = new TeardownJack(SERIAL_OUT_DRIVER_NAME, destroyed);
+    TeardownJack* input = new TeardownJack(SERIAL_IN_DRIVER_NAME, destroyed);
+    DriverConfig config = {
+    {LIGHT_DRIVER_NAME, new NativeLightStripDriver(LIGHT_DRIVER_NAME)},
+    {HTTP_CLIENT_DRIVER_NAME, new NativeHttpClientDriver(HTTP_CLIENT_DRIVER_NAME)},
+    {SERIAL_OUT_DRIVER_NAME, output},
+    {SERIAL_IN_DRIVER_NAME, input},
+    {PEER_COMMS_DRIVER_NAME, radio},
+    };
+    PDN* pdn = PDN::createPDN(config);
+    pdn->begin();
+    EXPECT_TRUE(radio->hasPacketHandlers());
+    EXPECT_TRUE(radio->hasSendStatusHandlers());
+    EXPECT_TRUE(output->hasByteCallback());
+    EXPECT_TRUE(input->hasByteCallback());
+    delete pdn;
+    EXPECT_EQ(destroyed, 3);
+}
