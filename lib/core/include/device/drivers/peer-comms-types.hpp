@@ -20,10 +20,7 @@ enum class PktType : uint8_t {
     kPdnConnectionContext = 15,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFirmwareUpdate = 16,
-    // Retired roster messages. Keep their wire numbers reserved.
-    kConnectionAnnounce = 17,
-    kDisconnectReport = 18,
-    kHeadTransfer = 19,
+    // IDs 17–19 are reserved for retired roster messages.
     // The lint runs only on lines a commit adds, so this new member trips the
     // UPPER_CASE enum-constant rule its grandfathered siblings never see. It keeps
     // their kFoo spelling rather than splitting the enum across two conventions.
