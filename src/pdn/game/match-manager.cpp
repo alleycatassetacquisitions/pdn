@@ -74,7 +74,7 @@ void MatchManager::setBoostProvider(std::function<unsigned long()> provider) {
 }
 
 void MatchManager::setRemoteDeviceCoordinator(RemoteDeviceCoordinator* rdc) {
-    rdc_ = rdc;
+    remoteDeviceCoordinator = rdc;
 }
 
 void MatchManager::setShootoutManager(ShootoutManager* shootoutManager) {
@@ -486,13 +486,15 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
     LOG_I(MATCH_MANAGER_TAG, "Received command: %d", command.command);
 
     if (command.command == MatchCmd::SEND_MATCH_ID) {
-        // Gate on RDC peering — no active match exists yet, so the sender
-        // must be authenticated via the cable-established direct peer.
-        LOG_I(MATCH_MANAGER_TAG, "Received SEND_MATCH_ID command from opponent");
-        if (!rdc_ || !rdc_->isDirectPeer(command.wifiMacAddr)) {
-            LOG_W(MATCH_MANAGER_TAG, "Rejecting SEND_MATCH_ID: sender not an RDC direct peer");
+        if (!player || !remoteDeviceCoordinator || !command.wifiMacAddr) return;
+        const auto jack =
+        player->isHunter() ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
+        // A Connecting jack can still time out before the countdown finishes.
+        if (remoteDeviceCoordinator->getJackStatus(jack) != JackStatus::CONNECTED ||
+            remoteDeviceCoordinator->getPeerDeviceType(jack) != DeviceType::PDN)
             return;
-        }
+        const uint8_t* peer = remoteDeviceCoordinator->getPeerMac(jack);
+        if (!peer || memcmp(peer, command.wifiMacAddr, 6) != 0) return;
         bool shootoutActive = shootoutManager_ && shootoutManager_->active();
         if(!shootoutActive && player->isHunter() == command.isHunter) {
             // Echo the sender's matchId/MAC: activeMatchState.match is still empty.
