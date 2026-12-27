@@ -87,8 +87,8 @@ public:
         delete fakeClock;
     }
 
-    /** A HELLO frame whose source MAC starts with firstByte (rest fixed). */
-    std::vector<uint8_t> helloFrame(uint8_t firstByte) {
+    /** A HELLO frame from a `type` peer whose source MAC starts with firstByte (rest fixed). */
+    std::vector<uint8_t> helloFrame(uint8_t firstByte, DeviceType type = DeviceType::PDN) {
         HelloPayload hello{};
         hello.source[0] = firstByte;
         hello.source[1] = 0x02;
@@ -96,7 +96,7 @@ public:
         hello.source[3] = 0x04;
         hello.source[4] = 0x05;
         hello.source[5] = 0x06;
-        hello.deviceType = static_cast<uint8_t>(DeviceType::PDN);
+        hello.deviceType = static_cast<uint8_t>(type);
         return encodeFramed(hello);
     }
 
@@ -2504,7 +2504,7 @@ inline void rdcPeerUserIdLiftedFromContext(RDCHelloTests* suite) {
 inline void rdcPeerUserIdAbsentForFdnContext(RDCHelloTests* suite) {
     const uint8_t peer[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
 
-    suite->deliverHello(suite->outJack, suite->helloFrame(0xA1));
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xA1, DeviceType::FDN));
     suite->rdc.sync(&suite->device);
 
     FdnConnectionContext fdn{};
@@ -3115,6 +3115,15 @@ inline void rdcEmitHelloReadsPublishedSnapshotOnly(RDCHelloTests* suite) {
     EXPECT_EQ(0, memcmp(suite->rdc.getHeadMac(), realHead, 6));
 }
 
+inline void deliverFdnContext(RDCHelloTests* suite, const uint8_t* fromMac, int64_t utcUnixMs,
+                              uint8_t seqId) {
+    FdnConnectionContext ctx{};
+    ctx.seqId = seqId;
+    ctx.fdn.utcUnixMs = utcUnixMs;
+    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, fromMac,
+                                        reinterpret_cast<const uint8_t*>(&ctx), sizeof(ctx));
+}
+
 // A PDN connected to an FDN on a serial jack syncs its UTC wall clock from the
 // FDN's context without disturbing its monotonic millisecond clock, while
 // ignoring unsynchronized (0) timestamps and senders never cabled.
@@ -3126,40 +3135,135 @@ inline void rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(RDCHelloTests* suite
     suite->fakeClock->setTime(5000);
     suite->fakeClock->setUnixTimeMs(0);
 
-    FdnConnectionContext uncabledCtx{};
-    uncabledCtx.seqId = 1;
-    uncabledCtx.chainRole = 0;
-    uncabledCtx.fdn.utcUnixMs = SYNCED_UTC_MS;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, uncabledMac,
-                                        reinterpret_cast<const uint8_t*>(&uncabledCtx),
-                                        sizeof(uncabledCtx));
+    deliverFdnContext(suite, uncabledMac, SYNCED_UTC_MS, 1);
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0);
 
-    suite->deliverHello(suite->outJack, suite->helloFrame(0xA1));
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xA1, DeviceType::FDN));
     suite->rdc.sync(&suite->device);
 
-    FdnConnectionContext cabledCtx{};
-    cabledCtx.seqId = 2;
-    cabledCtx.chainRole = 0;
-    cabledCtx.fdn.utcUnixMs = SYNCED_UTC_MS;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, fdnMac,
-                                        reinterpret_cast<const uint8_t*>(&cabledCtx),
-                                        sizeof(cabledCtx));
+    deliverFdnContext(suite, fdnMac, SYNCED_UTC_MS, 2);
     suite->rdc.sync(&suite->device);
 
     EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
     EXPECT_EQ(suite->fakeClock->milliseconds(), 5000UL);
 
     // A 0 timestamp must not overwrite a valid clock.
-    FdnConnectionContext unsyncedCtx{};
-    unsyncedCtx.seqId = 3;
-    unsyncedCtx.chainRole = 0;
-    unsyncedCtx.fdn.utcUnixMs = 0;
-    suite->transport()->deliverIncoming(PktType::kFdnConnectionContext, fdnMac,
-                                        reinterpret_cast<const uint8_t*>(&unsyncedCtx),
-                                        sizeof(unsyncedCtx));
+    deliverFdnContext(suite, fdnMac, 0, 3);
     suite->rdc.sync(&suite->device);
 
     EXPECT_EQ(suite->fakeClock->unixMilliseconds(), SYNCED_UTC_MS);
+}
+
+// `profileHead` fills the profile's first bytes, which read as a UTC stamp if
+// the profile were taken for an FdnProfile.
+inline void deliverPdnContext(RDCHelloTests* suite, const uint8_t* fromMac,
+                              int64_t profileHead = 0) {
+    PdnConnectionContext ctx{};
+    ctx.seqId = 50;
+    memcpy(&ctx.player, &profileHead, sizeof(profileHead));
+    suite->transport()->deliverIncoming(PktType::kPdnConnectionContext, fromMac,
+                                        reinterpret_cast<const uint8_t*>(&ctx), sizeof(ctx));
+}
+
+// #473: a radio posing as an FDN under a cabled PDN's MAC, ahead of the real
+// context, either buffered or while the jack is Connecting. The cable said PDN,
+// so the jack waits for a PDN context and the clock stays unset.
+inline void rdcForgedFdnContextNeitherTypesACabledPdnNorSetsTheClock(RDCHelloTests* suite) {
+    const uint8_t pdn[6] = {0xB1, 0x02, 0x03, 0x04, 0x05, 0x06};
+    constexpr int64_t FORGED_UTC_MS = 1792359000000LL;
+    suite->fakeClock->setUnixTimeMs(0);
+
+    deliverFdnContext(suite, pdn, FORGED_UTC_MS, 1);
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB1));
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTING)
+    << "a buffered context of the wrong kind completed the jack";
+
+    deliverFdnContext(suite, pdn, FORGED_UTC_MS, 2);
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTING)
+    << "a live context of the wrong kind completed the jack";
+
+    deliverPdnContext(suite, pdn, FORGED_UTC_MS);
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
+    EXPECT_EQ(suite->rdc.getChainRole(), ChainRole::HEAD);
+
+    // A HELLO cannot retype a live link either.
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB1, DeviceType::FDN));
+    deliverFdnContext(suite, pdn, FORGED_UTC_MS, 3);
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
+    EXPECT_EQ(suite->fakeClock->unixMilliseconds(), 0)
+    << "a context not from a cabled FDN set the clock";
+}
+
+inline void rdcDifferentKindsUseSeparateBufferEntries(RDCHelloTests* suite) {
+    const uint8_t pdn[6] = {0xB1, 0x02, 0x03, 0x04, 0x05, 0x06};
+    deliverPdnContext(suite, pdn);
+    deliverFdnContext(suite, pdn, 0, 1);
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB1));
+    suite->rdc.sync(&suite->device);
+    suite->rdc.sync(&suite->device);
+
+    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTED);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
+}
+
+inline void rdcEachJackMatchesItsOwnHello(RDCHelloTests* suite) {
+    const uint8_t peer[6] = {0xB1, 0x02, 0x03, 0x04, 0x05, 0x06};
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB1));
+    suite->deliverHello(suite->inJack, suite->helloFrame(0xB1, DeviceType::FDN));
+    suite->rdc.sync(&suite->device);
+
+    deliverPdnContext(suite, peer);
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::INPUT_JACK), DeviceType::UNKNOWN);
+
+    deliverFdnContext(suite, peer, 0, 1);
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::INPUT_JACK), DeviceType::FDN);
+}
+
+inline void rdcInvalidKindDoesNotBlockTheNextHello(RDCHelloTests* suite) {
+    for (DeviceType type : {DeviceType::UNKNOWN, static_cast<DeviceType>(255)}) {
+        suite->deliverHello(suite->outJack, suite->helloFrame(0xB1, type));
+        suite->rdc.sync(&suite->device);
+        EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+                  RemoteDeviceCoordinator::HelloLinkState::IDLE);
+    }
+    const uint8_t peer[6] = {0xB1, 0x02, 0x03, 0x04, 0x05, 0x06};
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB1));
+    suite->rdc.sync(&suite->device);
+    deliverPdnContext(suite, peer);
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
+}
+
+inline void rdcNoLossReportForHalfOpenFdn(RDCHelloTests* suite) {
+    const uint8_t upstream[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    const uint8_t head[6] = {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5};
+    RosterSendCapture report;
+    captureSends(suite, PktType::kDisconnectReport, report);
+    connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
+                chainHelloFrame(upstream, head));
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xD1, DeviceType::FDN));
+    suite->rdc.sync(&suite->device);
+    ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
+
+    suite->fakeClock->advance(RemoteDeviceCoordinator::HELLO_SILENT_LINK_MS + 1);
+    suite->deliverHello(suite->inJack, chainHelloFrame(upstream, head));
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::OUTPUT_JACK),
+              RemoteDeviceCoordinator::HelloLinkState::IDLE);
+    EXPECT_EQ(report.count, 0);
 }

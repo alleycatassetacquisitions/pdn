@@ -330,36 +330,27 @@ inline void connectStateClearedHandlerStopsReceiving(RDCHelloTests* suite) {
     EXPECT_EQ(state.events.size(), 1u) << "a cleared handler still fired";
 }
 
-// The peer's kind comes from the context channel that decoded it, not the HELLO
-// deviceType byte. The two travel over different transports and can disagree, and
-// a consumer casting the profile bytes needs the kind that produced them. A swap
-// leaves the jack UNKNOWN until the new peer's own context lands.
-inline void rdcHelloPeerDeviceTypeComesFromContextChannel(RDCHelloTests* suite) {
+// The cable HELLO names the kind: the jack reports it once a context of that
+// kind lands, refuses the other kind, and reads UNKNOWN after a swap.
+inline void rdcHelloPeerDeviceTypeIsTheCablesKind(RDCHelloTests* suite) {
     const uint8_t peer[6] = {0xA1, 0x02, 0x03, 0x04, 0x05, 0x06};
-    HelloPayload lying{};
-    memcpy(lying.source, peer, 6);
-    lying.deviceType = static_cast<uint8_t>(DeviceType::FDN);
-    suite->deliverHello(suite->outJack, encodeFramed(lying));
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xA1, DeviceType::FDN));
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN)
-        << "the HELLO byte set the kind";
+    << "the HELLO alone set the kind";
 
     std::vector<uint8_t> ctx = pdnContextBytes(/*chainRole=*/4, /*userId=*/1234, /*seqId=*/9);
     suite->transport()->deliverIncoming(
         PktType::kPdnConnectionContext, peer, ctx.data(), ctx.size());
     suite->rdc.sync(&suite->device);
-    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN)
-        << "the kind did not come from the channel that decoded the context";
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN)
+    << "a PDN context typed a jack whose HELLO said FDN";
 
-    HelloPayload swapped{};
-    swapped.source[0] = 0xB1;
-    swapped.source[1] = 0x02;
-    swapped.source[2] = 0x03;
-    swapped.source[3] = 0x04;
-    swapped.source[4] = 0x05;
-    swapped.source[5] = 0x06;
-    swapped.deviceType = static_cast<uint8_t>(DeviceType::PDN);
-    suite->deliverHello(suite->outJack, encodeFramed(swapped));
+    deliverFdnContext(suite, peer, 0, 10);
+    suite->rdc.sync(&suite->device);
+    EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::FDN);
+
+    suite->deliverHello(suite->outJack, suite->helloFrame(0xB1));
     suite->rdc.sync(&suite->device);
     EXPECT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::UNKNOWN)
         << "the departed peer's kind survived the swap";
