@@ -40,7 +40,7 @@ All tournament commands SHALL share one packet type, distinguished by a leading 
 
 The reliable commands are BRACKET, MATCH_START, MATCH_RESULT, TOURNAMENT_END, and ABORT. Each carries a non-zero sequence ID drawn from a single per-device counter that skips 0. Each recipient acknowledges with an ACK frame naming that sequence ID, sent to the sender. The sender tracks acknowledgements per recipient and retransmits the frame to the recipients still outstanding, with exponential backoff starting at 100 ms for up to three retransmissions. Once the retransmissions run out, the sender abandons the remaining recipients and applies the abandonment policy.
 
-RING_CLOSED and CONFIRM carry sequence ID 0, are never acknowledged, and are rebroadcast once per second while needed.
+RING_CLOSED and CONFIRM carry the current nonzero proposal ID, are never acknowledged, and are rebroadcast once per second while needed. The ID identifies a vote; its numeric order is not evidence of freshness across a head restart.
 
 #### Scenario: Acknowledgement stops retransmission for one recipient
 - **WHEN** a reliable fan-out is outstanding to members A and B and A acknowledges its sequence ID
@@ -64,23 +64,27 @@ When ring detection reports that this device closed a ring and no tournament is 
 
 ### Requirement: Adopting a ring-closed announcement
 
-A device in phase IDLE that receives RING_CLOSED SHALL adopt the sender as coordinator and the carried roster as its ring roster, provided the roster includes this device. If this device holds its own claim and still heads the ring, it SHALL adopt only an announcement from a lower MAC address. Otherwise two claimants that each adopted the other would leave the ring with no coordinator.
+A follower SHALL treat RING_CLOSED from its cable-reported head as a hint, not as permission to replace a proposal. To obtain or restore a roster, it unicasts PROPOSAL_REQUEST to that head with a nonzero 64-bit request token. A head with a live offer replies to a member with PROPOSAL_SNAPSHOT containing the same token, its current proposal ID and the ordered roster. The token is encoded little-endian immediately after the command and sequence bytes; the request sequence byte is zero. No other shootout command changes format. All ring members must support this exchange; a follower must not fall back to an unverified announcement from an older head.
 
 #### Scenario: Member adopts the coordinator
-- **WHEN** an idle device with no claim receives RING_CLOSED from X whose roster includes it
-- **THEN** it records X as coordinator and the carried roster as its ring roster
+- **WHEN** an idle follower receives a snapshot matching its outstanding request from its current cable-reported head, naming the follower in the roster
+- **THEN** it adopts the head's current offer and consumes the request token; a delayed or duplicate reply cannot undo a later vote
 
 #### Scenario: Announcement for another ring
 - **WHEN** an idle device receives RING_CLOSED whose roster does not include it
 - **THEN** it ignores the announcement
 
-#### Scenario: Competing claimant with a higher MAC
-- **WHEN** a device that claimed and still heads the ring receives RING_CLOSED from a higher MAC address
-- **THEN** it keeps its own claim
+#### Scenario: Rejoining the same head
+- **WHEN** a follower loses the ring and later hears an announcement from the same head
+- **THEN** a fresh exchange restores the head's current offer, even if its ID is unchanged or the head restarted with a lower ID; a reply to a request made before the interruption does not restore it
 
-#### Scenario: Competing claimant with a lower MAC
-- **WHEN** a device that claimed and still heads the ring receives RING_CLOSED from a lower MAC address
-- **THEN** it adopts the sender as coordinator and the sender's roster
+#### Scenario: A delayed announcement arrives after confirmation
+- **WHEN** a follower has voted on proposal 42 and an announcement for proposal 41 arrives
+- **THEN** the announcement cannot erase the vote; if the head still offers 42, its snapshot leaves the vote intact
+
+#### Scenario: Competing claimant
+- **WHEN** a device that still heads the ring receives RING_CLOSED from another sender
+- **THEN** it keeps its own claim regardless of MAC order
 
 ### Requirement: Proposal entry
 

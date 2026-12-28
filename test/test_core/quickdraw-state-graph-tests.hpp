@@ -325,7 +325,7 @@ TEST_F(ShootoutManagerTests, recoveredUnpressedDrawEntersReplayCountdown) {
     ShootoutApp tournament(context);
     joinRelayedRing(coordinator.data());
     const std::vector<Mac> roster{self, rival, coordinator};
-    shootout->onRingClosedReceived(coordinator.data(), 1, roster);
+    offer(1, roster);
     ASSERT_TRUE(shootout->shouldEnterProposal());
     device.loadAppConfig({{StateId(MATCH_APP_ID), &match},
                           {StateId(HUB_APP_ID), &hub},

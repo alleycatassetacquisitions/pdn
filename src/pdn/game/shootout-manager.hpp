@@ -50,7 +50,7 @@ public:
 
     /**
      * Participants in the current ring: live RDC roster + self on the ring head,
-     * or the latched RING_CLOSED roster.
+     * or the roster obtained from that head's proposal snapshot.
      */
     std::vector<std::array<uint8_t, 6>> getRingMembers() const;
 
@@ -58,9 +58,12 @@ public:
     void setRingMembersForTest(const std::vector<std::array<uint8_t, 6>>& members);
 
     void onRingClosed();
-    /** Adopt a numbered roster from the current ring head. */
+    /** Ask the cable head to verify a missing or changed offer. */
     void onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
                               const std::vector<std::array<uint8_t, 6>>& members);
+    /** Handle a unicast proposal request or snapshot; payload excludes command and seqId. */
+    void onProposalFrame(ShootoutCmd cmd, const uint8_t* fromMac, uint8_t seqId,
+                         const uint8_t* payload, size_t len);
     /**
      * True while this device sits on a closed ring and no tournament is running:
      * the Idle -> ShootoutProposal transition predicate.
@@ -271,11 +274,10 @@ private:
 
     uint8_t lastBracketSeqId = 0;
     uint8_t nextShootoutSeqId;
-    std::array<uint8_t, 6> proposalHead{};
     uint8_t proposalId = 0;
-    // After link loss the old offer can restore the roster, but only a distinct
-    // offer establishes ordering again: a restarted head may count from one.
-    bool proposalOrderInterrupted = false;
+    uint64_t proposalRequestToken = 0;
+    std::array<uint8_t, 6> proposalRequestHead{};
+    const uint8_t* observeProposalHead();
 
     // Retransmits for every command family this manager sends. Owned here, not
     // shared with the coordinator's: a fan-out armed by this manager must die
@@ -287,11 +289,9 @@ private:
                             const uint8_t* packet, size_t len);
 
     void sendBracketToPeers();
-    // [cmd, seqId, count, count * 6-byte MAC] — the frame BRACKET and
-    // RING_CLOSED share.
-    std::vector<uint8_t> buildMacListPacket(
-        ShootoutCmd cmd, uint8_t seqId,
-        const std::vector<std::array<uint8_t, 6>>& macs) const;
+    std::vector<uint8_t> buildMacListPacket(ShootoutCmd cmd, uint8_t seqId,
+                                            const std::vector<std::array<uint8_t, 6>>& macs,
+                                            uint64_t requestToken = 0) const;
 
     // Author of the current bracket; all-zero while no bracket is held.
     std::array<uint8_t, 6> coordinatorMac{};

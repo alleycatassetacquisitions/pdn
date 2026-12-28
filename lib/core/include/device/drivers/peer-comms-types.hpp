@@ -117,15 +117,16 @@ enum class ShootoutCmd : uint8_t {
     MATCH_RESULT = 3,
     TOURNAMENT_END = 4,
     ABORT = 5,
-    // Coordinator -> members on ring closure. Carries the ring roster because
-    // only the head's RDC serves one; every other member gets its copy here.
+    // Broadcast hint. Only a solicited unicast snapshot installs the offer.
     RING_CLOSED = 6,
+    PROPOSAL_REQUEST = 7,   // [cmd, 0, little-endian uint64 request token]
+    PROPOSAL_SNAPSHOT = 8,  // [cmd, proposal ID, echoed token, count, MACs...]
 };
 
 struct ShootoutPacket
 {
     ShootoutCmd cmd;
-    uint8_t seqId;  // proposal ID for RING_CLOSED and CONFIRM, delivery ID otherwise
+    uint8_t seqId;  // proposal ID, delivery ID, or zero for a proposal request
     uint8_t     payload[];
 } __attribute__((packed));
 

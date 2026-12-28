@@ -6,6 +6,7 @@
 #include <vector>
 #include <gmock/gmock.h>
 #include "device-mock.hpp"
+#include "shootout-proposal-radio.hpp"
 #include "utility-tests.hpp"
 #include "rdc-hello-tests.hpp"
 #include "device/remote-device-coordinator.hpp"
@@ -148,6 +149,10 @@ public:
     }
 
     using Mac = std::array<uint8_t, 6>;
+    /** Delivers the head's announcement and its reply to the follower's request. */
+    void offer(uint8_t id, const proposal_radio::Roster& roster) {
+        proposal_radio::deliver(*shootout, *device.mockPeerComms, id, roster);
+    }
     const Mac self{1}, coordinator{2}, rival{3};
     MockStorage drawStorage;
     MatchManager drawTiming{nullptr};
@@ -349,7 +354,7 @@ inline void ringClosedBroadcastPromotesOnlyItsOwnMembers(ShootoutManagerTests* s
     EXPECT_FALSE(suite->shootout->shouldEnterProposal());
     EXPECT_TRUE(suite->shootout->getRingMembers().empty());
 
-    suite->shootout->onRingClosedReceived(coord.data(), 1, {me, other, coord});
+    suite->offer(1, {me, other, coord});
     EXPECT_TRUE(suite->shootout->shouldEnterProposal());
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 3u);
 
@@ -376,7 +381,7 @@ inline void openRingRefusesProposalDespiteLatchedRoster(ShootoutManagerTests* su
         .WillByDefault(testing::Return(selfMac));
 
     suite->joinRelayedRing(coord.data());
-    suite->shootout->onRingClosedReceived(coord.data(), 1, {me, other, coord});
+    suite->offer(1, {me, other, coord});
     ASSERT_TRUE(suite->shootout->shouldEnterProposal());
     ASSERT_EQ(suite->shootout->getRingMembers().size(), 3u)
         << "the roster never arrived; nothing below would be testing anything";
@@ -456,12 +461,13 @@ inline void onlyTheRingHeadDrawsTheBracket(ShootoutManagerTests* suite) {
     ON_CALL(*suite->device.mockPeerComms, sendData(testing::_, testing::_, testing::_, testing::_))
         .WillByDefault(testing::Return(1));
 
-    suite->shootout->setRingMembersForTest({me, peer});
-    suite->shootout->onRingClosed();
+    suite->followRingHead(peer);
+    suite->offer(1, {me, peer});
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
     suite->shootout->onConfirmReceived(peer.data(), 1);
 
+    ASSERT_EQ(suite->shootout->getConfirmedCount(), 2u);
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
     EXPECT_TRUE(suite->shootout->getBracket().empty())
         << "a device that does not head the ring drew a bracket";
@@ -546,13 +552,13 @@ inline void deviceWaitingOnABracketStillCountsConfirms(ShootoutManagerTests* sui
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
-    suite->shootout->onRingClosedReceived(head.data(), 1, {me, head});
+    suite->offer(1, {me, head});
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
     suite->shootout->onConfirmReceived(head.data(), 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
 
-    suite->shootout->onRingClosedReceived(head.data(), 2, {me, late, head});
+    suite->offer(2, {me, late, head});
     suite->shootout->onConfirmReceived(late.data(), 2);
 
     EXPECT_TRUE(suite->shootout->hasConfirmed(late.data()))
@@ -566,7 +572,7 @@ inline void memberKeepsConfirmingUntilItHoldsABracket(ShootoutManagerTests* suit
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
-    suite->shootout->onRingClosedReceived(head.data(), 1, {me, head});
+    suite->offer(1, {me, head});
     suite->shootout->startProposal();
     suite->shootout->confirmLocal();
     suite->shootout->onConfirmReceived(head.data(), 1);
@@ -590,7 +596,7 @@ inline void memberTakesItsHeadsRosterDuringTheProposal(ShootoutManagerTests* sui
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(head);
-    suite->shootout->onRingClosedReceived(head.data(), 1, {me, head});
+    suite->offer(1, {me, head});
     suite->shootout->startProposal();
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
 
@@ -598,7 +604,7 @@ inline void memberTakesItsHeadsRosterDuringTheProposal(ShootoutManagerTests* sui
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 2u)
     << "a member took its roster from a device that is not its head";
 
-    suite->shootout->onRingClosedReceived(head.data(), 2, {me, other, head});
+    suite->offer(2, {me, other, head});
     EXPECT_EQ(suite->shootout->getRingMembers().size(), 3u)
         << "a member kept a roster its head's rebroadcast replaces";
 }
@@ -1719,53 +1725,114 @@ inline void aLocalWinDoesNotWalkBackAnAbortedTournament(ShootoutManagerTests* su
 }
 
 TEST_F(ShootoutManagerTests, duplicateOrOlderRosterCannotEraseConfirmation) {
-    const std::array<uint8_t, 6> me{1}, head{6}, extra{7};
-    joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 255, {me, head});
-    shootout->onRingClosedReceived(head.data(), 1, {me, extra, head});
+    const proposal_radio::Roster previous{self, coordinator}, current{self, rival, coordinator};
+    followRingHead(coordinator);
+    offer(255, previous);
     shootout->startProposal();
     shootout->confirmLocal();
-    shootout->onRingClosedReceived(head.data(), 1, {me, extra, head});
-    shootout->onRingClosedReceived(head.data(), 255, {me, head});
-    EXPECT_EQ(shootout->getRingMembers().size(), 3u);
-    EXPECT_TRUE(shootout->hasConfirmed(me.data()));
+    ASSERT_TRUE(shootout->hasConfirmed(self.data()));
+
+    // A live offer changes on the same cable, with no reconnect or debounce.
+    offer(1, current);
+    ASSERT_EQ(shootout->getRingMembers(), current);
+    ASSERT_FALSE(shootout->hasConfirmed(self.data()));
+    shootout->confirmLocal();
+    shootout->onRingClosedReceived(coordinator.data(), 1, current);
+    shootout->onRingClosedReceived(coordinator.data(), 255, previous);
+    EXPECT_EQ(shootout->getRingMembers(), current);
+    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
 }
 
 TEST_F(ShootoutManagerTests, restartedHeadCanProposeAfterReconnect) {
-    const std::array<uint8_t, 6> me{1}, head{6};
-    joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 2, {me, head});
-    ASSERT_TRUE(shootout->shouldEnterProposal());
+    const proposal_radio::Roster previous{self, rival, coordinator}, current{self, coordinator};
+    joinRelayedRing(coordinator.data());
+    offer(42, previous);
+    const uint64_t interrupted =
+    proposal_radio::announce(*shootout, *device.mockPeerComms, 43, current);
+    ASSERT_NE(interrupted, 0u);
     loseTheRing();
     shootout->sync();
-    joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 2, {me, head});
-    ASSERT_TRUE(shootout->shouldEnterProposal());
-    shootout->startProposal();
-    shootout->confirmLocal();
-    ASSERT_TRUE(shootout->hasConfirmed(me.data()));
+    joinRelayedRing(coordinator.data());
 
-    shootout->onRingClosedReceived(head.data(), 1, {me, head});
-    ASSERT_FALSE(shootout->hasConfirmed(me.data()));
+    // A queued broadcast from before the reboot arrives first.
+    const uint64_t fresh = proposal_radio::announce(*shootout, *device.mockPeerComms, 42, previous);
+    ASSERT_NE(fresh, 0u);
+    ASSERT_NE(fresh, interrupted);
+    proposal_radio::reply(*shootout, coordinator, 42,
+                          proposal_radio::snapshot(interrupted, previous));
+    ASSERT_FALSE(shootout->shouldEnterProposal());
+    proposal_radio::reply(*shootout, coordinator, 1, proposal_radio::snapshot(fresh, current));
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    ASSERT_EQ(shootout->getRingMembers(), current);
+    shootout->startProposal();
     EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommand, _, _))
-    .WillOnce(testing::Invoke([](const uint8_t*, PktType, const uint8_t* data, size_t size) {
+    .WillOnce([](const uint8_t*, PktType, const uint8_t* data, size_t size) {
         EXPECT_GE(size, 2u);
         if (size >= 2) {
             EXPECT_EQ(data[0], static_cast<uint8_t>(ShootoutCmd::CONFIRM));
             EXPECT_EQ(data[1], 1);
         }
         return 1;
-    }));
+    });
     shootout->confirmLocal();
-    shootout->onRingClosedReceived(head.data(), 255, {me, head});
-    EXPECT_TRUE(shootout->hasConfirmed(me.data()));
+    testing::Mock::VerifyAndClearExpectations(device.mockPeerComms);
+
+    shootout->onRingClosedReceived(coordinator.data(), 42, previous);
+    proposal_radio::reply(*shootout, coordinator, 42, proposal_radio::snapshot(fresh, previous));
+    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
+    EXPECT_EQ(shootout->getRingMembers(), current);
+}
+
+TEST_F(ShootoutManagerTests, invalidSnapshotDoesNotSpendRequestAndTokenIsSingleUse) {
+    const proposal_radio::Roster roster{self, coordinator}, other{self, rival, coordinator};
+    followRingHead(coordinator);
+    const uint64_t token = proposal_radio::announce(*shootout, *device.mockPeerComms, 42, roster);
+    ASSERT_NE(token, 0u);
+    const std::vector<uint8_t> valid = proposal_radio::snapshot(token, roster);
+    proposal_radio::reply(*shootout, rival, 42, proposal_radio::snapshot(token, {self, rival}));
+    proposal_radio::reply(*shootout, coordinator, 42, proposal_radio::snapshot(token ^ 1, roster));
+    proposal_radio::reply(*shootout, coordinator, 0, valid);
+    proposal_radio::reply(*shootout, coordinator, 42,
+                          proposal_radio::snapshot(token, {rival, coordinator}));
+    proposal_radio::reply(*shootout, coordinator, 42,
+                          proposal_radio::snapshot(token, {coordinator, self}));
+    proposal_radio::reply(*shootout, coordinator, 42, {valid.begin(), valid.end() - 1});
+    std::vector<uint8_t> oversized = valid;
+    oversized.push_back(0);
+    proposal_radio::reply(*shootout, coordinator, 42, oversized);
+    ASSERT_FALSE(shootout->shouldEnterProposal());
+    proposal_radio::reply(*shootout, coordinator, 42, valid);
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    shootout->startProposal();
+    shootout->confirmLocal();
+    proposal_radio::reply(*shootout, coordinator, 43, proposal_radio::snapshot(token, other));
+    EXPECT_EQ(shootout->getRingMembers(), roster);
+    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
+}
+
+TEST_F(ShootoutManagerTests, returningToAnEarlierHeadDoesNotReviveAnOutstandingRequest) {
+    const proposal_radio::Roster roster{self, coordinator};
+    followRingHead(coordinator);
+    const uint64_t token = proposal_radio::announce(*shootout, *device.mockPeerComms, 42, roster);
+    ASSERT_NE(token, 0u);
+    memberRdc.headMac = rival;
+    shootout->sync();
+    memberRdc.headMac = coordinator;
+    proposal_radio::reply(*shootout, coordinator, 42, proposal_radio::snapshot(token, roster));
+    ASSERT_FALSE(shootout->shouldEnterProposal());
+
+    const uint64_t pending = proposal_radio::announce(*shootout, *device.mockPeerComms, 42, roster);
+    ASSERT_NE(pending, 0u);
+    shootout->resetToIdle();
+    proposal_radio::reply(*shootout, coordinator, 42, proposal_radio::snapshot(pending, roster));
+    EXPECT_FALSE(shootout->shouldEnterProposal());
 }
 
 TEST_F(ShootoutManagerTests, idleFollowerCanConfirmRepeatedProposalAfterRejoin) {
     const uint8_t proposalId = 42;
     const std::vector<Mac> roster{self, coordinator};
     joinRelayedRing(coordinator.data());
-    shootout->onRingClosedReceived(coordinator.data(), proposalId, roster);
+    offer(proposalId, roster);
     ASSERT_TRUE(shootout->shouldEnterProposal());
     ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::IDLE);
 
@@ -1782,9 +1849,13 @@ TEST_F(ShootoutManagerTests, idleFollowerCanConfirmRepeatedProposalAfterRejoin) 
     ASSERT_NE(rdc.getHeadMac(), nullptr);
     ASSERT_EQ(memcmp(rdc.getHeadMac(), coordinator.data(), coordinator.size()), 0);
     ASSERT_FALSE(shootout->shouldEnterProposal());
-    shootout->onRingClosedReceived(coordinator.data(), proposalId, roster);
-    ASSERT_TRUE(shootout->shouldEnterProposal())
-    << "the head's current announcement must restore the lost proposal";
+    const uint64_t token =
+    proposal_radio::announce(*shootout, *device.mockPeerComms, proposalId, roster);
+    ASSERT_NE(token, 0u);
+    ASSERT_FALSE(shootout->shouldEnterProposal());
+    proposal_radio::reply(*shootout, coordinator, proposalId,
+                          proposal_radio::snapshot(token, roster));
+    ASSERT_TRUE(shootout->shouldEnterProposal());
     ASSERT_EQ(shootout->getRingMembers(), roster);
     shootout->startProposal();
     EXPECT_CALL(*device.mockPeerComms,
@@ -1798,8 +1869,17 @@ TEST_F(ShootoutManagerTests, idleFollowerCanConfirmRepeatedProposalAfterRejoin) 
     shootout->confirmLocal();
     ASSERT_TRUE(shootout->hasConfirmed(self.data()));
 
-    // With the roster live again, the same announcement is now just a retry.
+    testing::Mock::VerifyAndClearExpectations(device.mockPeerComms);
     shootout->onRingClosedReceived(coordinator.data(), proposalId, roster);
+    // A delayed offer can prompt a fresh exchange, but the head still serves 42.
+    const proposal_radio::Roster previous{self, rival, coordinator};
+    const uint64_t retry = proposal_radio::announce(*shootout, *device.mockPeerComms, 41, previous);
+    ASSERT_NE(retry, 0u);
+    EXPECT_EQ(shootout->getRingMembers(), roster);
+    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
+    proposal_radio::reply(*shootout, coordinator, proposalId,
+                          proposal_radio::snapshot(retry, roster));
+    EXPECT_EQ(shootout->getRingMembers(), roster);
     EXPECT_TRUE(shootout->hasConfirmed(self.data()));
 }
 
@@ -1814,8 +1894,7 @@ inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) 
         .WillByDefault(testing::Return(1));
 
     suite->followRingHead(coord);
-    suite->shootout->setRingMembersForTest({me, coord});
-    suite->shootout->onRingClosedReceived(coord.data(), 1, {me, coord});
+    suite->offer(1, {me, coord});
     suite->shootout->onBracketReceived(coord.data(), {me, coord}, 1);
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
 
@@ -2036,19 +2115,9 @@ inline void abortIsAckedByItsRecipient(ShootoutManagerTests* suite) {
 // The phase test belongs inside the debounced condition, not around it. A device
 // idling off a ring holds the break true from boot, so a guard that debounced the
 // bare break and gated only the abort would arrive at its first tournament with
-// the window already spent — and a member joins by radio, on the coordinator's
-// RING_CLOSED, which can reach it before its own relay flag settles. Whatever
-// grace that member got would be whatever was left of a window it never started.
+// the window already spent. Even if the ring opens before the new proposal's
+// first tick, that tournament still gets its full grace window.
 inline void aFreshTournamentGetsAFullGraceWindow(ShootoutManagerTests* suite) {
-    uint8_t selfMac[6] = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> me = {0x02, 0, 0, 0, 0, 0};
-    std::array<uint8_t, 6> coord = {0x01, 0, 0, 0, 0, 0};
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(testing::Return(selfMac));
-    ON_CALL(*suite->device.mockPeerComms,
-            sendData(testing::_, testing::_, testing::_, testing::_))
-        .WillByDefault(testing::Return(1));
-
     // Idle, off any ring, for far longer than the window.
     ASSERT_FALSE(suite->rdc.isInRing());
     for (int i = 0; i < 10; ++i) {
@@ -2057,14 +2126,64 @@ inline void aFreshTournamentGetsAFullGraceWindow(ShootoutManagerTests* suite) {
     }
     ASSERT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::IDLE);
 
-    // Admitted to a tournament over the radio, with the local ring flag still
-    // down — exactly the ordering a member sees.
-    suite->shootout->onRingClosedReceived(coord.data(), 1, {coord, me});
+    suite->joinRelayedRing(suite->coordinator.data());
+    suite->offer(1, {suite->self, suite->coordinator});
+    ASSERT_TRUE(suite->shootout->shouldEnterProposal());
     suite->shootout->startProposal();
+    suite->loseTheRing();
     ASSERT_FALSE(suite->rdc.isInRing());
     suite->shootout->sync();
     EXPECT_EQ(suite->shootout->getPhase(), ShootoutManager::Phase::PROPOSAL)
         << "a tournament died on a window that expired before it existed";
+}
+
+TEST_F(ShootoutManagerTests, headServesOnlyItsLiveOfferToEveryMemberOfAFullRing) {
+    proposal_radio::Roster roster;
+    for (uint8_t i = 2; i <= MAX_CHAIN_MEMBERS; ++i)
+        roster.push_back(Mac{i});
+    roster.push_back(self);
+    headRingServing(roster);
+
+    const std::vector<uint8_t> request{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
+    std::vector<Mac> recipients;
+    uint8_t proposalId = 0;
+    const std::vector<uint8_t> expected = proposal_radio::snapshot(0xefcdab8967452301ULL, roster);
+    ON_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommand, _, _))
+    .WillByDefault([&](const uint8_t* dest, PktType, const uint8_t* data, size_t size) {
+        if (size >= 2 && data[0] == static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) {
+            proposalId = data[1];
+        } else if (size >= 2 && data[0] == static_cast<uint8_t>(ShootoutCmd::PROPOSAL_SNAPSHOT)) {
+            Mac recipient;
+            memcpy(recipient.data(), dest, recipient.size());
+            recipients.push_back(recipient);
+            EXPECT_EQ(data[1], proposalId);
+            EXPECT_EQ(std::vector<uint8_t>(data + 2, data + size), expected);
+        }
+        return 1;
+    });
+    const auto ask = [&](const Mac& member, uint8_t seq, const std::vector<uint8_t>& payload) {
+        shootout->onProposalFrame(ShootoutCmd::PROPOSAL_REQUEST, member.data(), seq, payload.data(),
+                                  payload.size());
+    };
+    ask(roster.front(), 0, request);
+    EXPECT_TRUE(recipients.empty());
+    shootout->onRingClosed();
+    ASSERT_NE(proposalId, 0);
+    ask(roster.front(), 1, request);
+    ask(roster.front(), 0, std::vector<uint8_t>(7, 1));
+    ask(roster.front(), 0, std::vector<uint8_t>(9, 1));
+    ask(roster.front(), 0, std::vector<uint8_t>(8, 0));
+    ask(Mac{0xff}, 0, request);
+    EXPECT_TRUE(recipients.empty());
+    for (size_t i = 0; i + 1 < roster.size(); ++i)
+        ask(roster[i], 0, request);
+    EXPECT_EQ(recipients, (proposal_radio::Roster{roster.begin(), roster.end() - 1}));
+
+    shootout->startProposal();
+    shootout->abortTournament();
+    const size_t before = recipients.size();
+    ask(roster.front(), 0, request);
+    EXPECT_EQ(recipients.size(), before);
 }
 
 // The ESP-NOW peer table holds 20 entries, so a unicast fan-out cannot address a
