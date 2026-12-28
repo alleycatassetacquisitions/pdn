@@ -1208,6 +1208,40 @@ TEST_F(IdleStateTests, doesNotTransitionWhenDisconnected) {
     idleDoesNotTransitionWhenDisconnected(this);
 }
 
+TEST_F(IdleStateTests, directDuelStartsWithoutWaitingForRingEvidence) {
+    auto& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    idleState->onStateLoop(&device);
+    EXPECT_TRUE(matchManager->getCurrentMatch().has_value());
+}
+
+TEST_F(IdleStateTests, ringClosesAfterOpponentContextBeforeDuelStarts) {
+    auto& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::INPUT_JACK, true);
+    const uint8_t opponent[] = {1, 2, 3, 4, 5, 6};
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, opponent);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    ASSERT_TRUE(posseManager->canInitiateMatch());
+
+    // The closing cable delivers the opponent profile before the head returns.
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    fakeClock->advance(80);
+    rdc.ringHeadMac = {2, 3, 4, 5, 6, 7};
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+
+    // Once the ring opens, a stable supported duel must still start.
+    rdc.ringHeadMac = {};
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    fakeClock->advance(1000);
+    idleState->onStateLoop(&device);
+    EXPECT_TRUE(matchManager->getCurrentMatch().has_value());
+}
+
 TEST_F(IdleStateTests, stateClearsOnDismount) {
     idleStateClearsOnDismount(this);
 }

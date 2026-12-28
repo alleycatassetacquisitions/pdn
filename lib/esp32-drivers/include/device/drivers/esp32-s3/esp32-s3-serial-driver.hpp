@@ -72,6 +72,12 @@ public:
             LOG_E(logTag, "uart_param_config failed");
             return -1;
         }
+        // A default FIFO batch can span more than the 100 ms HELLO watchdog
+        // when the UART misses the idle gap between frames.
+        if (uart_set_rx_full_threshold(uartPort, 8) != ESP_OK) {
+            LOG_E(logTag, "uart_set_rx_full_threshold failed");
+            return -1;
+        }
         if (uart_set_pin(uartPort, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) !=
             ESP_OK) {
             LOG_E(logTag, "uart_set_pin failed");
