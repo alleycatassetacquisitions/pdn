@@ -73,14 +73,16 @@ void MatchState::onStateLoop(PDN* pdn) {
         return;
     }
 
-    if (shootoutManager && shootoutManager->active()) {
-        // The tournament owns ring-break recovery; a single jack sample cannot end this draw.
-        if (!matchTimer.expired()) return;
-        shootoutManager->finishLocalMatch();
-        transitionToShootoutSpectatorState = true;
-    } else {
-        transitionToIdleState = matchTimer.expired() || !isConnected();
+    if (!matchTimer.expired() && isConnected()) return;
+
+    bool shootoutTimeout = matchTimer.expired() && shootoutManager && shootoutManager->active();
+    if (!shootoutTimeout) {
+        transitionToIdleState = true;
+        return;
     }
+
+    shootoutManager->finishLocalMatch();
+    transitionToShootoutSpectatorState = true;
 }
 
 bool MatchState::transitionToIdle() const { return transitionToIdleState; }

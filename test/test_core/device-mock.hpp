@@ -188,7 +188,6 @@ public:
 
 class MockPeerComms : public PeerCommsInterface {
 public:
-    uint64_t lastProposalRequest = 0;
     MOCK_METHOD(int, sendData, (const uint8_t*, PktType, const uint8_t*, const size_t), (override));
     MOCK_METHOD(void, setPacketHandler, (PktType, PacketCallback, void*), (override));
     MOCK_METHOD(void, clearPacketHandler, (PktType), (override));

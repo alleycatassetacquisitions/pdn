@@ -208,7 +208,7 @@ bool decodeMacList(const uint8_t* payload, size_t payloadLen,
 
 void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen) {
     if (!shootoutManager || dataLen < 2) return;
-    if (data[0] > static_cast<uint8_t>(ShootoutCmd::PROPOSAL_SNAPSHOT)) return;
+    if (data[0] > static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) return;
     ShootoutCmd cmd = static_cast<ShootoutCmd>(data[0]);
     uint8_t seqId = data[1];
     const uint8_t* payload = data + 2;
@@ -234,10 +234,6 @@ void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t*
             shootoutManager->onRingClosedReceived(fromMac, seqId, members);
             break;
         }
-        case ShootoutCmd::PROPOSAL_REQUEST:
-        case ShootoutCmd::PROPOSAL_SNAPSHOT:
-            shootoutManager->onProposalFrame(cmd, fromMac, seqId, payload, payloadLen);
-            break;
         case ShootoutCmd::MATCH_START:
             shootoutManager->onMatchStartFrame(fromMac, payload, payloadLen, seqId);
             break;

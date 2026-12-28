@@ -15,7 +15,6 @@
 //   fixture therefore wires device i's OUTPUT into device (i-1)'s INPUT, which
 //   puts the challenger at device 0.
 
-#include <algorithm>
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 #include <memory>
@@ -244,21 +243,15 @@ public:
         }
         ASSERT_LT(headIndex, nodes.size()) << "closeRing() left no node latched";
         ringHeadIndex = headIndex;
+        std::vector<std::array<uint8_t, 6>> roster;
+        for (auto& n : nodes) {
+            std::array<uint8_t, 6> mac;
+            memcpy(mac.data(), n->mac, 6);
+            roster.push_back(mac);
+        }
+        nodes[headIndex]->shootout->setRingMembersForTest(roster);
         nodes[headIndex]->shootout->onRingClosed();
         deliverAllPackets();
-        // A follower can learn its cable head after the first announcement.
-        // Keep the jacks alive while the head retries, as on hardware.
-        for (unsigned long elapsed = 0; elapsed <= ShootoutManager::kConfirmRebroadcastMs;
-             elapsed += RemoteDeviceCoordinator::HELLO_CADENCE_MS) {
-            if (std::all_of(nodes.begin(), nodes.end(),
-                            [](const decltype(nodes)::value_type& node) {
-                                return node->shootout->shouldEnterProposal();
-                            }))
-                break;
-            advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
-            syncAll();
-            deliverAllPackets();
-        }
         for (auto& n : nodes) {
             if (n->shootout->shouldEnterProposal()) n->shootout->startProposal();
         }
@@ -311,6 +304,19 @@ public:
         settleLinks();
         syncAll();
         deliverAllPackets();
+        seedRingRoster();
+    }
+
+    /** Give every node the same fixture roster for shootout tests. */
+    void seedRingRoster() {
+        std::vector<std::array<uint8_t, 6>> members;
+        for (auto& n : nodes) {
+            std::array<uint8_t, 6> mac;
+            memcpy(mac.data(), n->mac, 6);
+            members.push_back(mac);
+        }
+        for (auto& n : nodes)
+            n->shootout->setRingMembersForTest(members);
     }
 
     // Pump all captured outgoing packets into the intended recipient's handlers
@@ -554,10 +560,6 @@ protected:
             const uint8_t* payload = data + 2;
             size_t payloadLen = dataLen - 2;
             switch (cmd) {
-                case ShootoutCmd::PROPOSAL_REQUEST:
-                case ShootoutCmd::PROPOSAL_SNAPSHOT:
-                    m->onProposalFrame(cmd, fromMac, seqId, payload, payloadLen);
-                    break;
                 case ShootoutCmd::CONFIRM: {
                     if (payloadLen < 6 || memcmp(payload, fromMac, 6)) break;
                     const char* name = (payloadLen >= 6 + ShootoutManager::kNameLength)
@@ -616,59 +618,6 @@ protected:
 // ============================================================================
 // Tests exercising the multi-device fixture.
 // ============================================================================
-
-TEST_F(PosseMultiDeviceFixture, proposalRecoversFromLostRequestsAndDelayedResponses) {
-    spawnDevices(3);
-    setAllHunters();
-    connectLinearHunterChain();
-    closeRing();
-    claimRing();
-    ShootoutManager& head = *node(ringHeadIndex).shootout;
-    const size_t followerIndex = (ringHeadIndex + 1) % nodeCount();
-    ShootoutManager& follower = *node(followerIndex).shootout;
-    ASSERT_EQ(follower.getPhase(), ShootoutManager::Phase::PROPOSAL);
-    follower.resetToIdle();
-    ASSERT_FALSE(follower.shouldEnterProposal());
-
-    PendingPacket delayed;
-    // Lose the first request, then the first response. The next response is
-    // slow enough for another announcement/request exchange to overtake it.
-    for (int round = 0; round < 4; ++round) {
-        advanceClock(ShootoutManager::kConfirmRebroadcastMs + 1);
-        head.sync();
-        bool sawRequest = false;
-        bool sawResponse = false;
-        while (!pending.empty()) {
-            PendingPacket p = std::move(pending.front());
-            pending.pop();
-            if (p.type == PktType::kShootoutCommand && !p.data.empty()) {
-                const ShootoutCmd cmd = static_cast<ShootoutCmd>(p.data[0]);
-                if (p.fromIndex == followerIndex && cmd == ShootoutCmd::PROPOSAL_REQUEST) {
-                    sawRequest = true;
-                    ASSERT_EQ(indexOfMac(p.toMac.data()), ringHeadIndex);
-                    if (round == 0) continue;
-                }
-                if (cmd == ShootoutCmd::PROPOSAL_SNAPSHOT &&
-                    indexOfMac(p.toMac.data()) == followerIndex) {
-                    sawResponse = true;
-                    if (round == 2) delayed = std::move(p);
-                    continue;
-                }
-            }
-            dispatch(p);
-        }
-        ASSERT_TRUE(sawRequest) << round;
-        ASSERT_EQ(sawResponse, round != 0);
-        ASSERT_FALSE(follower.shouldEnterProposal());
-    }
-    dispatch(delayed);
-    ASSERT_TRUE(follower.shouldEnterProposal());
-    EXPECT_EQ(follower.getRingMembers(), head.getRingMembers());
-    follower.startProposal();
-    follower.confirmLocal();
-    deliverAllPackets();
-    EXPECT_TRUE(head.hasConfirmed(node(followerIndex).mac));
-}
 
 // H-H-H linear chain: device 0 is challenger (OUTPUT tail), devices 1 and 2 are
 // supporters whose challengerMac caches device 0's MAC after the role-announce
