@@ -2113,8 +2113,12 @@ TEST_F(ShootoutManagerTests, bracketAckClearsPendingForThatPeer) { bracketAckCle
 TEST_F(ShootoutManagerTests, bracketRetriesThreeTimesThenAborts) { bracketRetriesThreeTimesThenAborts(this); }
 TEST_F(ShootoutManagerTests, matchStartWaitsOutTheBracketRevealWindow) { matchStartWaitsOutTheBracketRevealWindow(this); }
 TEST_F(ShootoutManagerTests, nonCoordinatorReceivingMatchStartIdentifiesRole) { nonCoordinatorReceivingMatchStartIdentifiesRole(this); }
-TEST_F(ShootoutManagerTests, winnerBroadcastsMatchResultAndAdvancesLocally) { winnerBroadcastsMatchResultAndAdvancesLocally(this); }
-TEST_F(ShootoutManagerTests, matchResultReceivedAdvancesLocalBracket) { matchResultReceivedAdvancesLocalBracket(this); }
+TEST_F(ShootoutManagerTests, pairedPlayerSubmitsBothTimesAndWaits) {
+    pairedPlayerSubmitsBothTimesAndWaits(this);
+}
+TEST_F(ShootoutManagerTests, onlyCoordinatorSnapshotsEliminateFollowers) {
+    onlyCoordinatorSnapshotsEliminateFollowers(this);
+}
 TEST_F(ShootoutManagerTests, resultBeforeTheFirstMatchStartsIsIgnored) {
     resultBeforeTheFirstMatchStartsIsIgnored(this);
 }
@@ -2142,7 +2146,9 @@ TEST_F(ShootoutManagerTests, anAbortSurvivesTheAbortedScreenExit) { anAbortSurvi
 TEST_F(ShootoutManagerTests, theEndingOutlivesAReProposal) { theEndingOutlivesAReProposal(this); }
 TEST_F(ShootoutManagerTests, aBracketDoesNotReopenAnEndedTournament) { aBracketDoesNotReopenAnEndedTournament(this); }
 TEST_F(ShootoutManagerTests, aLocalWinDoesNotWalkBackAnAbortedTournament) { aLocalWinDoesNotWalkBackAnAbortedTournament(this); }
-TEST_F(ShootoutManagerTests, tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody) { tournamentWithNoSurvivorsAbortsInsteadOfNamingNobody(this); }
+TEST_F(ShootoutManagerTests, conflictingReportsCannotEliminateBothPlayers) {
+    conflictingReportsCannotEliminateBothPlayers(this);
+}
 TEST_F(ShootoutManagerTests, frameFromANonCoordinatorIsRefused) { frameFromANonCoordinatorIsRefused(this); }
 TEST_F(ShootoutManagerTests, admittedFrameWithBadContentIsStillAcked) { admittedFrameWithBadContentIsStillAcked(this); }
 TEST_F(ShootoutManagerTests, settledRingBreakAbortsALiveTournament) { settledRingBreakAbortsALiveTournament(this); }

@@ -81,10 +81,8 @@ void MatchState::onStateLoop(PDN* pdn) {
         return;
     }
 
-    // MAC ordering determines which player forfeits on timeout.
-    transitionToShootoutEliminatedState = matchManager->isLocalHunter();
-    transitionToShootoutSpectatorState = !transitionToShootoutEliminatedState;
-    shootoutManager->finishLocalMatch(transitionToShootoutSpectatorState);
+    shootoutManager->finishLocalMatch();
+    transitionToShootoutSpectatorState = true;
 }
 
 bool MatchState::transitionToIdle() const { return transitionToIdleState; }
@@ -107,10 +105,6 @@ bool MatchState::transitionToShootoutSpectator() const {
     return transitionToShootoutSpectatorState;
 }
 
-bool MatchState::transitionToShootoutEliminated() const {
-    return transitionToShootoutEliminatedState;
-}
-
 void MatchState::onStateDismounted(PDN* pdn) {
     // Input goes on every exit. No successor inherits these callbacks — each
     // registers what it wants on mount, or wants none.
@@ -126,7 +120,6 @@ void MatchState::onStateDismounted(PDN* pdn) {
     transitionToIdleState = false;
     transitionToMatchPushedState = false;
     transitionToShootoutSpectatorState = false;
-    transitionToShootoutEliminatedState = false;
 }
 
 // The standing role, not the match's draw slot: which jack must be cabled is a

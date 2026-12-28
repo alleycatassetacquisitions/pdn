@@ -186,6 +186,15 @@ bool MatchManager::matchResultsAreIn() {
 
 void MatchManager::setNeverPressed() { activeMatchState.gracePeriodExpiredNoResult = true; }
 
+std::array<int32_t, 2> MatchManager::shootoutTimes() const {
+    int32_t local = getHasPressedButton() ? getEffectiveDrawTime(isLocalHunter()) : INT32_MAX;
+    int32_t opponent = INT32_MIN;
+    if (getHasReceivedDrawResult())
+        opponent =
+        activeMatchState.opponentNeverPressed ? INT32_MAX : getEffectiveDrawTime(!isLocalHunter());
+    return {local, opponent};
+}
+
 bool MatchManager::didWin() {
     if (!activeMatchState.match) {
         return false;

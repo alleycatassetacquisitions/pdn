@@ -176,11 +176,10 @@ A device receiving BRACKET SHALL ignore it unless the bracket includes this devi
 
 ### Requirement: Match scheduling
 
-The coordinator SHALL start the first match only after every bracket recipient has acknowledged or been abandoned and the 5-second bracket reveal has elapsed. Matches pair the current round in order: entries 0 and 1, then 2 and 3, and so on. With an odd count, the last entry has a bye and carries into the next round. If a late elimination invalidates a pending pairing, the coordinator skips it without consuming a match index. Any surviving partner receives a bye. When a round is exhausted:
+The coordinator SHALL start the first match only after every bracket recipient has acknowledged or been abandoned and the 5-second bracket reveal has elapsed. Matches pair the current round in order: entries 0 and 1, then 2 and 3, and so on. With an odd count, the last entry has a bye and carries into the next round. When a round is exhausted:
 
 - One survivor: the coordinator ends the tournament with that survivor as winner.
 - Two or more: the survivors become the next round.
-- No survivors: the coordinator aborts.
 
 To start a match, the coordinator SHALL enter MATCH_IN_PROGRESS and send MATCH_START, carrying both paired players and a monotonic tournament-wide match index (`0, 1, 2, ...` across all rounds that never resets at round boundaries), reliably to the bracket. Each MATCH_START SHALL append eight bytes after the match index. Bit i (least significant bit first within each byte, lowest byte first) names eliminated entry i in the original bracket. The complete command is 23 bytes. If the coordinator is one of the paired players, it primes its own match locally, since it does not receive its own broadcast.
 
@@ -192,15 +191,11 @@ To start a match, the coordinator SHALL enter MATCH_IN_PROGRESS and send MATCH_S
 - **WHEN** the bracket is [A, B, C] and A beats B
 - **THEN** the next round is [A, C]
 
-#### Scenario: Both paired players reported a win
-- **WHEN** a round ends with every entry eliminated
-- **THEN** the coordinator aborts the tournament
-
 ### Requirement: Match participation
 
 A device receiving MATCH_START SHALL apply it only if the sender is its coordinator, the device is not the coordinator, and it is not in a terminal phase. It SHALL acknowledge any MATCH_START that passes those checks, then ignore the frame if a paired player is outside its bracket, if the frame is a duplicate, if the two players are identical, if either paired player is eliminated in the snapshot, if a bit outside the bracket is set, or if the match index is not newer. Otherwise it SHALL replace its local eliminations with the snapshot, record the pairing and enter MATCH_IN_PROGRESS. Frames of the wrong length SHALL be dropped before acknowledgment.
 
-Within a match, the paired player with the lower MAC address SHALL be the hunter and the other the bounty. This role belongs to the match only and SHALL NOT change the player's standing hunter/bounty role. Both paired players SHALL derive the same match ID from the match index ("SHT-" followed by the index zero-padded to 32 digits), so no ID exchange is needed. A shootout match SHALL NOT write lifetime player statistics.
+Within a match, the paired player with the lower MAC address SHALL be the hunter and the other the bounty. This role belongs to the match only and SHALL NOT change the player's standing hunter/bounty role. Both paired players SHALL derive the same match ID from the match index ("SHT-" followed by the index zero-padded to 32 digits), so no ID exchange is needed. A shootout match SHALL NOT persist lifetime player statistics. Session counters follow the post-match rules in quickdraw-match.
 
 #### Scenario: Spectator
 - **WHEN** a member not named in MATCH_START applies it
@@ -216,25 +211,28 @@ Within a match, the paired player with the lower MAC address SHALL be the hunter
 
 ### Requirement: Match resolution
 
-A device SHALL ignore a local outcome belonging to a superseded draw. A local forfeit SHALL NOT restart the same draw while awaiting the winner’s report. The paired player who wins a match SHALL report it exactly once by sending MATCH_RESULT (winner, loser, match index) reliably to the bracket, and SHALL apply the result locally. If the match timer expires without a press, the match's hunter forfeits and its bounty reports the win.
+The coordinator SHALL score the active pair. Each player submits its own effective draw time and, if known, its opponent’s effective draw time. The coordinator uses its own observations locally. Other participants send MATCH_RESULT reliably to the coordinator. All devices in the ring must run the same firmware. Each participant is trusted to relay its opponent’s time accurately.
 
-A device receiving MATCH_RESULT SHALL ignore it unless the sender is in its bracket and the tournament has entered match play (`MATCH_IN_PROGRESS`, `BETWEEN_MATCHES`, or a terminal phase, ignoring stray frames before the first match starts). It SHALL acknowledge it, and apply it only if the winner and loser are both in its bracket and the loser is not already eliminated. Applying a result eliminates the loser and moves the device to BETWEEN_MATCHES, but only if the result's monotonic match index names the device's current match. Future results are ignored. The coordinator still records late eliminations without ending its current match. Followers acknowledge but ignore results for any other match index. A device in a terminal phase SHALL preserve the final standings when late results arrive.
+The 11-byte command contains the command byte, delivery sequence, match index and two little-endian signed 32-bit millisecond values in sender-first order. INT32_MAX means the player did not press. INT32_MIN is allowed only for an unavailable opponent observation. A device SHALL discard an incorrectly sized frame before acknowledgment. The coordinator SHALL acknowledge well-sized reports from bracket members, but accept times only for the current index from one of its two players. It SHALL reject times below the maximum possible negative boost except for the missing opponent marker.
 
-#### Scenario: Match timeout
-- **WHEN** the match timer expires in a shootout match with neither paired player pressing
-- **THEN** the bounty reports the win and the hunter is eliminated
+The first valid observation fills each empty slot. On the next coordinator update the lower time wins. When neither pressed, the Hunter slot forfeits. Only the coordinator eliminates a player. Other devices wait for a newer MATCH_START snapshot or TOURNAMENT_END. A newer start or terminal outcome supersedes the old draw, including during the post-press wait.
 
-#### Scenario: Duplicate result
-- **WHEN** a device receives MATCH_RESULT whose loser is already eliminated
-- **THEN** it acknowledges and changes nothing
+#### Scenario: One report reaches the coordinator
+- **WHEN** either participant supplies both times, or two partial submissions together supply both times
+- **THEN** the coordinator scores the pair without waiting for another report
 
-#### Scenario: Late result for an earlier match
-- **WHEN** a device in match 3 receives a first-time MATCH_RESULT for match 2
-- **THEN** a follower acknowledges the copy and keeps the match 3 snapshot. The coordinator records the elimination without ending match 3.
+#### Scenario: Exact tie or missing time
+- **WHEN** both pressed with equal effective times, or a time is still missing after 20 seconds from MATCH_START
+- **THEN** the coordinator SHALL replay only that pair once with a new match index and unchanged eliminations
+- **AND** a second unresolved attempt SHALL abort the tournament
+
+#### Scenario: Duplicate or delayed submission
+- **WHEN** a report contradicts a filled slot or arrives for a superseded draw
+- **THEN** it cannot overwrite the slot, change the current pairing or reopen final standings
 
 #### Scenario: Missed start and result
-- **WHEN** a follower misses both the previous match start and its result and receives a newer valid MATCH_START
-- **THEN** its eliminations match the coordinator’s snapshot even if local reports disagreed
+- **WHEN** a follower misses an earlier match and receives a valid newer MATCH_START
+- **THEN** its eliminations match the coordinator’s snapshot
 
 ### Requirement: Abandonment policy
 
@@ -242,7 +240,7 @@ An abandoned recipient SHALL end the tournament only when its silence blocks the
 
 - BRACKET abandoned to a bracket member who is not eliminated: abort.
 - MATCH_START abandoned to one of the paired players that frame names: abort.
-- MATCH_RESULT abandoned to the coordinator: re-send that result once per match, because the coordinator advances only on receiving a result.
+- MATCH_RESULT abandoned to the coordinator: retry the same submission for one additional delivery window only while that attempt is current.
 - Any other abandonment: log it and continue.
 
 #### Scenario: Spectator misses a match start
@@ -254,12 +252,12 @@ An abandoned recipient SHALL end the tournament only when its silence blocks the
 - **THEN** the coordinator aborts the tournament
 
 #### Scenario: Coordinator missed a result
-- **WHEN** a winner's MATCH_RESULT for match 2 is abandoned to the coordinator for the first time
-- **THEN** the winner re-sends that result, and does not re-send it again if the retry is also abandoned
+- **WHEN** a participant’s MATCH_RESULT for match 2 is abandoned to the coordinator for the first time
+- **THEN** the sender retries if match 2 is still active and stops after that window
 
 ### Requirement: Tournament end
 
-On declaring a winner, the coordinator SHALL enter ENDED and send TOURNAMENT_END carrying the winner reliably to its confirmed set, which includes eliminated players. A device receiving TOURNAMENT_END SHALL apply it only if the sender is its coordinator. It SHALL acknowledge it, and enter ENDED with that winner if the winner is in its bracket. In ENDED, the winner is the only surviving bracket member, even if the final match result was missed. The ENDED screen SHALL remain until the device is no longer on a ring. The device then passes through sleep and clears all tournament state.
+On declaring a winner, the coordinator SHALL enter ENDED and send TOURNAMENT_END carrying the winner reliably to its confirmed set, which includes eliminated players. A device receiving TOURNAMENT_END SHALL apply it only if the sender is its coordinator. It SHALL acknowledge it, and enter ENDED with that winner if the winner is in its bracket and the tournament is not already terminal. In ENDED, the winner is the only surviving bracket member, even if the final match result was missed. The ENDED screen SHALL remain until the device is no longer on a ring. The device then passes through sleep and clears all tournament state.
 
 #### Scenario: Final arrives during bracket reveal
 - **WHEN** a follower misses every start and receives the tournament winner while revealing the bracket
