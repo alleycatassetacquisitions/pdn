@@ -222,7 +222,6 @@ void ShootoutManager::resetToIdle() {
     LOG_W(TAG, "resetToIdle from phase=%d", static_cast<int>(phase));
     resetTournamentState();
     ringMembers.clear();
-    proposalOrderInterrupted = false;
     ringClosedRebroadcastTimer.invalidate();
 }
 
@@ -280,7 +279,6 @@ void ShootoutManager::onRingClosed() {
     ringMembers.swap(members);
     proposalId = nextSeqId();
     proposalHead = ringMembers.back();
-    proposalOrderInterrupted = false;
     confirmedSet.clear();
     sendRingClosed();
 }
@@ -301,13 +299,10 @@ void ShootoutManager::onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
     // A broadcast reaches every ring in radio range; the roster is what says
     // whether this closure is ours.
     if (!id || !containsMac(members, selfMac)) return;
-    const bool sameHead = !memcmp(fromMac, proposalHead.data(), 6);
-    if (sameHead && id == proposalId) {
-        if (!proposalOrderInterrupted || !ringMembers.empty()) return;
-    } else {
+    if (proposalId && !memcmp(fromMac, proposalHead.data(), 6)) {
+        // Ignore retries of the last offer while the cable session is continuous.
         const int distance = (id + 255 - proposalId) % 255;
-        if (sameHead && !proposalOrderInterrupted && !ringMembers.empty() && distance > 127) return;
-        proposalOrderInterrupted = false;
+        if (!distance || (!ringMembers.empty() && distance > 127)) return;
     }
     memcpy(proposalHead.data(), fromMac, 6);
     proposalId = id;
@@ -552,7 +547,7 @@ void ShootoutManager::sync() {
 
     if (phase == Phase::IDLE && !ringHead()) {
         ringMembers.clear();
-        proposalOrderInterrupted = true;
+        proposalId = 0;
     }
     if (phase == Phase::PROPOSAL && !ringMembers.empty() && ringHead()) {
         if (headsRing() && rdc->ringRosterReady() && ringClosedRebroadcastTimer.expired()) {

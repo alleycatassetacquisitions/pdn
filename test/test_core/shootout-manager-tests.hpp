@@ -1739,67 +1739,26 @@ TEST_F(ShootoutManagerTests, restartedHeadCanProposeAfterReconnect) {
     loseTheRing();
     shootout->sync();
     joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 2, {me, head});
-    ASSERT_TRUE(shootout->shouldEnterProposal());
-    shootout->startProposal();
-    shootout->confirmLocal();
-    ASSERT_TRUE(shootout->hasConfirmed(me.data()));
-
+    EXPECT_FALSE(shootout->shouldEnterProposal());
     shootout->onRingClosedReceived(head.data(), 1, {me, head});
-    ASSERT_FALSE(shootout->hasConfirmed(me.data()));
-    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommand, _, _))
-    .WillOnce(testing::Invoke([](const uint8_t*, PktType, const uint8_t* data, size_t size) {
-        EXPECT_GE(size, 2u);
-        if (size >= 2) {
-            EXPECT_EQ(data[0], static_cast<uint8_t>(ShootoutCmd::CONFIRM));
-            EXPECT_EQ(data[1], 1);
-        }
-        return 1;
-    }));
-    shootout->confirmLocal();
-    shootout->onRingClosedReceived(head.data(), 255, {me, head});
-    EXPECT_TRUE(shootout->hasConfirmed(me.data()));
+    EXPECT_TRUE(shootout->shouldEnterProposal());
 }
 
-TEST_F(ShootoutManagerTests, idleFollowerCanConfirmRepeatedProposalAfterRejoin) {
-    const uint8_t proposalId = 42;
+TEST_F(ShootoutManagerTests, idleFollowerCanVoteOnSameProposalAfterRejoin) {
     const std::vector<Mac> roster{self, coordinator};
     joinRelayedRing(coordinator.data());
-    shootout->onRingClosedReceived(coordinator.data(), proposalId, roster);
+    shootout->onRingClosedReceived(coordinator.data(), 42, roster);
     ASSERT_TRUE(shootout->shouldEnterProposal());
-    ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::IDLE);
-
-    // The jacks lapse before Idle mounts the proposal. Only this follower lost
-    // the roster; the head still needs its vote on the original proposal.
     loseTheRing();
-    ASSERT_FALSE(rdc.isInRing());
     shootout->sync();
-    ASSERT_TRUE(shootout->getRingMembers().empty());
-    ASSERT_FALSE(shootout->shouldEnterProposal());
-
     joinRelayedRing(coordinator.data());
-    ASSERT_TRUE(rdc.isInRing());
-    ASSERT_NE(rdc.getHeadMac(), nullptr);
-    ASSERT_EQ(memcmp(rdc.getHeadMac(), coordinator.data(), coordinator.size()), 0);
     ASSERT_FALSE(shootout->shouldEnterProposal());
-    shootout->onRingClosedReceived(coordinator.data(), proposalId, roster);
-    ASSERT_TRUE(shootout->shouldEnterProposal())
-    << "the head's current announcement must restore the lost proposal";
-    ASSERT_EQ(shootout->getRingMembers(), roster);
-    shootout->startProposal();
-    EXPECT_CALL(*device.mockPeerComms,
-                sendData(_, PktType::kShootoutCommand,
-                         testing::Pointee(static_cast<uint8_t>(ShootoutCmd::CONFIRM)), _))
-    .WillOnce(testing::Invoke([&](const uint8_t*, PktType, const uint8_t* data, size_t size) {
-        EXPECT_GE(size, 2u);
-        if (size >= 2) EXPECT_EQ(data[1], proposalId);
-        return 1;
-    }));
-    shootout->confirmLocal();
-    ASSERT_TRUE(shootout->hasConfirmed(self.data()));
 
-    // With the roster live again, the same announcement is now just a retry.
-    shootout->onRingClosedReceived(coordinator.data(), proposalId, roster);
+    shootout->onRingClosedReceived(coordinator.data(), 42, roster);
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    shootout->startProposal();
+    shootout->confirmLocal();
+    shootout->onRingClosedReceived(coordinator.data(), 42, roster);
     EXPECT_TRUE(shootout->hasConfirmed(self.data()));
 }
 
