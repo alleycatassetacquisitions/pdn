@@ -300,8 +300,7 @@ void ShootoutManager::onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
     // whether this closure is ours.
     if (!id || !containsMac(members, selfMac)) return;
     if (proposalId && !memcmp(fromMac, proposalHead.data(), 6)) {
-        // Only a live roster establishes ordering. A rebooted head can restart
-        // at a smaller ID after a disconnect. Always reject the last duplicate.
+        // Ignore retries of the last offer while the cable session is continuous.
         const int distance = (id + 255 - proposalId) % 255;
         if (!distance || (!ringMembers.empty() && distance > 127)) return;
     }
@@ -546,7 +545,10 @@ void ShootoutManager::sync() {
         abortTournament();
     }
 
-    if (phase == Phase::IDLE && !ringHead()) ringMembers.clear();
+    if (phase == Phase::IDLE && !ringHead()) {
+        ringMembers.clear();
+        proposalId = 0;
+    }
     if (phase == Phase::PROPOSAL && !ringMembers.empty() && ringHead()) {
         if (headsRing() && rdc->ringRosterReady() && ringClosedRebroadcastTimer.expired()) {
             sendRingClosed();

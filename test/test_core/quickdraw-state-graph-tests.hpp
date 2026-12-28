@@ -10,6 +10,7 @@
 #include "apps/pdn-app-ids.hpp"
 #include "apps/player-fetch/player-fetch.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
+#include "shootout-manager-tests.hpp"
 #include "game/quickdraw-apps.hpp"
 #include "game/quickdraw-states.hpp"
 #include "state/state.hpp"
@@ -305,4 +306,66 @@ inline void registrationHandsOffFromWelcomeMessage() {
     // registration app, which is the coupling the two apps do not otherwise have.
     EXPECT_LT(edge->getEntryStateId().id, 0);
     EXPECT_EQ(apps.hub->getStateMap()[0]->getStateId(), AWAKEN_SEQUENCE);
+}
+
+TEST_F(ShootoutManagerTests, recoveredUnpressedDrawEntersReplayCountdown) {
+    MockDisplay* display = device.mockDisplay;
+    ON_CALL(*display, invalidateScreen()).WillByDefault(testing::Return(display));
+    ON_CALL(*display, drawImage(testing::_)).WillByDefault(testing::Return(display));
+    ON_CALL(*display, drawText(testing::_, testing::_, testing::_))
+    .WillByDefault(testing::Return(display));
+    ON_CALL(*display, setGlyphMode(testing::_)).WillByDefault(testing::Return(display));
+
+    attachTiming();
+    drawTiming.setShootoutManager(shootout);
+    PosseManager posse(&player, device.wirelessManager, &rdc);
+    GameContext context{&player, &drawTiming, &rdc, &posse, shootout};
+    MatchApp match(context);
+    HubApp hub(context);
+    ShootoutApp tournament(context);
+    joinRelayedRing(coordinator.data());
+    const std::vector<Mac> roster{self, rival, coordinator};
+    shootout->onRingClosedReceived(coordinator.data(), 1, roster);
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    device.loadAppConfig({{StateId(MATCH_APP_ID), &match},
+                          {StateId(HUB_APP_ID), &hub},
+                          {StateId(SHOOTOUT_APP_ID), &tournament}},
+                         StateId(SHOOTOUT_APP_ID));
+    device.setTickCallback([this]() { shootout->sync(); });
+    const auto state = [this]() { return device.getActiveApp()->getCurrentState()->getStateId(); };
+    shootout->onBracketReceived(coordinator.data(), roster, 2);
+    device.loop();
+    ASSERT_EQ(state(), SHOOTOUT_BRACKET_REVEAL);
+    shootout->onMatchStartReceived(coordinator.data(), self.data(), rival.data(), 0, 3, 0);
+    device.loop();
+    ASSERT_EQ(state(), MATCH_COUNTDOWN);
+    for (int step = 0; step < 3; ++step) {
+        fakeClock->advance(2001);
+        device.loop();
+    }
+    ASSERT_EQ(state(), MATCH);
+    ASSERT_FALSE(drawTiming.getHasPressedButton());
+    ASSERT_FALSE(drawTiming.getHasReceivedDrawResult());
+
+    loseTheRing();
+    ASSERT_FALSE(rdc.isInRing());
+    ASSERT_NE(rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
+    device.loop();
+    EXPECT_NE(state(), IDLE) << "one disconnected tick abandoned a live shootout draw";
+    fakeClock->advance(100);
+    joinRelayedRing(coordinator.data());
+    ASSERT_TRUE(rdc.isInRing());
+    device.loop();
+    // Let the original draw expire without a result from either player.
+    fakeClock->advance(4100);
+    device.loop();
+    ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
+
+    shootout->onMatchStartReceived(coordinator.data(), self.data(), rival.data(), 1, 4, 0);
+    ASSERT_EQ(shootout->getCurrentMatchIndex(), 1);
+    ASSERT_TRUE(shootout->shouldPlay());
+    device.loop();
+    EXPECT_EQ(state(), MATCH_COUNTDOWN)
+    << "the follower accepted the same-pair replay but did not return to the draw";
+    EXPECT_TRUE(shootout->currentDrawMounted()) << "countdown needs the replay's timing record";
 }

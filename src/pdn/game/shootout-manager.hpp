@@ -271,8 +271,6 @@ private:
 
     uint8_t lastBracketSeqId = 0;
     uint8_t nextShootoutSeqId;
-    // Retain the previous head and number across a disconnect. An empty
-    // ringMembers means the previous offer can no longer be accepted.
     std::array<uint8_t, 6> proposalHead{};
     uint8_t proposalId = 0;
 
