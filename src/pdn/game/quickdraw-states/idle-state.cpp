@@ -71,16 +71,19 @@ void Idle::onStateLoop(PDN* pdn) {
 
     ShootoutManager* shMgr = matchManager->getShootoutManager();
     bool shootoutActive = shMgr && shMgr->active();
-    if (!shootoutActive && isConnected()) {
-        if (posseManager->canInitiateMatch()) {
-            if (!matchInitialized) {
-                const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
-                if (peerMac != nullptr) {
-                    matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
-                    matchInitialized = true;
-                    matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
-                }
-            }
+    // The opponent profile can arrive before the last cable's HELLO has
+    // propagated around a ring. A lone pair has no upstream path to wait for.
+    const bool candidate = !shootoutActive && isConnected() && posseManager->canInitiateMatch();
+    const bool upstream = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) !=
+                          JackStatus::DISCONNECTED;
+    const bool settled =
+    openChain.heldFor(candidate && upstream, RemoteDeviceCoordinator::RING_EVIDENCE_TIMEOUT_MS);
+    if (candidate && (!upstream || settled) && !matchInitialized) {
+        const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
+        if (peerMac != nullptr) {
+            matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
+            matchInitialized = true;
+            matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
         }
     }
 
@@ -96,6 +99,7 @@ void Idle::onStateDismounted(PDN* pdn) {
         matchManager->clearCurrentMatch();
     }
     statsIndex = 0;
+    openChain.reset();
     matchInitializationTimer.invalidate();
     matchInitialized = false;
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
@@ -103,7 +107,9 @@ void Idle::onStateDismounted(PDN* pdn) {
     pdn->getSecondaryButton()->removeButtonCallbacks();
 }
 
-bool Idle::transitionToMatchCountdown() { return matchManager->isMatchReady(); }
+bool Idle::transitionToMatchCountdown() {
+    return matchManager->isMatchReady() && !remoteDeviceCoordinator->isInRing();
+}
 
 bool Idle::transitionToSupporterReady() { return posseManager->isSupporter(); }
 

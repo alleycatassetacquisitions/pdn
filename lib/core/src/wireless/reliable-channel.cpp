@@ -11,6 +11,7 @@
 namespace {
 constexpr const char* RELIABLE_CHANNEL_TAG = "ReliableChannel";
 constexpr size_t MAX_RX_SENDERS = 32;
+}
 
 uint8_t seedInitialSeqId() {
 #ifdef NATIVE_BUILD
@@ -19,7 +20,6 @@ uint8_t seedInitialSeqId() {
     const uint32_t raw = esp_random();
 #endif
     return static_cast<uint8_t>(1 + (raw % 255));
-}
 }
 
 ReliableChannelBase::ReliableChannelBase(WirelessManager* wirelessManager, Resender* resender,

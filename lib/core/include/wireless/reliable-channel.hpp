@@ -11,6 +11,9 @@
 #include "device/drivers/peer-comms-types.hpp"
 #include "wireless/resender.hpp"
 
+/** Start a nonzero sequence at a fresh point after a device restart. */
+uint8_t seedInitialSeqId();
+
 // A ReliableChannel is a typed, reliable pipe for exactly one PktType: game
 // code sends a packed payload struct and receives decoded structs back, and
 // the channel supplies everything reliability needs underneath — seqId
@@ -136,11 +139,8 @@ public:
 
     /**
      * Reliable send: allocates a fresh nonzero seqId, writes it into `p`, hands
-     * the payload to the Resender for retry-until-ack, and returns the id. By
-     * reference rather than by value so a 770-byte HeadTransferPayload is not
-     * copied onto this frame on the way past; the id lands in the caller's struct
-     * as a consequence, which costs nothing because every caller passes a local
-     * it built for this send.
+     * the payload to the Resender for retry-until-ack, and returns the id. The caller
+     * passes a local by reference to avoid copying the payload.
      */
     uint8_t sendReliable(const uint8_t* mac, P& p) {
         p.seqId = nextSeqId();

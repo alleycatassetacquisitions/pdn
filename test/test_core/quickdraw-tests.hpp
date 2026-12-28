@@ -55,10 +55,10 @@ inline std::array<uint8_t, 6> mountShootoutMatchWithBountySlot(
 
     device.fakeRemoteDeviceCoordinator.ringHeadMac = coordinator;
     shootout.setMatchManager(matchManager);
-    shootout.setRingMembersForTest({me, coordinator, spectator});
+    shootout.onRingClosedReceived(coordinator.data(), 1, {me, spectator, coordinator});
     shootout.startProposal();
     for (const std::array<uint8_t, 6>& m : {me, coordinator, spectator}) {
-        shootout.onConfirmReceived(m.data());
+        shootout.onConfirmReceived(m.data(), 1);
     }
     shootout.onBracketReceived(coordinator.data(), {me, coordinator, spectator}, 1);
     shootout.onMatchStartReceived(coordinator.data(), me.data(), coordinator.data(), 0, 2, 0);

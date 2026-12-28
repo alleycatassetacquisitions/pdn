@@ -93,61 +93,6 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
             });
     }
 
-    // Head-roster channels. Abandons are no-ops: an unreachable head means
-    // the member simply stays unconfirmed (or the roster edit is lost) until the
-    // chain state changes and re-triggers the send — the accepted residual of the
-    // no-ack design.
-    connectionAnnounceChannel = transport->channel<ConnectionAnnouncePayload>(
-        PktType::kConnectionAnnounce);
-    if (connectionAnnounceChannel != nullptr) {
-        connectionAnnounceChannel->onReceive(
-            [this](const uint8_t* fromMac, const ConnectionAnnouncePayload& announce) {
-                onConnectionAnnounce(fromMac, announce);
-            });
-        // SEND_SUCCESS on the announce IS its delivery signal: only then
-        // may the HELLO confirmed bit rise. A head change mid-flight makes an
-        // older announce's delivery stale — the re-announce to the current head
-        // is what gates confirmed — so the seqId must match the latest announce
-        // sent AND the destination must still be the head currently held.
-        // confirmed therefore means "the head's radio took it", not "the head
-        // admitted me": a roster at MAX_CHAIN_MEMBERS drops the announce after
-        // the ack.
-        connectionAnnounceChannel->setOnDelivered([this](uint8_t seqId, const uint8_t* toMac) {
-            if (seqId != pendingAnnounceSeqId) return;
-            if (MacToUInt64(chainHeadMac.data()) == 0 ||
-                memcmp(chainHeadMac.data(), toMac, 6) != 0) {
-                return;
-            }
-            chainHeadConfirmed = true;
-            publishHelloState();
-        });
-    }
-    // KEEP_DISTINCT: each report is a distinct event, not current state. A
-    // demoted device routinely forwards two children's reports to the same head
-    // in one tick; per-target supersede would erase the first one's retry slot.
-    disconnectReportChannel = transport->channel<DisconnectReportPayload>(
-        PktType::kDisconnectReport, {}, Resender::SendMode::KEEP_DISTINCT);
-    if (disconnectReportChannel != nullptr) {
-        disconnectReportChannel->onReceive(
-            [this](const uint8_t* fromMac, const DisconnectReportPayload& report) {
-                onDisconnectReport(fromMac, report);
-            });
-        // Only the newest report is tracked for the head-change re-send; an
-        // older report's late delivery must not clear the newer pending one.
-        disconnectReportChannel->setOnDelivered([this](uint8_t seqId, const uint8_t*) {
-            if (seqId != pendingReportSeqId) return;
-            clearPendingReport();
-        });
-    }
-    headTransferChannel = transport->channel<HeadTransferPayload>(
-        PktType::kHeadTransfer);
-    if (headTransferChannel != nullptr) {
-        headTransferChannel->onReceive(
-            [this](const uint8_t* fromMac, const HeadTransferPayload& transfer) {
-                onHeadTransfer(fromMac, transfer);
-            });
-    }
-
     // Last: the jacks start carrying HELLO only once every channel a link event
     // can reach is claimed.
     enableHelloConnectivity();
@@ -267,11 +212,6 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
         context.jack = jack;
         context.nowMs = [] { return RemoteDeviceCoordinator::nowMs(); };
         context.onContextRequest = [this](SerialIdentifier j) {
-            // Ahead of this attempt's context send, which the peer needs to reach
-            // Connected and re-announce.
-            if (j == SerialIdentifier::OUTPUT_JACK) {
-                retractReportFor(helloByJack[jackIndex(j)].machine->peer().data());
-            }
             initiateContextExchange(j);
         };
         context.onJackChange = [this](SerialIdentifier j, bool connected) {
@@ -279,7 +219,14 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
             // head becomes adoptable, and the game layer must see the resulting
             // chain state on the connect it is told about — so adopt first.
             if (connected) {
-                if (j == SerialIdentifier::INPUT_JACK) adoptUpstreamHead();
+                if (j == SerialIdentifier::INPUT_JACK) {
+                    adoptUpstreamHead();
+                    if (ringLatched) rosterChanged();
+                }
+                if (j == SerialIdentifier::OUTPUT_JACK && isChainLink(j)) {
+                    downstream = {helloByJack[jackIndex(j)].machine->peer()};
+                    rosterChanged();
+                }
                 publishHelloState();
             }
             // Copied before the call: a handler that reacts by dismounting its own
@@ -303,12 +250,7 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
                 const bool wasFdn =
                 helloByJack[jackIndex(j)].machine->peerType() == DeviceType::FDN;
                 releaseHelloPeer(j, mac.data());
-                // Downstream (OUTPUT) departures are this device's to report: it
-                // is the only node that sees that HELLO go silent. An FDN was
-                // never a chain member, so its departure is nobody's news.
-                if (j == SerialIdentifier::OUTPUT_JACK && !wasFdn) {
-                    reportDownstreamLoss(mac.data());
-                }
+                if (j == SerialIdentifier::OUTPUT_JACK && !wasFdn) trim(0);
             }
             onLinkLost(jack);
             // This is where a link death is reported: Idle is mounted, so the jack
@@ -338,16 +280,14 @@ void RemoteDeviceCoordinator::emitHello() {
     memcpy(hello.source, selfMac.data(), 6);
     hello.deviceType = static_cast<uint8_t>(selfDeviceType);
     const uint64_t snapshot = publishedHelloState.load();
-    const uint64_t mac48 = snapshot & HEAD_MAC_MASK;
-    if (mac48 != 0) unpackMac(mac48, hello.headMac);
-    if ((snapshot & CONFIRMED_BIT) != 0) hello.flags |= HELLO_FLAG_CONFIRMED;
-    if ((snapshot & RING_CLOSED_BIT) != 0) hello.flags |= HELLO_FLAG_RING_CLOSED;
-
-    const std::array<uint8_t, HELLO_FRAME_LEN> frame = encodeHelloFrame(hello);
     for (SerialIdentifier jack : HELLO_JACKS) {
         HWSerialWrapper* hw = jackWrapper(jack);
         if (hw == nullptr) continue;
-        for (uint8_t b : frame)
+        const uint64_t state =
+        jack == SerialIdentifier::INPUT_JACK ? reverseHello.load() : snapshot;
+        unpackMac(state, hello.headMac);
+        hello.flags = static_cast<uint8_t>(state >> 48);
+        for (uint8_t b : encodeHelloFrame(hello))
             hw->print(static_cast<char>(b));
     }
 }
@@ -368,10 +308,27 @@ void RemoteDeviceCoordinator::onHelloReceived(SerialIdentifier jack, const Hello
     JackHelloLink& link = helloByJack[jackIndex(jack)];
     if (link.machine) link.machine->onHelloReceived(hello);
 
-    // INPUT-only so the head's MAC cascades downstream, and on a PDN only: an FDN
-    // that took its PDN's head would announce itself into that head's roster.
-    if (jack == SerialIdentifier::INPUT_JACK && selfDeviceType == DeviceType::PDN) {
+    if (selfDeviceType != DeviceType::PDN || type != DeviceType::PDN) return;
+    if (jack == SerialIdentifier::INPUT_JACK) {
         applyUpstreamHead(hello);
+        if (!isChainLink(jack) || memcmp(link.machine->peer().data(), hello.source, 6)) return;
+        const uint8_t count = hello.flags >> 2;
+        // A count from another cut generation cannot acknowledge our list.
+        if (((hello.flags & HELLO_FLAG_CUT) != 0) != cut) {
+            if (truncateAt == MAX_CHAIN_MEMBERS) truncateAt = 0;
+        } else if (count <= truncateAt) {
+            truncateAt = MAX_CHAIN_MEMBERS;
+        }
+        // Permit one speculative address per advancing prefix. On a stalled
+        // acknowledgment hold the gap, even when RX drains several frames.
+        if (count != acknowledged) triedAhead = false;
+        acknowledged = count;
+        lookahead = !triedAhead && (reverseHello.load() >> 50) == count + 1u;
+        triedAhead |= lookahead;
+        publishDelta();
+    } else if (jack == SerialIdentifier::OUTPUT_JACK && isChainLink(jack) &&
+               !memcmp(link.machine->peer().data(), hello.source, 6)) {
+        receiveDelta(hello);
     }
 }
 
@@ -608,9 +565,19 @@ void RemoteDeviceCoordinator::unpackMac(uint64_t value, uint8_t* out) {
 
 void RemoteDeviceCoordinator::publishHelloState() {
     uint64_t snapshot = MacToUInt64(chainHeadMac.data()) & HEAD_MAC_MASK;
-    if (chainHeadConfirmed) snapshot |= CONFIRMED_BIT;
     if (isInRing()) snapshot |= RING_CLOSED_BIT;
+    if (receivedCut) snapshot |= CUT_BIT;
+    // The first member is known from the source MAC. Acknowledge the rest.
+    if (!downstream.empty()) snapshot |= static_cast<uint64_t>(downstream.size() - 1) << 50;
     publishedHelloState.store(snapshot);
+    publishDelta();
+}
+
+bool RemoteDeviceCoordinator::ringRosterReady() const {
+    return ringLatched && upstreamRingClosed && isChainLink(SerialIdentifier::INPUT_JACK) &&
+           !downstream.empty() && downstream.size() < MAX_CHAIN_MEMBERS &&
+           downstream.back() ==
+           helloByJack[jackIndex(SerialIdentifier::INPUT_JACK)].machine->peer();
 }
 
 bool RemoteDeviceCoordinator::isInRing() const {
@@ -652,6 +619,7 @@ const uint8_t* RemoteDeviceCoordinator::getHeadMac() const {
 }
 
 void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
+    const bool returned = upstreamRingClosed;
     upstreamRingClosed = (hello.flags & HELLO_FLAG_RING_CLOSED) != 0;
 
     // The upstream peer's effective head: its advertised headMac if it has one,
@@ -666,7 +634,13 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
 
     // A latched ring hears its own seeded head return on INPUT every cycle; that
     // return IS the evidence the ring still closes through us, so stamp it.
-    if (ringLatched && peerHeadIsSelf) lastSelfHeadReturnMs = nowMs();
+    if (ringLatched) {
+        // Let the closure flag travel around the ring before claiming a
+        // tournament. Several devices can latch together on a cold start.
+        upstreamRingClosed &= peerHeadIsSelf;
+        if (peerHeadIsSelf) lastSelfHeadReturnMs = nowMs();
+        if (upstreamRingClosed != returned) rosterChanged();
+    }
 
     // A different head on INPUT while latched is a head conflict: a second
     // latched head (symmetric 2-ring boot, two heads merging) or a replacement
@@ -693,18 +667,12 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
     // role==HEAD (which demands INPUT be un-connected) would miss the closure.
     if (!ringLatched && peerHeadIsSelf && isChainLink(SerialIdentifier::OUTPUT_JACK)) {
         ringLatched = true;
+        upstreamAdvertisedHead.fill(0);
+        upstreamRingClosed = false;
         // Seed the evidence stamp at closure so a break immediately after still
         // has a valid baseline to time out from.
         lastSelfHeadReturnMs = nowMs();
-        // Our own MAC came back, so we ARE the head: drop any head adopted while the
-        // ring was forming, or we would sit in RING advertising a stale foreign head.
-        const std::array<uint8_t, 6> formingHead = chainHeadMac;
         chainHeadMac.fill(0);
-        chainHeadConfirmed = false;
-        // Becoming our own head voids the pending report, or adoptUpstreamHead's
-        // successor-chase would ship it to an unrelated new head and prune a live member.
-        clearPendingReport();
-        cancelHeadRosterTraffic(formingHead.data());
         publishHelloState();
         // Copied before the call, as the chain-change dispatch is:
         // the subscriber is a game-layer manager that clears this slot in its own
@@ -733,31 +701,11 @@ void RemoteDeviceCoordinator::adoptUpstreamHead() {
     // The INPUT link machine is the single authority on whether an upstream is
     // real. A one-way cable delivers its HELLOs forever while this side never
     // establishes; adopting off those would advertise a head no downstream can
-    // reach and hand this device's roster to a peer that cannot answer.
+    // reach.
     if (!isChainLink(SerialIdentifier::INPUT_JACK)) return;
     if (MacToUInt64(upstreamAdvertisedHead.data()) == 0) return;
     if (memcmp(chainHeadMac.data(), upstreamAdvertisedHead.data(), 6) == 0) return;
-    const uint8_t* headMac = upstreamAdvertisedHead.data();
-
-    // Announce, report and transfer are all addressed to the head as head, so
-    // they die with the role rather than following the device.
-    cancelHeadRosterTraffic(chainHeadMac.data());
-    // Adopt the upstream head, dropping to confirmed=0 until re-confirmed under
-    // it. The new head then propagates in our own HELLO.
-    memcpy(chainHeadMac.data(), headMac, 6);
-    chainHeadConfirmed = false;
-    // A demoted head hands its roster to the successor; for a plain child
-    // the roster is empty and this no-ops. Then announce under the new head so
-    // confirmed can rise again.
-    transferRosterTo(headMac);
-    maybeAnnounceToHead();
-    // cancelHeadRosterTraffic above cancelled the report channel to the old head, and
-    // nothing else re-triggers a report (the announce path re-announces, the
-    // report path has no equivalent), so an undelivered report must chase the
-    // successor head or its member stays a phantom in that roster.
-    if (MacToUInt64(pendingReportMac.data()) != 0) {
-        sendDisconnectReport(headMac, pendingReportMac.data());
-    }
+    chainHeadMac = upstreamAdvertisedHead;
 }
 
 void RemoteDeviceCoordinator::onLinkLost(SerialIdentifier jack) {
@@ -772,26 +720,16 @@ void RemoteDeviceCoordinator::onLinkLost(SerialIdentifier jack) {
     // Only the upstream (INPUT) peer supplies the inherited head; its loss makes
     // this device its own head again.
     if (jack == SerialIdentifier::INPUT_JACK) {
-        const std::array<uint8_t, 6> lostHead = chainHeadMac;
         chainHeadMac.fill(0);
-        chainHeadConfirmed = false;
+        acknowledged = 0;
+        triedAhead = lookahead = false;
+        truncateAt = 0;
         // The departed peer's claim dies with it, or the next upstream to reach
         // Connected would be adopted as whatever this one last advertised.
         upstreamAdvertisedHead.fill(0);
         upstreamRingClosed = false;
-        // Becoming our own head voids the pending report, or adoptUpstreamHead's
-        // successor-chase would ship it to an unrelated new head and prune a live member.
-        clearPendingReport();
-        cancelHeadRosterTraffic(lostHead.data());
     }
     publishHelloState();
-}
-
-void RemoteDeviceCoordinator::cancelHeadRosterTraffic(const uint8_t* headMac) {
-    if (MacToUInt64(headMac) == 0) return;
-    if (connectionAnnounceChannel != nullptr) connectionAnnounceChannel->cancel(headMac);
-    if (disconnectReportChannel != nullptr) disconnectReportChannel->cancel(headMac);
-    if (headTransferChannel != nullptr) headTransferChannel->cancel(headMac);
 }
 
 void RemoteDeviceCoordinator::maybeFireChainRoleChange() {
@@ -803,247 +741,66 @@ void RemoteDeviceCoordinator::maybeFireChainRoleChange() {
     if (roleChange) roleChange(role);
 }
 
-// ---- Head roster ----
-
-bool RemoteDeviceCoordinator::isRosterAuthority() const {
-    // Only the device currently heading a chain (or a latched ring, its own
-    // head) may edit a roster. Gating on role rather than "no head held"
-    // matters for STANDALONE: an ex-head holds no head after its
-    // chain dies, and late Resender retries from members would otherwise seed
-    // phantom entries that resurface the next time it heads a chain.
-    const ChainRole role = getChainRole();
-    return role == ChainRole::HEAD || role == ChainRole::RING;
-}
+// A hop can have 63 indirect members beyond its immediate OUTPUT peer.
+static_assert(MAX_CHAIN_MEMBERS <= 64, "HELLO slot field overflow");
 
 std::vector<std::array<uint8_t, 6>> RemoteDeviceCoordinator::getChainMembers() const {
-    // A RING device is its own head, so it serves its roster like a HEAD does.
-    if (!isRosterAuthority()) return {};
-    std::vector<std::array<uint8_t, 6>> members;
-    members.reserve(chainRoster.size());
-    for (const auto& entry : chainRoster)
-        members.push_back(entry.first);
-    return members;
+    const ChainRole role = getChainRole();
+    if (role == ChainRole::HEAD || role == ChainRole::RING) return downstream;
+    return {};
 }
 
-void RemoteDeviceCoordinator::maybeAnnounceToHead() {
-    if (connectionAnnounceChannel == nullptr) return;
-    // No upstream head held: this device IS its chain's head (or standalone, or a
-    // latched ring, which stores no head). Nothing to announce, no self-sends.
-    if (MacToUInt64(chainHeadMac.data()) == 0) return;
-    // The announce names the upstream neighbour, which is known because a head is
-    // only ever held while that link is Connected (adoptUpstreamHead).
-    const HelloLinkMachine* upstream =
-        helloByJack[jackIndex(SerialIdentifier::INPUT_JACK)].machine;
-    if (upstream == nullptr) return;
-    ConnectionAnnouncePayload announce{};
-    memcpy(announce.upstreamMac, upstream->peer().data(), 6);
-    pendingAnnounceSeqId = connectionAnnounceChannel->sendReliable(chainHeadMac.data(), announce);
-}
-
-void RemoteDeviceCoordinator::reportDownstreamLoss(const uint8_t* lostMac) {
-    if (MacToUInt64(chainHeadMac.data()) == 0) {
-        // This device is the head (incl. a latched ring) and its only OUTPUT
-        // link died, so the entire chain below is unreachable — not just
-        // lostMac's subtree. A full clear also flushes any entry whose recorded
-        // upstream path had gone gappy and a subtree walk would miss.
-        if (!chainRoster.empty()) {
-            chainRoster.clear();
-            if (membershipChangeCallback) membershipChangeCallback();
-        }
+// Upstream HELLOs carry a one-based position and a MAC. Position zero
+// carries a length, retracting the suffix on a cut. Hold an edit until
+// the adjacent peer acknowledges it, independently of every other hop.
+void RemoteDeviceCoordinator::publishDelta() {
+    if (!isChainLink(SerialIdentifier::INPUT_JACK)) {
+        reverseHello.store(0);
         return;
     }
-    // Losing the cable to our own head (a ring's closing link) strands nobody:
-    // every member is still chained beneath the head. Suppressing the
-    // head-naming report here is the outer of two guards — it avoids dead
-    // traffic; the head's own self-report reject is the trust boundary.
-    if (memcmp(chainHeadMac.data(), lostMac, 6) == 0) return;
-    sendDisconnectReport(chainHeadMac.data(), lostMac);
-}
-
-void RemoteDeviceCoordinator::sendDisconnectReport(const uint8_t* headMac,
-                                                   const uint8_t* lostMac) {
-    if (disconnectReportChannel == nullptr) return;
-    DisconnectReportPayload report{};
-    memcpy(report.disconnectedMac, lostMac, 6);
-    pendingReportSeqId = disconnectReportChannel->sendReliable(headMac, report);
-    // memmove, not memcpy: the successor-chase re-send passes pendingReportMac
-    // back in as lostMac, so source and destination alias on that path.
-    memmove(pendingReportMac.data(), lostMac, 6);
-}
-
-void RemoteDeviceCoordinator::retractReportFor(const uint8_t* returnedMac) {
-    if (disconnectReportChannel == nullptr) return;
-    // By what each frame names, not by the newest-report slot: a later report
-    // overwrites that slot while this peer's own report is still retrying.
-    disconnectReportChannel->cancelMatching([returnedMac](const DisconnectReportPayload& report) {
-        return memcmp(report.disconnectedMac, returnedMac, 6) == 0;
-    });
-    if (memcmp(pendingReportMac.data(), returnedMac, 6) == 0) clearPendingReport();
-}
-
-void RemoteDeviceCoordinator::clearPendingReport() {
-    pendingReportMac.fill(0);
-    pendingReportSeqId = 0;
-}
-
-void RemoteDeviceCoordinator::removeChainMemberSubtree(const uint8_t* mac) {
-    // Everything downstream of the departed MAC is unreachable too. Forks are
-    // impossible by construction (transfers skip a member whose upstream slot is
-    // already held via isUpstreamHeldByOther, announces evict stale claimants),
-    // so this walk is a list traversal that finds at
-    // most one child per step by scanning — no reverse index kept. Tolerating
-    // multiple children anyway is cheap defense. `gone` doubles as the frontier.
-    std::vector<std::array<uint8_t, 6>> gone;
-    gone.emplace_back();
-    memcpy(gone.back().data(), mac, 6);
-    bool changed = chainRoster.erase(gone.back()) > 0;
-    for (size_t i = 0; i < gone.size(); ++i) {
-        for (auto it = chainRoster.begin(); it != chainRoster.end();) {
-            if (it->second == gone[i]) {
-                gone.push_back(it->first);
-                it = chainRoster.erase(it);
-                changed = true;
-            } else {
-                ++it;
-            }
-        }
+    const size_t size =
+    ringLatched ? 0u : std::min<size_t>(downstream.size(), MAX_CHAIN_MEMBERS - 1);
+    const size_t end = std::min<size_t>(size, truncateAt);
+    uint64_t value = end;
+    if (acknowledged < end) {
+        const size_t index = std::min<size_t>(acknowledged + lookahead, end - 1);
+        value = (static_cast<uint64_t>(index + 1) << 50) | MacToUInt64(downstream[index].data());
     }
-    if (changed && membershipChangeCallback) membershipChangeCallback();
+    reverseHello.store(value | (cut ? CUT_BIT : 0));
 }
 
-void RemoteDeviceCoordinator::transferRosterTo(const uint8_t* newHeadMac) {
-    if (chainRoster.empty() || headTransferChannel == nullptr) return;
-    HeadTransferPayload transfer{};
-    for (const auto& entry : chainRoster) {
-        // Both insert paths cap at MAX_CHAIN_MEMBERS; this bounds the payload
-        // array regardless.
-        if (transfer.memberCount >= MAX_CHAIN_MEMBERS) break;
-        memcpy(transfer.memberMacs[transfer.memberCount], entry.first.data(), 6);
-        memcpy(transfer.upstreamMacs[transfer.memberCount], entry.second.data(), 6);
-        transfer.memberCount++;
-    }
-    headTransferChannel->sendReliable(newHeadMac, transfer);
-    chainRoster.clear();
-    if (membershipChangeCallback) membershipChangeCallback();
-}
-
-void RemoteDeviceCoordinator::onConnectionAnnounce(const uint8_t* fromMac,
-                                                   const ConnectionAnnouncePayload& announce) {
-    // Only the roster authority accepts announces; a stale one reaching a
-    // demoted head is dropped, and the member re-announces once the new head
-    // propagates via HELLO. An announce racing this head's own OUTPUT
-    // Connected commit is dropped too — the same accepted residual class as a
-    // lost radio frame, healed by the member's next head change or replug.
-    if (!isRosterAuthority()) return;
-    std::array<uint8_t, 6> member;
-    std::array<uint8_t, 6> upstream;
-    memcpy(member.data(), fromMac, 6);
-    memcpy(upstream.data(), announce.upstreamMac, 6);
-    const bool isNew = chainRoster.count(member) == 0;
-    if (!isNew && chainRoster[member] == upstream) return;  // resend duplicate
-    // Evict before the capacity check: a new member claiming an upstream a stale
-    // claimant still occupies would otherwise be dropped at a full roster even
-    // though eviction frees the slot. Re-read size after the eviction.
-    evictStaleUpstreamClaimant(member, upstream);
-    if (isNew && chainRoster.size() >= MAX_CHAIN_MEMBERS) {
-        // The member cannot be told: its announce already drew SEND_SUCCESS, so
-        // its HELLO confirmed bit reads 1 while it is absent from this roster
-        // (see MAX_CHAIN_MEMBERS). Loud because the cap sits past any real chain
-        // — reaching it means the roster is being fed by something else.
-        LOG_E("RDC", "chain roster full (%u); dropping announce from %s, which "
-                     "will still read as confirmed",
-              MAX_CHAIN_MEMBERS, MacToString(fromMac));
+void RemoteDeviceCoordinator::receiveDelta(const HelloPayload& hello) {
+    const size_t position = hello.flags >> 2;
+    if (position == 0) {
+        const bool changed = receivedCut != ((hello.flags & HELLO_FLAG_CUT) != 0);
+        receivedCut = hello.flags & HELLO_FLAG_CUT;
+        if (1u + hello.headMac[5] < downstream.size())
+            trim(1u + hello.headMac[5]);
+        else if (changed)
+            publishHelloState();
         return;
     }
-    chainRoster[member] = upstream;
-    if (membershipChangeCallback) membershipChangeCallback();
-}
-
-void RemoteDeviceCoordinator::evictStaleUpstreamClaimant(
-    const std::array<uint8_t, 6>& member, const std::array<uint8_t, 6>& upstream) {
-    // Hardware invariant: one OUTPUT jack means one downstream, so at most one
-    // member can hang off any upstream. A fresh announce claiming an upstream
-    // some OTHER member already recorded proves the old claimant unplugged
-    // (its departure report may still be in flight); drop it and its subtree.
-    // Only announces evict — a head-transfer snapshot is older than any
-    // announce and must not displace one.
-    for (const auto& entry : chainRoster) {
-        // entry.first == member guards self-eviction (wiping our own subtree);
-        // the caller's duplicate check makes it unreachable today, kept so the
-        // helper stays correct independent of caller ordering.
-        if (entry.second != upstream || entry.first == member) continue;
-        removeChainMemberSubtree(entry.first.data());
+    if (position != downstream.size()) return;
+    receivedCut = hello.flags & HELLO_FLAG_CUT;
+    Mac member;
+    memcpy(member.data(), hello.headMac, 6);
+    if (member == selfMac || !MacToUInt64(member.data()) ||
+        std::find(downstream.begin(), downstream.end(), member) != downstream.end())
         return;
-    }
+    downstream.push_back(member);
+    rosterChanged();
 }
 
-bool RemoteDeviceCoordinator::isUpstreamHeldByOther(
-    const std::array<uint8_t, 6>& upstream, const std::array<uint8_t, 6>& member) const {
-    for (const auto& entry : chainRoster) {
-        if (entry.second == upstream && entry.first != member) return true;
-    }
-    return false;
+void RemoteDeviceCoordinator::trim(size_t count) {
+    if (count >= downstream.size()) return;
+    downstream.resize(count);
+    if (truncateAt == MAX_CHAIN_MEMBERS) cut = !cut;
+    truncateAt = std::min<size_t>(truncateAt, count);
+    rosterChanged();
 }
 
-void RemoteDeviceCoordinator::onDisconnectReport(const uint8_t* fromMac,
-                                                 const DisconnectReportPayload& report) {
-    // Trust boundary: no report may name this device. A member that lost the
-    // link to its own head sends nothing, so a self-referential report is
-    // bogus — and honoring it would erase the whole roster via the subtree walk.
-    if (memcmp(report.disconnectedMac, selfMac.data(), 6) == 0) {
-        LOG_W("RDC", "dropping self-referential disconnect report");
-        return;
-    }
-    if (!isRosterAuthority()) {
-        // Head propagation is hop-by-hop, so a just-demoted head can still be
-        // addressed under the old regime; forward the edit to the head now
-        // held rather than dropping it.
-        // Never forward a report back to the device it arrived from: during a
-        // head transient two mutually-stale non-authorities can each hold the
-        // other as head and bounce the report between them, and with
-        // KEEP_DISTINCT every hop would pile up a fresh pending retry entry.
-        if (MacToUInt64(chainHeadMac.data()) == 0 || memcmp(chainHeadMac.data(), fromMac, 6) == 0) {
-            return;
-        }
-        sendDisconnectReport(chainHeadMac.data(), report.disconnectedMac);
-        return;
-    }
-    removeChainMemberSubtree(report.disconnectedMac);
-}
-
-void RemoteDeviceCoordinator::onHeadTransfer(const uint8_t* /*fromMac*/,
-                                             const HeadTransferPayload& transfer) {
-    if (!isRosterAuthority()) return;
-    if (transfer.memberCount > MAX_CHAIN_MEMBERS) {
-        // Every sender caps at MAX_CHAIN_MEMBERS, so an oversized count means a
-        // corrupt frame; the clamp bounds the array walk either way.
-        LOG_W("RDC", "head transfer memberCount %u exceeds cap %u; clamping",
-              (unsigned)transfer.memberCount, (unsigned)MAX_CHAIN_MEMBERS);
-    }
-    const uint8_t count =
-        transfer.memberCount <= MAX_CHAIN_MEMBERS ? transfer.memberCount : MAX_CHAIN_MEMBERS;
-    // Each pair carries the member's true recorded upstream, so the transferred
-    // chain keeps its order and a mid-chain departure prunes exactly its tail.
-    // A transfer snapshot is older than any announce, so it never displaces one:
-    // it is skipped when the member already exists, or when its upstream slot is
-    // already claimed by another member (a fresher announce that reached us
-    // first). That skip, paired with the announce-side eviction, keeps the
-    // one-downstream invariant true so a stale post-replug snapshot cannot fork.
-    bool changed = false;
-    for (uint8_t i = 0; i < count; ++i) {
-        std::array<uint8_t, 6> member;
-        std::array<uint8_t, 6> upstream;
-        memcpy(member.data(), transfer.memberMacs[i], 6);
-        memcpy(upstream.data(), transfer.upstreamMacs[i], 6);
-        if (memcmp(member.data(), selfMac.data(), 6) == 0) continue;  // never roster self
-        if (chainRoster.count(member) != 0) continue;
-        if (isUpstreamHeldByOther(upstream, member)) continue;
-        // Unlike the announce path this drop is self-healing: the head change that
-        // triggered the transfer clears each member's confirmed bit and makes it
-        // re-announce, so a member cut here comes back under its own announce.
-        if (chainRoster.size() >= MAX_CHAIN_MEMBERS) break;
-        chainRoster[member] = upstream;
-        changed = true;
-    }
-    if (changed && membershipChangeCallback) membershipChangeCallback();
+void RemoteDeviceCoordinator::rosterChanged() {
+    publishHelloState();
+    MembershipChangeCallback callback = membershipChangeCallback;
+    if (callback && !getHeadMac()) callback();
 }

@@ -39,12 +39,6 @@ constexpr uint8_t PEER_BROADCAST_ADDR[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 // one send — no multi-frame clustering.
 constexpr size_t MAX_PKT_DATA_SIZE = ESP_NOW_MAX_DATA_LEN_V2 - sizeof(DataPktHdr);
 
-// The head-roster handoff is the largest reliable payload and grows with
-// MAX_CHAIN_MEMBERS. A cap bump that overflows this budget must break the build
-// here, not silently fail sendData at runtime.
-static_assert(sizeof(HeadTransferPayload) <= MAX_PKT_DATA_SIZE,
-              "HeadTransferPayload exceeds the reliable-payload budget; "
-              "lower MAX_CHAIN_MEMBERS or split the transfer across frames");
 static_assert(sizeof(FirmwareChunkHeader) + FIRMWARE_CHUNK_SIZE <= MAX_PKT_DATA_SIZE,
               "a firmware chunk must fit one ESP-NOW v2 frame");
 

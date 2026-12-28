@@ -126,6 +126,7 @@ private:
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
 
+    DebouncedCondition openChain;
     SimpleTimer matchInitializationTimer;
     // Two retransmit spans (the hunter's SEND_MATCH_ID, then the bounty's ack) plus
     // 250 ms margin: a bounty whose ack lands after the hunter gave up counts down alone.
