@@ -107,14 +107,14 @@ When the countdown completes, the device SHALL open the active draw window for u
 
 ### Requirement: Winner determination and timeout divergence
 
-When a match resolves, the outcome SHALL be determined as follows:
+The following local rules determine standalone outcomes. In a shootout, devices submit adjusted times to the coordinator as specified in shootout. An exact tie or missing time follows the shootout replay rules.
 
 1. **Opponent never pressed**: If the local player pressed and received a never-pressed report from the opponent, the local player **wins**.
 2. **Local player never pressed**: If the local player's 750 ms post-receive grace period expired without a local press, the local player **loses**.
 3. **Both players pressed**: The local player **wins** if and only if both draw times are recorded and the local player's effective draw time is strictly less than the opponent's effective draw time; otherwise (including on an exact millisecond tie or if the opponent's result never arrived before the 2500 ms post-push grace period expired) the local player **loses**.
 4. **Full 4000 ms draw-window timeout (neither player pressed and no result received)**:
    - **Standalone match**: Both devices abandon the match without recording a win, loss, or match played, and return to idle.
-   - **Shootout match**: The player holding the **Hunter match draw slot** forfeits (transitions to shootout eliminated), and the player holding the **Bounty match draw slot** wins (reports the match win to the tournament and transitions to shootout spectator).
+   - **Shootout match**: Both participants report no press. The coordinator advances the Bounty draw slot and eliminates the Hunter draw slot.
 
 If a button press occurs in the same tick that a grace period expires, the button press SHALL take precedence over the timeout.
 
@@ -124,7 +124,7 @@ If a button press occurs in the same tick that a grace period expires, the butto
 
 #### Scenario: Shootout 4-second timeout eliminates the match's Hunter slot
 - **WHEN** the 4000 ms draw window expires in a shootout match with neither player pressing
-- **THEN** the player in the Hunter draw slot is eliminated and the player in the Bounty draw slot reports the win and advances
+- **THEN** the coordinator eliminates the Hunter draw slot and advances the Bounty draw slot
 
 ### Requirement: Cable disconnect and match abandonment
 
@@ -146,7 +146,7 @@ When a match resolves with a win or loss outcome:
   - The device SHALL display the win or loss result screen for **8000 ms**, showing the player's effective draw time, the opponent's effective draw time, the number of posse supporter boosts applied, and any early-press countdown penalty incurred by the player, while broadcasting a posse win or loss event to its posse supporters.
   - After 8000 ms on the win or loss screen, the device SHALL pass through the dormant sleep and awaken screens before returning to idle.
 - **Shootout match**:
-  - The match SHALL NOT be written to non-volatile match storage and SHALL NOT trigger sleep; the winner reports the match result to the tournament and enters the between-matches spectator screen, and the loser enters the eliminated screen.
+  - Participants wait as spectators until the coordinator updates the bracket or announces the winner. Only a decided match updates session win, loss and streak counters. A replay does not award a result. Shootout matches SHALL NOT be written to non-volatile match storage or trigger sleep.
 
 #### Scenario: Standalone win saves match for FDN collection, notifies posse, and sleeps
 - **WHEN** a challenger wins a standalone match
@@ -158,4 +158,4 @@ When a match resolves with a win or loss outcome:
 
 #### Scenario: Shootout match skips storage and sleep
 - **WHEN** a paired player wins or loses a shootout match
-- **THEN** no match record is written to non-volatile storage and the player transitions directly to the shootout spectator or eliminated state
+- **THEN** no match record is written to non-volatile storage and the player follows the coordinator’s standings

@@ -32,6 +32,7 @@ void MatchReceivedResult::onStateMounted(PDN* pdn) {
 void MatchReceivedResult::onStateLoop(PDN* pdn) {
     if (matchManager->getHasPressedButton()) {
         pdn->getHaptics()->setIntensity(0);
+        return;
     }
 
     buttonPushGraceTimer.updateTime();

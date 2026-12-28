@@ -99,6 +99,8 @@ public:
     void setMatchLocalStartTime(unsigned long localStartTimeMs);
 
     bool didWin();
+    /** Effective local and opponent times, preserving no press and missing report separately. */
+    std::array<int32_t, 2> shootoutTimes() const;
 
     /**
      * The draw slot this device fills for the active match. primeMatch is the

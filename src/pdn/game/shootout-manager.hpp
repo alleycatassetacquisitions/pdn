@@ -23,7 +23,6 @@ public:
         PROPOSAL = 1,
         BRACKET_REVEAL = 2,
         MATCH_IN_PROGRESS = 3,
-        BETWEEN_MATCHES = 4,
         ENDED = 5,
         ABORTED = 6,
     };
@@ -124,20 +123,25 @@ public:
     bool isInCurrentMatch() const;
     std::array<uint8_t, 6> getOpponentMac() const;
 
-    /** Check the mounted draw ID when a MatchManager is attached. */
-    void finishLocalMatch(bool won);
+    /** True when the mounted draw still belongs to the active pairing. */
+    bool currentDrawMounted() const;
+    /** Submit the mounted draw once and release it for the next pairing. */
+    void finishLocalMatch();
     /** A local forfeit must wait for a newer start before returning to play. */
     bool shouldPlay() const;
     /** A newer snapshot may restore a player who is waiting out this pairing. */
     bool shouldWatch() const;
+    /** Whether the current standings eliminate this device. */
+    bool localEliminated() const { return isEliminated(wirelessManager->getMacAddress()); }
     /** An ack for one of this manager's fan-outs, named by the seqId it answers. */
     void onCommandAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
-    void onMatchResultReceived(const uint8_t* winner, const uint8_t* loser,
-                               uint8_t matchIndex, uint8_t seqId,
-                               const uint8_t* fromMac);
-    /** seqId of the MATCH_RESULT this device most recently sent. */
-    uint8_t getLastMatchResultSeqId() const { return lastMatchResultSeqId; }
+    /** Decode the two effective draw times in MATCH_RESULT. */
+    void onMatchResultFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                            uint8_t seqId);
+    /** Accept the first available observation for each participant. */
+    void onMatchResultReceived(const uint8_t* fromMac, uint8_t index, int32_t time, uint8_t seqId,
+                               int32_t opponent = INT32_MIN);
     bool isEliminated(const uint8_t* mac) const;
 
     uint8_t getLastMatchStartSeqId() const;
@@ -303,7 +307,13 @@ private:
     std::array<uint8_t, 6> currentPlayerA{};
     std::array<uint8_t, 6> currentPlayerB{};
     uint8_t lastMatchStartSeqId = 0;
-    SimpleTimer bracketRevealTimer;
+    SimpleTimer phaseTimer;
+    static constexpr unsigned long MATCH_DEADLINE_MS = 20000;
+    static constexpr int32_t MISSING_TIME = INT32_MIN;
+    int32_t timeA = MISSING_TIME, timeB = MISSING_TIME;
+    bool replaying = false;
+    bool retriedTime = false;
+    void recordLocalOutcome();
     /**
      * Advances the bracket. Called only from sync(), on the main loop — a second
      * caller on the packet path would need its own guard against double-advance.
@@ -316,19 +326,6 @@ private:
     uint64_t eliminated = 0;
     uint64_t memberBit(const uint8_t* mac) const;
     int finishedLocalIndex = -1;
-    // The match whose result this device has already re-sent once, or -1. Keyed
-    // on the match rather than a flag, so only a tournament reset clears it: a
-    // later match names a different index and gets its own attempt. A device flag
-    // would have to be reset wherever a match turns over, which differs by role.
-    int matchResultResentIndex = -1;
-    uint8_t lastMatchResultSeqId = 0;
-    void sendMatchResultToPeers(const uint8_t* winner, const uint8_t* loser,
-                                uint8_t matchIndex);
-    void applyMatchResult(uint64_t loserBit, bool endsCurrentMatch);
-    std::vector<uint8_t> buildMatchResultPacket(const uint8_t* winner,
-                                                const uint8_t* loser,
-                                                uint8_t matchIndex) const;
-
     std::array<uint8_t, 6> tournamentWinner{};
     uint8_t lastTournamentEndSeqId = 0;
     // The ABORT or TOURNAMENT_END this device sent to report the tournament
