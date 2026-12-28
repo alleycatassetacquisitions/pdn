@@ -1111,7 +1111,7 @@ inline void rdcRingClosesBeforeInputContext(RDCHelloTests* suite) {
 
     suite->deliverHello(suite->inJack, chainHelloFrame(peer, suite->localMac));
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
-    EXPECT_EQ(suite->rdc.getRingRosterStatus(), RingRosterStatus::INCOMPLETE);
+    EXPECT_FALSE(suite->rdc.ringRosterReady());
     suite->rdc.onContextExchangeComplete(SerialIdentifier::INPUT_JACK);
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
@@ -1120,7 +1120,7 @@ inline void rdcRingClosesBeforeInputContext(RDCHelloTests* suite) {
 
     suite->deliverHello(suite->inJack,
                         chainHelloFrame(peer, suite->localMac, HELLO_FLAG_RING_CLOSED));
-    EXPECT_EQ(suite->rdc.getRingRosterStatus(), RingRosterStatus::READY);
+    EXPECT_TRUE(suite->rdc.ringRosterReady());
     suite->outJack.clearOutput();
     suite->rdc.emitHello();
     EXPECT_EQ(MacToUInt64(parseEmittedHello(suite->outJack.getOutput()).headMac), 0u);
@@ -1613,9 +1613,7 @@ inline void rdcRosterHoldsFullEventChain(RDCHelloTests* suite) {
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(expected.back().data(), suite->localMac, HELLO_FLAG_RING_CLOSED));
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
-    suite->deliverHello(suite->inJack, chainHelloFrame(expected.back().data(), suite->localMac,
-                                                       HELLO_FLAG_RING_CLOSED));
-    EXPECT_EQ(suite->rdc.getRingRosterStatus(), RingRosterStatus::OVERSIZED);
+    EXPECT_FALSE(suite->rdc.ringRosterReady());
 }
 
 // Drop one address, then its acknowledgement. The next HELLO must fill the
@@ -1674,10 +1672,10 @@ inline void rdcRosterFollowsCableChanges(RDCHelloTests* suite) {
     const std::vector<Mac> changed{second, replacement, last};
     ASSERT_EQ(a.rdc.getChainMembers(), changed);
     run({{0, 1}, {1, 4}, {4, 3}, {3, 0}});
-    EXPECT_EQ(a.rdc.getRingRosterStatus(), RingRosterStatus::READY);
+    EXPECT_TRUE(a.rdc.ringRosterReady());
     EXPECT_EQ(a.rdc.getChainMembers(), changed);
     run({{0, 1}, {4, 3}});
-    EXPECT_EQ(a.rdc.getRingRosterStatus(), RingRosterStatus::INCOMPLETE);
+    EXPECT_FALSE(a.rdc.ringRosterReady());
     EXPECT_EQ(a.rdc.getChainMembers(), std::vector<Mac>({second}));
     EXPECT_EQ(e.rdc.getChainMembers(), std::vector<Mac>({last}));
     run({{0, 1}, {1, 4}, {4, 3}});

@@ -86,17 +86,17 @@ struct ChainConfirmPayload
 {
     uint8_t originatorMac[6];
     uint8_t seqId;
-    uint64_t roundId;
 } __attribute__((packed));
 
-// Sent one cable towards the challenger. The receiving jack proves the sender;
-// the sender reports its current same-role branch in nearest-first order.
+// Sent by a supporter straight to the challenger whose MAC reached it through the
+// role-announce cascade. The cascade only ever travels downstream, so this is
+// the sole evidence a challenger gets that a device more than one cable away
+// follows it — and the only thing that lets that device's press count.
+// challengerMac is the challenger the sender believes in, so a frame that arrives
+// by radio accident cannot enrol anyone in the wrong chain's roster.
 struct ChainJoinPayload {
-    static constexpr size_t MAX_SUPPORTERS = 21;  // One direct neighbor plus 20 descendants.
     uint8_t challengerMac[6];
     uint8_t seqId;
-    uint8_t count;
-    uint8_t descendants[MAX_SUPPORTERS - 1][6];
 } __attribute__((packed));
 
 struct RoleAnnouncePayload

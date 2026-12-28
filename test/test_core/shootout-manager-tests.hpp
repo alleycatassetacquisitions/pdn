@@ -1,7 +1,6 @@
 #pragma once
 
 #include <gtest/gtest.h>
-#include <algorithm>
 #include <map>
 #include <utility>
 #include <vector>
@@ -2407,206 +2406,28 @@ TEST_F(ShootoutManagerTests, lateSubmissionCannotInvalidateTheNextRound) {
     EXPECT_FALSE(shootout->isEliminated(first.first.data()));
 }
 
-class ShootoutRosterBoundary : public ShootoutManagerTests {
-public:
-    /** Closes a ring with real HELLO frames and records offers made during discovery. */
-    void discoverRing(uint8_t tail) {
-        ON_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommand, _, _))
-        .WillByDefault(
-        testing::Invoke([this](const uint8_t*, PktType, const uint8_t* data, size_t len) {
-            reports.emplace_back(data, data + len);
-            return 1;
-        }));
-        const Mac upstream{tail};
-        connectJackTo(outJack, peerMac);
-        connectJackTo(inJack, upstream.data(), localMac);
-        deliverFrame(inJack, chainHelloFrame(upstream.data(), localMac, HELLO_FLAG_RING_CLOSED));
-        for (uint8_t member = 3; member <= tail; ++member) {
-            ASSERT_FALSE(shootout->shouldEnterProposal());
-            ASSERT_TRUE(reports.empty());
-            appendPeer(member - 2, member);
-        }
-    }
-
-    /** Advertises a downstream roster slot through the connected output jack. */
-    void appendPeer(uint8_t slot, uint8_t member) {
-        const Mac mac{member};
-        deliverFrame(outJack, chainHelloFrame(peerMac, mac.data(), slot << 2));
-    }
-};
-
-TEST_F(ShootoutRosterBoundary, fullBracketStarts) {
-    discoverRing(64);
-    ASSERT_TRUE(shootout->shouldEnterProposal());
-    ASSERT_EQ(reports.size(), 1u);
-    ASSERT_EQ(reports.front().size(), 3u + 64u * 6u);
-    EXPECT_EQ(reports.front()[0], static_cast<uint8_t>(ShootoutCmd::RING_CLOSED));
-    EXPECT_EQ(reports.front()[2], 64);
-    const uint8_t proposal = reports.front()[1];
-    shootout->startProposal();
-    shootout->confirmLocal();
-    for (uint8_t member = 2; member <= 64; ++member) {
-        const Mac peer{member};
-        shootout->onConfirmReceived(peer.data(), proposal);
-    }
-    ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::BRACKET_REVEAL);
-    std::vector<Mac> bracket = shootout->getBracket();
-    std::sort(bracket.begin(), bracket.end());
-    EXPECT_EQ(bracket, numberedRoster(64));
-    for (const Mac& peer : bracket)
-        shootout->onCommandAckReceived(peer.data(), shootout->getLastBracketSeqId());
-    fakeClock->advance(6000);
-    shootout->sync();
+TEST_F(ShootoutManagerTests, fullBracketStarts) {
+    driveToFirstMatch(numberedRoster(64));
+    EXPECT_EQ(shootout->getBracket().size(), 64u);
     EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 }
 
-TEST_F(ShootoutRosterBoundary, oversizedRingNeverPublishesPartialBracket) {
-    discoverRing(65);
-    ASSERT_TRUE(shootout->shouldEnterProposal());
-    EXPECT_TRUE(reports.empty());
-    shootout->startProposal();
+TEST_F(ShootoutManagerTests, oversizedRingNeverPublishesPartialBracket) {
+    driveToFirstMatch(numberedRoster(65));
     EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
-    EXPECT_TRUE(shootout->getBracket().empty());
-    ASSERT_EQ(reports.size(), 1u);
-    ASSERT_EQ(reports.front().size(), 2u);
-    EXPECT_EQ(reports.front()[0], static_cast<uint8_t>(ShootoutCmd::ABORT));
-    EXPECT_EQ(shootout->getPendingAckCount(reports.front()[1]), 64u);
-    shootout->resetToIdle();
-    EXPECT_FALSE(shootout->shouldEnterProposal());
+    EXPECT_EQ(shootout->getLastBracketSeqId(), 0);
+}
+
+TEST_F(ShootoutManagerTests, overflowNotifiesUnconfirmedPeers) {
+    shootout->setRingMembersForTest(numberedRoster(64));
+    closeRingOnJacks();
     shootout->onRingClosed();
-    EXPECT_EQ(reports.size(), 1u);
-    EXPECT_FALSE(shootout->shouldEnterProposal());
-
-    // Remove the penultimate peer: the returned tail now fits the bracket.
-    const Mac retain{0, 0, 0, 0, 0, 61};
-    deliverFrame(outJack, chainHelloFrame(peerMac, retain.data(), 0));
-    EXPECT_FALSE(shootout->shouldEnterProposal());
-    appendPeer(62, 65);
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-    ASSERT_EQ(reports.size(), 2u);
-    EXPECT_EQ(reports.back().front(), static_cast<uint8_t>(ShootoutCmd::RING_CLOSED));
-}
-
-TEST_F(ShootoutRosterBoundary, overflowNotifiesUnconfirmedPeers) {
-    discoverRing(64);
-    ASSERT_TRUE(shootout->shouldEnterProposal());
     shootout->startProposal();
-    shootout->confirmLocal();
-    // Insert member 65 immediately before the tail. Its upstream neighbor
-    // retracts that suffix first, then advertises the new path in order.
-    const Mac retain{0, 0, 0, 0, 0, 61};
-    deliverFrame(outJack, chainHelloFrame(peerMac, retain.data(), 0));
-    appendPeer(62, 65);
-    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
-    EXPECT_FALSE(shootout->hasConfirmed(localMac));
-    appendPeer(63, 64);
+    shootout->setRingMembersForTest(numberedRoster(65));
+    shootout->onRingClosed();
     EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
-    EXPECT_TRUE(shootout->getBracket().empty());
-    ASSERT_EQ(reports.size(), 3u);  // RING_CLOSED, local CONFIRM, ABORT
-    ASSERT_EQ(reports.back().size(), 2u);
-    EXPECT_EQ(reports.back()[0], static_cast<uint8_t>(ShootoutCmd::ABORT));
-    const uint8_t abortId = reports.back()[1];
-    EXPECT_EQ(shootout->getPendingAckCount(abortId), 63u);
-    for (uint8_t member = 2; member <= 64; ++member) {
-        const Mac peer{member};
-        shootout->onCommandAckReceived(peer.data(), abortId);
-    }
-    EXPECT_EQ(shootout->getPendingAckCount(abortId), 0u);
-}
-
-TEST_F(ShootoutRosterBoundary, idleMemberAcknowledgesItsHeadWithoutAnAnnouncement) {
-    const Mac head{6};
-    joinRelayedRing(head.data());
-    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommandAck, _, _))
-    .WillOnce(
-    testing::Invoke([&head](const uint8_t* dest, PktType, const uint8_t* data, size_t len) {
-        EXPECT_EQ(memcmp(dest, head.data(), 6), 0);
-        EXPECT_EQ(len, sizeof(ShootoutAckPayload));
-        EXPECT_EQ(data[0], static_cast<uint8_t>(ShootoutCmd::ABORT));
-        EXPECT_EQ(data[1], 9);
-        return 1;
-    }));
-    shootout->onAbortReceived(head.data(), 9);
-    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::IDLE);
-    shootout->onRingClosedReceived(head.data(), 8, {self, head});
-    EXPECT_FALSE(shootout->shouldEnterProposal());
-    shootout->onRingClosedReceived(head.data(), 10, {self, head});
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-}
-
-TEST_F(ShootoutRosterBoundary, overflowWithdrawsAnUnmountedProposal) {
-    const Mac head{6};
-    joinRelayedRing(head.data());
-    const Mac otherMember{7};
-    shootout->onRingClosedReceived(head.data(), 8, {self, otherMember, head});
-    ASSERT_TRUE(shootout->shouldEnterProposal());
-    shootout->onAbortReceived(otherMember.data(), 9);
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommandAck, _, _)).Times(3);
-    shootout->onAbortReceived(head.data(), 7);
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-    shootout->onAbortReceived(head.data(), 9);
-    EXPECT_FALSE(shootout->shouldEnterProposal());
-    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::IDLE);
-    shootout->onAbortReceived(head.data(), 9);
-    for (uint8_t retired : {7, 8, 9}) {
-        shootout->onRingClosedReceived(head.data(), retired, {self, head});
-        EXPECT_FALSE(shootout->shouldEnterProposal());
-    }
-    shootout->onRingClosedReceived(head.data(), 10, {self, head});
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-}
-
-TEST_F(ShootoutRosterBoundary, mountedProposalOrdersWrappedWithdrawals) {
-    const Mac head{6};
-    joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 255, {self, head});
-    shootout->startProposal();
-    shootout->confirmLocal();
-    shootout->onAbortReceived(head.data(), 254);
-    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
-    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
-    shootout->onAbortReceived(head.data(), 1);
-    ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
-    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommandAck, _, _)).Times(1);
-    shootout->onAbortReceived(head.data(), 1);
-    shootout->resetToIdle();
-    shootout->onRingClosedReceived(head.data(), 255, {self, head});
-    EXPECT_FALSE(shootout->shouldEnterProposal());
-    shootout->onRingClosedReceived(head.data(), 2, {self, head});
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-}
-
-TEST_F(ShootoutRosterBoundary, withdrawalUsesTheNonzeroSequenceRing) {
-    const Mac head{6};
-    joinRelayedRing(head.data());
-    shootout->onAbortReceived(head.data(), 200);
-    shootout->onRingClosedReceived(head.data(), 73, {self, head});  // 128 steps forward
-    EXPECT_FALSE(shootout->shouldEnterProposal());
-    shootout->onRingClosedReceived(head.data(), 72, {self, head});  // 127 steps forward
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-}
-
-TEST_F(ShootoutRosterBoundary, withdrawalBelongsOnlyToItsPhysicalHead) {
-    const Mac oldHead{6}, newHead{7};
-    followRingHead(oldHead);
-    shootout->onAbortReceived(oldHead.data(), 9);
-    memberRdc.headMac = newHead;
-    shootout->onRingClosedReceived(newHead.data(), 8, {self, oldHead, newHead});
-    ASSERT_TRUE(shootout->shouldEnterProposal());
-    shootout->onAbortReceived(oldHead.data(), 10);
-    EXPECT_TRUE(shootout->shouldEnterProposal());
-}
-
-TEST_F(ShootoutRosterBoundary, withdrawalExpiresWhenItsRingOpens) {
-    const Mac head{6};
-    joinRelayedRing(head.data());
-    shootout->onAbortReceived(head.data(), 9);
-    loseTheRing();
-    shootout->sync();
-    joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 8, {self, head});
-    EXPECT_TRUE(shootout->shouldEnterProposal());
+    // The proposal took ID 1, so ABORT takes ID 2.
+    EXPECT_EQ(shootout->getPendingAckCount(2), 63u);
 }
 
 class ShootoutRecovery : public ShootoutManagerTests {

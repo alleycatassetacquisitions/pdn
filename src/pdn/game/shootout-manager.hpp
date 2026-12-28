@@ -242,7 +242,7 @@ private:
     bool testRingMembersOverride = false;
     std::vector<std::array<uint8_t, 6>> confirmedSet;
 
-    // Empty after a withdrawal; proposalId still orders late announcements.
+    // The exact ordered roster associated with proposalId.
     std::vector<std::array<uint8_t, 6>> ringMembers;
     DebouncedCondition ringBreakDebounce;
     SimpleTimer ringClosedRebroadcastTimer;
@@ -272,14 +272,10 @@ private:
     uint8_t lastBracketSeqId = 0;
     uint8_t nextShootoutSeqId;
     std::array<uint8_t, 6> proposalHead{};
-    // Most recent proposal or withdrawal from proposalHead.
     uint8_t proposalId = 0;
-    bool proposalWithdrawn = false;
     // After link loss the old offer can restore the roster, but only a distinct
     // offer establishes ordering again: a restarted head may count from one.
     bool proposalOrderInterrupted = false;
-    // Survives the aborted screen's reset while the same oversized ring stays cabled.
-    bool ringOverflowReported = false;
 
     // Retransmits for every command family this manager sends. Owned here, not
     // shared with the coordinator's: a fan-out armed by this manager must die
