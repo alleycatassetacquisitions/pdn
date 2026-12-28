@@ -225,21 +225,18 @@ TEST_F(SerialFrameParserTests, truncatedFrameCostsOnlyItsOwnFrame) {
     HelloPayload got{};
     parser.setHelloFrameHandler([&](const HelloPayload& h) { got = h; ++frameCount; });
 
-    // The regime the wire actually produces: a frame cut short, then the next
-    // HELLO one cadence later. 20ms never trips the 50ms mid-frame timeout, and
-    // the driver drains the whole RX FIFO in one loop so the two frames can
-    // arrive with no gap at all. The short frame therefore eats the start of the
-    // good one, and only re-scanning the bytes it swallowed recovers the good
-    // frame — otherwise one dropped byte costs two frames, not one.
-    std::vector<uint8_t> truncated = buildFrame(OP_HELLO, helloPayload(0x01));
-    truncated.resize(truncated.size() - 3);
-    feed(truncated);
-
-    fakeClock->advance(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
-    feed(buildFrame(OP_HELLO, helloPayload(0xA2)));
-
-    ASSERT_EQ(frameCount, 1);
-    EXPECT_EQ(got.source[0], 0xA2);
+    const std::vector<uint8_t> original = buildFrame(OP_HELLO, helloPayload(0xE4));
+    const std::vector<uint8_t> next = buildFrame(OP_HELLO, helloPayload(0xA2));
+    for (size_t cut = 1; cut < original.size(); ++cut) {
+        SCOPED_TRACE(cut);
+        frameCount = 0;
+        parser.feed(original.data(), cut);
+        ASSERT_EQ(frameCount, 0);
+        fakeClock->advance(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
+        feed(next);
+        ASSERT_EQ(frameCount, 1);
+        EXPECT_EQ(got.source[0], 0xA2);
+    }
 }
 
 TEST_F(SerialFrameParserTests, droppedPayloadByteCostsOnlyItsOwnFrame) {
