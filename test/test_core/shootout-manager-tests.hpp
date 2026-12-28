@@ -1739,10 +1739,27 @@ TEST_F(ShootoutManagerTests, restartedHeadCanProposeAfterReconnect) {
     loseTheRing();
     shootout->sync();
     joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 2, {me, head});
     EXPECT_FALSE(shootout->shouldEnterProposal());
     shootout->onRingClosedReceived(head.data(), 1, {me, head});
     EXPECT_TRUE(shootout->shouldEnterProposal());
+}
+
+TEST_F(ShootoutManagerTests, idleFollowerCanVoteOnSameProposalAfterRejoin) {
+    const std::vector<Mac> roster{self, coordinator};
+    joinRelayedRing(coordinator.data());
+    shootout->onRingClosedReceived(coordinator.data(), 42, roster);
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    loseTheRing();
+    shootout->sync();
+    joinRelayedRing(coordinator.data());
+    ASSERT_FALSE(shootout->shouldEnterProposal());
+
+    shootout->onRingClosedReceived(coordinator.data(), 42, roster);
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    shootout->startProposal();
+    shootout->confirmLocal();
+    shootout->onRingClosedReceived(coordinator.data(), 42, roster);
+    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
 }
 
 inline void aBracketDoesNotReopenAnEndedTournament(ShootoutManagerTests* suite) {

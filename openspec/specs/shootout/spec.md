@@ -40,7 +40,7 @@ All tournament commands SHALL share one packet type, distinguished by a leading 
 
 The reliable commands are BRACKET, MATCH_START, MATCH_RESULT, TOURNAMENT_END, and ABORT. Each carries a non-zero sequence ID drawn from a single per-device counter that skips 0. Each recipient acknowledges with an ACK frame naming that sequence ID, sent to the sender. The sender tracks acknowledgements per recipient and retransmits the frame to the recipients still outstanding, with exponential backoff starting at 100 ms for up to three retransmissions. Once the retransmissions run out, the sender abandons the remaining recipients and applies the abandonment policy.
 
-RING_CLOSED and CONFIRM carry sequence ID 0, are never acknowledged, and are rebroadcast once per second while needed.
+RING_CLOSED and CONFIRM carry the current nonzero proposal ID, are never acknowledged, and are rebroadcast once per second while needed.
 
 #### Scenario: Acknowledgement stops retransmission for one recipient
 - **WHEN** a reliable fan-out is outstanding to members A and B and A acknowledges its sequence ID
@@ -64,7 +64,7 @@ When ring detection reports that this device closed a ring and no tournament is 
 
 ### Requirement: Adopting a ring-closed announcement
 
-A device in phase IDLE that receives RING_CLOSED SHALL adopt the sender as coordinator and the carried roster as its ring roster, provided the roster includes this device. If this device holds its own claim and still heads the ring, it SHALL adopt only an announcement from a lower MAC address. Otherwise two claimants that each adopted the other would leave the ring with no coordinator.
+An idle or proposing follower SHALL accept RING_CLOSED only from its cable-reported head, with a roster that includes the follower and ends with that head. Duplicate or older announcements for a live proposal SHALL NOT erase a vote. An idle follower that observes the ring open SHALL discard its offer. After reconnection it can start over from an announcement even if the head repeats or restarts its proposal numbering.
 
 #### Scenario: Member adopts the coordinator
 - **WHEN** an idle device with no claim receives RING_CLOSED from X whose roster includes it
@@ -74,13 +74,9 @@ A device in phase IDLE that receives RING_CLOSED SHALL adopt the sender as coord
 - **WHEN** an idle device receives RING_CLOSED whose roster does not include it
 - **THEN** it ignores the announcement
 
-#### Scenario: Competing claimant with a higher MAC
-- **WHEN** a device that claimed and still heads the ring receives RING_CLOSED from a higher MAC address
-- **THEN** it keeps its own claim
-
-#### Scenario: Competing claimant with a lower MAC
-- **WHEN** a device that claimed and still heads the ring receives RING_CLOSED from a lower MAC address
-- **THEN** it adopts the sender as coordinator and the sender's roster
+#### Scenario: Competing claimant
+- **WHEN** a device that still heads the ring receives RING_CLOSED from another sender
+- **THEN** it keeps its own claim regardless of MAC order
 
 ### Requirement: Proposal entry
 
