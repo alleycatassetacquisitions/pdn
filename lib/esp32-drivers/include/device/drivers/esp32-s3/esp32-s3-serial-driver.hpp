@@ -74,7 +74,7 @@ public:
         }
         // Short RX pulses during reverse traffic interrupt idle detection and
         // delay delivery past the HELLO watchdog. Filter before start-bit detection.
-        auto* uart = UART_LL_GET_HW(uartPort);
+        uart_dev_t* uart = UART_LL_GET_HW(uartPort);
         uart->rx_filt.glitch_filt = RX_GLITCH_THRESHOLD;
         uart->rx_filt.glitch_filt_en = 1;
         if (uart_set_pin(uartPort, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) !=

@@ -76,8 +76,8 @@ void Idle::onStateLoop(PDN* pdn) {
     const bool candidate = !shootoutActive && isConnected() && posseManager->canInitiateMatch();
     const bool upstream = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) !=
                           JackStatus::DISCONNECTED;
-    const bool settled = openChain.heldFor(candidate && upstream,
-                                           RemoteDeviceCoordinator::RING_EVIDENCE_TIMEOUT_MS);
+    const bool settled =
+    openChain.heldFor(candidate && upstream, RemoteDeviceCoordinator::RING_EVIDENCE_TIMEOUT_MS);
     if (candidate && (!upstream || settled) && !matchInitialized) {
         const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
         if (peerMac != nullptr) {

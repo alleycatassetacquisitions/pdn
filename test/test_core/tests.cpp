@@ -1209,7 +1209,7 @@ TEST_F(IdleStateTests, doesNotTransitionWhenDisconnected) {
 }
 
 TEST_F(IdleStateTests, directDuelStartsWithoutWaitingForRingEvidence) {
-    auto& rdc = device.fakeRemoteDeviceCoordinator;
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
     rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, kTestMacBytes);
     rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
     idleState->onStateLoop(&device);
@@ -1217,7 +1217,7 @@ TEST_F(IdleStateTests, directDuelStartsWithoutWaitingForRingEvidence) {
 }
 
 TEST_F(IdleStateTests, ringClosesAfterOpponentContextBeforeDuelStarts) {
-    auto& rdc = device.fakeRemoteDeviceCoordinator;
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
     rdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, kTestMacBytes);
     rdc.setPeerRole(SerialIdentifier::INPUT_JACK, true);
     const uint8_t opponent[] = {1, 2, 3, 4, 5, 6};
