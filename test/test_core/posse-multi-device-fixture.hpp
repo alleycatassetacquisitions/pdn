@@ -225,12 +225,7 @@ public:
     size_t ringHeadIndex = 0;
 
     /**
-     * Claims on whichever node latched, which `closeRing()` makes the last-indexed
-     * one. Production fires onRingClosed() only from that RDC callback, so a
-     * self-claim on any other node is a state no device can reach. The roster is
-     * injected because `dispatch()` has no kConnectionAnnounce case, so the
-     * announces the RDC really sends fall through to `default:` and no roster
-     * ever reaches a head here.
+     * Claim the ring on the node whose coordinator latched it.
      */
     void claimRing() {
         size_t headIndex = nodes.size();
@@ -306,10 +301,7 @@ public:
         seedRingRoster();
     }
 
-    /**
-     * Seeds every node's ring roster directly because dispatch() drops
-     * kConnectionAnnounce before it reaches the head.
-     */
+    /** Give every node the same fixture roster for shootout tests. */
     void seedRingRoster() {
         std::vector<std::array<uint8_t, 6>> members;
         for (auto& n : nodes) {
@@ -547,11 +539,11 @@ protected:
             size_t payloadLen = dataLen - 2;
             switch (cmd) {
                 case ShootoutCmd::CONFIRM: {
-                    if (payloadLen < 6) break;
+                    if (payloadLen < 6 || memcmp(payload, fromMac, 6)) break;
                     const char* name = (payloadLen >= 6 + ShootoutManager::kNameLength)
                                        ? reinterpret_cast<const char*>(payload + 6)
                                        : nullptr;
-                    m->onConfirmReceived(payload, name);
+                    m->onConfirmReceived(fromMac, seqId, name);
                     break;
                 }
                 case ShootoutCmd::BRACKET:
@@ -568,7 +560,7 @@ protected:
                     if (cmd == ShootoutCmd::BRACKET) {
                         m->onBracketReceived(fromMac, macs, seqId);
                     } else {
-                        m->onRingClosedReceived(fromMac, macs);
+                        m->onRingClosedReceived(fromMac, seqId, macs);
                     }
                     break;
                 }

@@ -20,9 +20,7 @@ enum class PktType : uint8_t {
     kPdnConnectionContext = 15,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFirmwareUpdate = 16,
-    kConnectionAnnounce = 17,
-    kDisconnectReport = 18,
-    kHeadTransfer = 19,
+    // IDs 17–19 are reserved for retired roster messages.
     // The lint runs only on lines a commit adds, so this new member trips the
     // UPPER_CASE enum-constant rule its grandfathered siblings never see. It keeps
     // their kFoo spelling rather than splitting the enum across two conventions.
@@ -127,7 +125,7 @@ enum class ShootoutCmd : uint8_t {
 struct ShootoutPacket
 {
     ShootoutCmd cmd;
-    uint8_t     seqId;   // nonzero for reliable commands; 0 = no ack expected
+    uint8_t seqId;  // proposal ID for RING_CLOSED and CONFIRM, delivery ID otherwise
     uint8_t     payload[];
 } __attribute__((packed));
 
@@ -137,50 +135,8 @@ struct ShootoutAckPayload
     uint8_t     seqId;
 } __attribute__((packed));
 
-// ---- Head roster management ----
-// Point-to-point ReliableChannel payloads; the chain head is the sole consumer.
-// seqId is stamped by the channel on send.
-
-// Head-roster capacity, sized to the event envelope rather than to a frame: a
-// single ESP-NOW v2 HeadTransfer frame holds well over a hundred (member,
-// upstream) pairs, so framing is not what bounds this.
-//
-// Overflow contract: past this cap the head drops the announce, and the member
-// cannot learn that. SEND_SUCCESS on the announce is the only delivery signal
-// the no-ack design has, and the radio acks a frame the head then discards, so
-// the member's HELLO confirmed bit rises while it is absent from the roster.
-// The cap is set past any real chain so the divergence is unreachable in
-// practice; closing it would need an admission reply the design excludes.
+// One direct peer and up to 63 positions in an upstream HELLO.
 constexpr uint8_t MAX_CHAIN_MEMBERS = 64;
-
-// Sent by a newly joined member directly to the head it read from its upstream
-// neighbour's HELLO. upstreamMac names the sender's direct upstream (INPUT) peer.
-struct ConnectionAnnouncePayload {
-    uint8_t seqId;
-    uint8_t upstreamMac[6];
-} __attribute__((packed));
-
-// Sent to the head by the upstream neighbour of a departed member — the only
-// node that observes the HELLO timeout of a non-adjacent (to the head) link.
-struct DisconnectReportPayload {
-    uint8_t seqId;
-    uint8_t disconnectedMac[6];
-} __attribute__((packed));
-
-// Sent once by a demoted head to its successor; the only place a member list
-// ever travels, and it is a single unicast. Entries are (member, upstream)
-// pairs — memberMacs[i]'s recorded direct upstream is upstreamMacs[i] — so the
-// receiver keeps the chain's true order instead of flattening every
-// transferred member onto the demoted head. At MAX_CHAIN_MEMBERS=64 this is
-// 770 bytes. The ceiling is the driver's reliable-payload budget
-// (MAX_PKT_DATA_SIZE, one ESP-NOW v2 frame), asserted where the driver includes
-// this header.
-struct HeadTransferPayload {
-    uint8_t seqId;
-    uint8_t memberCount;
-    uint8_t memberMacs[MAX_CHAIN_MEMBERS][6];
-    uint8_t upstreamMacs[MAX_CHAIN_MEMBERS][6];
-} __attribute__((packed));
 
 constexpr uint16_t FIRMWARE_CHUNK_SIZE = 1400;
 

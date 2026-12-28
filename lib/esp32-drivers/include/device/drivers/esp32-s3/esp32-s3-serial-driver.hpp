@@ -72,6 +72,11 @@ public:
             LOG_E(logTag, "uart_param_config failed");
             return -1;
         }
+        // Short RX pulses during reverse traffic interrupt idle detection and
+        // delay delivery past the HELLO watchdog. Filter before start-bit detection.
+        uart_dev_t* uart = UART_LL_GET_HW(uartPort);
+        uart->rx_filt.glitch_filt = RX_GLITCH_THRESHOLD;
+        uart->rx_filt.glitch_filt_en = 1;
         if (uart_set_pin(uartPort, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) !=
             ESP_OK) {
             LOG_E(logTag, "uart_set_pin failed");
@@ -198,6 +203,8 @@ private:
         return readByte(READ_TIMEOUT_MS);
     }
 
+    // ESP32-S3 RX_FILT register value tested at 19200 baud on the four-PDN rig.
+    static constexpr uint8_t RX_GLITCH_THRESHOLD = 64;
     static constexpr int RX_BUFFER_BYTES = 256;
     static constexpr uint32_t READ_TIMEOUT_MS = 100;
 

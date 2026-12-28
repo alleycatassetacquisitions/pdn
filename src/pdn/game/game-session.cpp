@@ -215,11 +215,11 @@ void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t*
     size_t payloadLen = dataLen - 2;
     switch (cmd) {
         case ShootoutCmd::CONFIRM: {
-            if (payloadLen < 6) break;
+            if (payloadLen < 6 || memcmp(payload, fromMac, 6)) break;
             const char* name = (payloadLen >= 6 + ShootoutManager::kNameLength)
                                    ? reinterpret_cast<const char*>(payload + 6)
                                    : nullptr;
-            shootoutManager->onConfirmReceived(payload, name);
+            shootoutManager->onConfirmReceived(fromMac, seqId, name);
             break;
         }
         case ShootoutCmd::BRACKET: {
@@ -231,7 +231,7 @@ void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t*
         case ShootoutCmd::RING_CLOSED: {
             std::vector<std::array<uint8_t, 6>> members;
             if (!decodeMacList(payload, payloadLen, members)) break;
-            shootoutManager->onRingClosedReceived(fromMac, members);
+            shootoutManager->onRingClosedReceived(fromMac, seqId, members);
             break;
         }
         case ShootoutCmd::MATCH_START:

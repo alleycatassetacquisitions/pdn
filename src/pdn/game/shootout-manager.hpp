@@ -32,11 +32,10 @@ public:
      * Subscribes to the coordinator's ring-closed edge when given one. That
      * callback is a single slot, so at most one ShootoutManager per coordinator:
      * a second built on the same one takes the slot over, and whichever is
-     * destroyed first empties it for both.
+     * destroyed first empties it for both. A zero initialSeqId selects a random start.
      */
-    ShootoutManager(Player* player,
-                    WirelessManager* wirelessManager,
-                    RemoteDeviceCoordinator* rdc);
+    ShootoutManager(Player* player, WirelessManager* wirelessManager, RemoteDeviceCoordinator* rdc,
+                    uint8_t initialSeqId = 0);
     /** Drops the coordinator subscriptions the constructor took, which hold `this`. */
     ~ShootoutManager();
 
@@ -60,7 +59,8 @@ public:
     void setRingMembersForTest(const std::vector<std::array<uint8_t, 6>>& members);
 
     void onRingClosed();
-    void onRingClosedReceived(const uint8_t* fromMac,
+    /** Adopt a numbered roster from the current ring head. */
+    void onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
                               const std::vector<std::array<uint8_t, 6>>& members);
     /**
      * True while this device sits on a closed ring and no tournament is running:
@@ -74,7 +74,8 @@ public:
     // Fixed on-wire name length for CONFIRM payloads. Local Player names are
     // null-padded/truncated to this size.
     static constexpr size_t kNameLength = 12;
-    void onConfirmReceived(const uint8_t* fromMac, const char* name = nullptr);
+    /** Count a confirmation only for its matching proposal. */
+    void onConfirmReceived(const uint8_t* fromMac, uint8_t id, const char* name = nullptr);
     // Returns the display name for a MAC: the name announced during CONFIRM
     // if known, otherwise the last-two-byte MAC hex suffix.
     std::string getNameForMac(const uint8_t* mac) const;
@@ -186,13 +187,6 @@ public:
      * a match needs two players — so a two-device ring is exactly at it and runs.
      */
     static constexpr size_t MIN_PARTICIPANTS = 2;
-    /**
-     * How long a roster stays below MIN_PARTICIPANTS before the proposal is
-     * given up on. Wall-clock, and generous: what fills the roster is members
-     * announcing themselves to the head, which nothing here drives or can
-     * predict. Raise it if a venue's larger rings are seen to fill slower.
-     */
-    static constexpr unsigned long SHORT_ROSTER_TIMEOUT_MS = 3000;
     static constexpr unsigned long kConfirmRebroadcastMs = 1000;
     static constexpr unsigned long kBracketRevealMs = 5000;
 
@@ -244,13 +238,9 @@ private:
     bool testRingMembersOverride = false;
     std::vector<std::array<uint8_t, 6>> confirmedSet;
 
-    // The ring roster as of closure. Read live from the RDC on the head that
-    // latched it, and taken from that head's RING_CLOSED on every other member.
-    // Non-empty is also the "a ring closed" latch, and nothing retires it while
-    // IDLE, so shouldEnterProposal pairs it with a liveness check.
+    // The exact ordered roster associated with proposalId.
     std::vector<std::array<uint8_t, 6>> ringMembers;
     DebouncedCondition ringBreakDebounce;
-    DebouncedCondition shortRosterDebounce;
     SimpleTimer ringClosedRebroadcastTimer;
     void sendRingClosed();
 
@@ -276,7 +266,11 @@ private:
     SimpleTimer confirmRebroadcastTimer;
 
     uint8_t lastBracketSeqId = 0;
-    uint8_t nextShootoutSeqId = 1;
+    uint8_t nextShootoutSeqId;
+    // Retain the previous head and number across a disconnect. An empty
+    // ringMembers means the previous offer can no longer be accepted.
+    std::array<uint8_t, 6> proposalHead{};
+    uint8_t proposalId = 0;
 
     // Retransmits for every command family this manager sends. Owned here, not
     // shared with the coordinator's: a fan-out armed by this manager must die
