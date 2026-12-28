@@ -39,5 +39,8 @@ bool MatchPushed::isPrimaryRequired() { return player->isHunter(); }
 bool MatchPushed::isAuxRequired() { return !player->isHunter(); }
 
 bool MatchPushed::transitionToMatchResult() {
+    // The peer can settle the draw while we are still waiting for its draw packet.
+    ShootoutManager* shootout = matchManager->getShootoutManager();
+    if (shootout && shootout->active() && !shootout->currentDrawMounted()) return true;
     return matchManager->matchResultsAreIn() || gracePeriodTimer.expired();
 }

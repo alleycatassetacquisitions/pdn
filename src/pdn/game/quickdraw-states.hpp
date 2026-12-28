@@ -292,10 +292,8 @@ public:
     bool transitionToMatchPushed() const;
     /** True when the remote peer's match result arrived before a local button press. */
     bool transitionToMatchReceivedResult() const;
-    /** True when the active shootout match forfeits in this device's favor on timeout. */
+    /** Wait for the coordinator after a shootout timeout. */
     bool transitionToShootoutSpectator() const;
-    /** True when the active shootout match forfeits against this device on timeout. */
-    bool transitionToShootoutEliminated() const;
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
@@ -309,7 +307,6 @@ private:
     bool transitionToMatchReceivedResultState = false;
     bool transitionToIdleState = false;
     bool transitionToShootoutSpectatorState = false;
-    bool transitionToShootoutEliminatedState = false;
     SimpleTimer matchTimer;
     static constexpr int MATCH_TIMEOUT = 4000;
 };
@@ -375,7 +372,6 @@ public:
     bool transitionToWin();
     bool transitionToLose();
     bool transitionToShootoutSpectator();
-    bool transitionToShootoutEliminated();
 
 private:
     Player* player;

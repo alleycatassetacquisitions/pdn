@@ -49,10 +49,13 @@ struct MultiDeviceNode {
     std::unique_ptr<Player> player;
     PosseManager* posse = nullptr;
     ShootoutManager* shootout = nullptr;
+    MockStorage storage;
+    MatchManager* timing = nullptr;
 
     /** Frees the owned PosseManager and ShootoutManager. */
     ~MultiDeviceNode() {
         delete shootout;
+        delete timing;
         delete posse;
     }
 
@@ -138,6 +141,9 @@ public:
             new PosseManager(node->player.get(), node->device->wirelessManager, node->rdc.get());
             node->shootout =
             new ShootoutManager(node->player.get(), node->device->wirelessManager, node->rdc.get());
+            node->timing = new MatchManager(node->device->wirelessManager);
+            node->timing->initialize(node->player.get(), &node->storage);
+            node->shootout->setMatchManager(node->timing);
             Player* p = node->player.get();
             RemoteDeviceCoordinator* r = node->rdc.get();
             PosseManager* c = node->posse;
@@ -332,6 +338,22 @@ public:
             PendingPacket p = std::move(pending.front());
             pending.pop();
             dispatch(p);
+        }
+    }
+
+    /** Both players submit their own observations through the simulated radios. */
+    void submitTimes(int fasterPlayer) {
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            MultiDeviceNode& n = *nodes[i];
+            if (!n.shootout->shouldPlay()) continue;
+            MatchManager& timing = *n.timing;
+            int ms = static_cast<int>(i) == fasterPlayer ? 100 : 200;
+            if (timing.isLocalHunter())
+                timing.setHunterDrawTime(ms);
+            else
+                timing.setBountyDrawTime(ms);
+            timing.setReceivedButtonPush();
+            n.shootout->finishLocalMatch();
         }
     }
 
@@ -568,8 +590,7 @@ protected:
                     m->onMatchStartFrame(fromMac, payload, payloadLen, seqId);
                     break;
                 case ShootoutCmd::MATCH_RESULT:
-                    if (payloadLen >= 13)
-                        m->onMatchResultReceived(payload, payload + 6, payload[12], seqId, fromMac);
+                    m->onMatchResultFrame(fromMac, payload, payloadLen, seqId);
                     break;
                 case ShootoutCmd::TOURNAMENT_END:
                     if (payloadLen >= 6) m->onTournamentEndReceived(fromMac, payload, seqId);
@@ -882,9 +903,7 @@ inline void shootoutFourDeviceFullTournament(PosseMultiDeviceFixture* suite) {
     for (int m = 0; m < 6; ++m) {
         int playerIdx = activePlayerIndex();
         if (playerIdx < 0) break;
-        // Have this player report a win. The other flow (opponent wins) is
-        // symmetric; picking one side keeps the test deterministic.
-        suite->node(playerIdx).shootout->finishLocalMatch(true);
+        suite->submitTimes(playerIdx);
         suite->deliverAllPackets();
         suite->syncAll();
         suite->deliverAllPackets();
@@ -965,7 +984,7 @@ inline void shootoutEightDeviceFullTournament(PosseMultiDeviceFixture* suite) {
             }
         }
         if (playerIdx < 0) break;
-        suite->node(playerIdx).shootout->finishLocalMatch(true);
+        suite->submitTimes(playerIdx);
         suite->deliverAllPackets();
         suite->syncAll();
         suite->deliverAllPackets();
@@ -1035,7 +1054,7 @@ inline void shootoutFourDeviceTwoTournamentsBackToBack(PosseMultiDeviceFixture* 
                 }
             }
             if (playerIdx < 0) break;
-            suite->node(playerIdx).shootout->finishLocalMatch(true);
+            suite->submitTimes(playerIdx);
             suite->deliverAllPackets();
             suite->syncAll();
             suite->deliverAllPackets();

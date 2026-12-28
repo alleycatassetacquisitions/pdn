@@ -22,6 +22,11 @@ MatchResult::~MatchResult() {
 void MatchResult::onStateMounted(PDN* pdn) {
     LOG_I(MATCH_RESULT_TAG, "Match result state mounted");
 
+    pdn->getHaptics()->setIntensity(0);
+    if (shootoutManager && shootoutManager->active()) {
+        shootoutManager->finishLocalMatch();
+        return;
+    }
     player->incrementMatchesPlayed();
 
     if (matchManager->didWin()) {
@@ -34,9 +39,6 @@ void MatchResult::onStateMounted(PDN* pdn) {
         player->incrementLosses();
     }
 
-    pdn->getHaptics()->setIntensity(0);
-
-    if (shootoutManager) shootoutManager->finishLocalMatch(wonBattle);
     matchManager->finalizeMatch();
 
     pdn->getDisplay()->invalidateScreen()->render();
@@ -76,11 +78,5 @@ bool MatchResult::transitionToLose() {
 }
 
 bool MatchResult::transitionToShootoutSpectator() {
-    if (!shootoutManager || !shootoutManager->active()) return false;
-    return wonBattle;
-}
-
-bool MatchResult::transitionToShootoutEliminated() {
-    if (!shootoutManager || !shootoutManager->active()) return false;
-    return !wonBattle;
+    return shootoutManager && shootoutManager->active();
 }

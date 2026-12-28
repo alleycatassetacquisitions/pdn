@@ -633,9 +633,8 @@ inline void matchShootoutTimeoutForfeitsTheMatchHunter(MatchStateTests* suite) {
     matchState.onStateLoop(&suite->device);
 
     EXPECT_TRUE(matchState.transitionToShootoutSpectator())
-    << "the match's bounty did not take the forfeit win";
-    EXPECT_FALSE(matchState.transitionToShootoutEliminated());
-    EXPECT_TRUE(shootout.isEliminated(opponent.data()));
+    << "a timeout must wait for the coordinator";
+    EXPECT_FALSE(shootout.isEliminated(opponent.data()));
 
     suite->ctx.shootoutManager = nullptr;
 }
@@ -1241,12 +1240,7 @@ inline void resultMatchFinalizedOnResult(MatchResultTests* suite) {
     SUCCEED();
 }
 
-// The ordinary press-and-lose path, with no timeout involved. The winner's
-// MATCH_RESULT lands while this device's match is still running — on hardware
-// that is the whole race — and MatchResult mounts after it. Resolving the outcome
-// from the standing role there put the loser on the winner branch, so one match
-// produced two eliminations and a two-player final could eliminate both
-// finalists.
+// Local draw times alone must not eliminate anyone on a follower.
 inline void resultShootoutLoserDoesNotClaimTheWin(MatchResultTests* suite) {
     uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
     ShootoutManager shootout(suite->player, suite->device.wirelessManager,
@@ -1264,15 +1258,12 @@ inline void resultShootoutLoserDoesNotClaimTheWin(MatchResultTests* suite) {
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
 
-    shootout.onMatchResultReceived(opponent.data(), selfMac, 0, 9, opponent.data());
-    ASSERT_EQ(shootout.getPhase(), ShootoutManager::Phase::BETWEEN_MATCHES);
+    ASSERT_EQ(shootout.getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
 
     MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
 
-    EXPECT_FALSE(resultState.transitionToShootoutSpectator())
-        << "the loser took the winner branch";
-    EXPECT_TRUE(resultState.transitionToShootoutEliminated());
+    EXPECT_TRUE(resultState.transitionToShootoutSpectator());
     EXPECT_FALSE(shootout.isEliminated(opponent.data()))
         << "one match produced two eliminations";
 
@@ -1953,4 +1944,18 @@ inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* 
 
     delete hub;
     delete session;
+}
+
+TEST_F(MatchStateTests, pressOnGraceExpiryKeepsRecordedTime) {
+    matchManager->setBountyDrawTime(150);
+    matchManager->setReceivedDrawResult();
+    MatchReceivedResult state(ctx);
+    state.onStateMounted(&device);
+    fakeClock->advance(751);
+    matchManager->setHunterDrawTime(180);
+    matchManager->setReceivedButtonPush();
+    state.onStateLoop(&device);
+    EXPECT_TRUE(state.transitionToMatchResult());
+    EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 180u);
+    state.onStateDismounted(&device);
 }

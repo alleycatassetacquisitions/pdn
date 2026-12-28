@@ -113,10 +113,6 @@ void MatchApp::populateStateMap() {
     [matchState]() { return matchState->transitionToShootoutSpectator(); },
     StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_SPECTATOR));
 
-    matchState->addAppTransition(
-    [matchState]() { return matchState->transitionToShootoutEliminated(); },
-    StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_ELIMINATED));
-
     matchState->addAppTransition([matchState]() { return matchState->transitionToIdle(); },
                                  StateId(HUB_APP_ID), StateId(IDLE));
 
@@ -156,10 +152,6 @@ void MatchApp::populateStateMap() {
     matchResult->addAppTransition(
     [matchResult]() { return matchResult->transitionToShootoutSpectator(); },
     StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_SPECTATOR));
-
-    matchResult->addAppTransition(
-    [matchResult]() { return matchResult->transitionToShootoutEliminated(); },
-    StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_ELIMINATED));
 
     win->addTransition(
         [win]() { return win->resetGame(); },
@@ -210,8 +202,7 @@ void ShootoutApp::populateStateMap() {
     bracketReveal->addAppTransition(play, StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
     bracketReveal->addTransition(
     [manager]() {
-        return manager && (manager->getPhase() == ShootoutManager::Phase::MATCH_IN_PROGRESS ||
-                           manager->getPhase() == ShootoutManager::Phase::BETWEEN_MATCHES);
+        return manager && manager->getPhase() == ShootoutManager::Phase::MATCH_IN_PROGRESS;
     },
     spectator);
     bracketReveal->addTransition(phaseIsAborted, aborted);
@@ -220,6 +211,8 @@ void ShootoutApp::populateStateMap() {
     spectator->addAppTransition(play, StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
     spectator->addTransition(ended, finalStandings);
     spectator->addTransition(phaseIsAborted, aborted);
+    spectator->addTransition([manager]() { return manager && manager->localEliminated(); },
+                             eliminated);
 
     eliminated->addTransition(ended, finalStandings);
     eliminated->addTransition(phaseIsAborted, aborted);
