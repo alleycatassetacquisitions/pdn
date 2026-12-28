@@ -1884,22 +1884,20 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
 
     posseManager->onRoleAnnounceReceived(challenger, challenger);
     ASSERT_TRUE(posseManager->isSupporter());
-    posseManager->sendConfirm();
-    ASSERT_EQ(confirmsSent, 1);
-
     ASSERT_NE(suite->chainGameEventHandler, nullptr);
     ChainGameEventPayload countdown{};
     countdown.event_type = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
-    countdown.seqId = 0;
-    // The frame is broadcast and the challenger it names is what admits it, so an
-    // unset challengerMac here would be dropped before the reset under test runs.
+    countdown.roundId = 1;
     memcpy(countdown.challengerMac, challenger, 6);
     suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
                                  sizeof(countdown), suite->chainGameEventCtx);
 
-    // The press is spent, so the challenger change must not resurrect it.
-    uint8_t secondChallenger[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
-    posseManager->onRoleAnnounceReceived(challenger, secondChallenger);
+    ASSERT_TRUE(posseManager->sendConfirm());
+    ASSERT_EQ(confirmsSent, 1);
+    countdown.roundId = 2;
+    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    posseManager->onRoleAnnounceReceived(challenger, challenger);
     EXPECT_EQ(confirmsSent, 1);
 
     delete session;
@@ -1935,12 +1933,39 @@ inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* 
     countdown.seqId = 0;
     memcpy(countdown.challengerMac, challenger, 6);
     ASSERT_NE(suite->chainGameEventHandler, nullptr);
+    SupporterReady* supporterReady =
+    static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
+    const uint8_t otherRadio[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
     suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
                                  sizeof(countdown), suite->chainGameEventCtx);
+    EXPECT_FALSE(supporterReady->buttonArmed);
+    countdown.roundId = 0x234567890abcdef1ULL;
+    suite->chainGameEventHandler(otherRadio, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    EXPECT_FALSE(supporterReady->buttonArmed);
 
-    SupporterReady* supporterReady =
-        static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
-    EXPECT_TRUE(supporterReady->buttonArmed);
+    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    ASSERT_TRUE(supporterReady->buttonArmed);
+
+    uint64_t pressedRoundId = 0;
+    EXPECT_CALL(*suite->device.mockPeerComms,
+                sendData(_, PktType::kChainConfirm, _, sizeof(ChainConfirmPayload)))
+    .WillOnce([&](const uint8_t*, PktType, const uint8_t* data, size_t) {
+        ChainConfirmPayload confirm;
+        memcpy(&confirm, data, sizeof(confirm));
+        pressedRoundId = confirm.roundId;
+        return 1;
+    });
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    EXPECT_EQ(pressedRoundId, 0x234567890abcdef1ULL);
+    EXPECT_TRUE(supporterReady->hasConfirmed);
+
+    // A duplicated countdown is not another invitation to press.
+    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+    EXPECT_TRUE(supporterReady->hasConfirmed);
 
     delete hub;
     delete session;

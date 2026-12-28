@@ -177,6 +177,14 @@ public:
         }
     }
 
+    /** Connects nodes zero through last before settling their links together. */
+    void connectPrefix(size_t last) {
+        ASSERT_LT(last, nodes.size());
+        for (size_t i = 1; i <= last; ++i)
+            cables.push_back({i, i - 1});
+        settleLinks();
+    }
+
     // Plugs a cable from device i's OUTPUT into device (i-1)'s INPUT, then runs
     // the links until they settle. Both sides end CONNECTED via the real HELLO
     // + ESP-NOW context exchange.
@@ -255,6 +263,12 @@ public:
         for (auto& n : nodes) {
             if (n->shootout->shouldEnterProposal()) n->shootout->startProposal();
         }
+    }
+
+    /** Removes the last physical cable while continuing HELLO on the remaining links. */
+    void unplugLastCable() {
+        cables.pop_back();
+        settleLinks();
     }
 
     /** Advances the clock on all devices in lockstep. */
@@ -339,6 +353,12 @@ public:
             pending.pop();
             dispatch(p);
         }
+    }
+
+    /** Broadcasts a new round through the same packet routes as a mounted match countdown. */
+    void startPosseRound(size_t challenger) {
+        node(challenger).posse->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
+        deliverAllPackets();
     }
 
     /** Both players submit their own observations through the simulated radios. */
@@ -534,12 +554,12 @@ protected:
         // broadcast clears confirmSent here where hardware discards the frame.
         n.device->wirelessManager->setEspNowPacketHandler(
         PktType::kChainGameEvent,
-        [](const uint8_t*, const uint8_t* data, const size_t dataLen, void* ctx) {
+        [](const uint8_t* sender, const uint8_t* data, const size_t dataLen, void* ctx) {
             if (dataLen != sizeof(ChainGameEventPayload)) return;
             const ChainGameEventPayload* p = reinterpret_cast<const ChainGameEventPayload*>(data);
             PosseManager* manager = static_cast<PosseManager*>(ctx);
-            if (!manager->isEventFromOwnChallenger(p->challengerMac)) return;
-            manager->onChainGameEventReceived(p->event_type);
+            if (!manager->isEventFromOwnChallenger(sender, p->challengerMac)) return;
+            manager->onChainGameEventReceived(p->event_type, p->roundId);
         },
         posse);
     }
@@ -692,6 +712,7 @@ inline void posseMultiDeviceConfirmDeliveredToChallenger(PosseMultiDeviceFixture
     ASSERT_EQ(memcmp(d2.posse->getChallengerMac(), d0.mac, 6), 0);
     ASSERT_EQ(d0.posse->getBoostMs(), 0u);
 
+    suite->startPosseRound(0);
     // D2 is two cables from the challenger and shares none of them with it.
     d2.posse->sendConfirm();
     suite->deliverAllPackets();
@@ -738,7 +759,7 @@ inline void posseMultiDeviceBoostScalesWithChainDepth(PosseMultiDeviceFixture* s
     // Every supporter is on the roster before a single press, which is what lets
     // a COUNTDOWN reach a device that has not confirmed yet.
     ASSERT_EQ(challenger.posse->getSupporterChainPeers().size(), 3u);
-
+    suite->startPosseRound(0);
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
         suite->node(i).posse->sendConfirm();
         suite->deliverAllPackets();
@@ -746,6 +767,84 @@ inline void posseMultiDeviceBoostScalesWithChainDepth(PosseMultiDeviceFixture* s
 
     EXPECT_EQ(challenger.posse->getConfirmedSupporterCount(), 3u);
     EXPECT_EQ(challenger.posse->getBoostMs(), 3 * PosseManager::BOOST_PER_SUPPORTER_MS);
+}
+
+inline void posseMultiDeviceBountyBranchTracksDeparture(PosseMultiDeviceFixture* suite) {
+    suite->spawnDevices(3);
+    for (size_t i = 0; i < 3; ++i)
+        suite->node(i).player->setIsHunter(false);
+    // Bounties follow the cable in the reverse direction: 2 is the challenger.
+    suite->connectOutputToPrev(2);
+    suite->connectOutputToPrev(1);
+    MultiDeviceNode& challenger = suite->node(2);
+    ASSERT_TRUE(challenger.posse->isChallenger());
+    ASSERT_EQ(challenger.posse->getSupporterChainPeers().size(), 2u);
+    suite->startPosseRound(2);
+    suite->node(1).posse->sendConfirm();
+    suite->node(0).posse->sendConfirm();
+    suite->deliverAllPackets();
+    ASSERT_EQ(challenger.posse->getConfirmedSupporterCount(), 2u);
+
+    suite->unplugLastCable();
+    ASSERT_EQ(challenger.posse->getSupporterChainPeers().size(), 1u);
+    EXPECT_EQ(challenger.posse->getConfirmedSupporterCount(), 1u);
+    suite->connectOutputToPrev(1);
+    EXPECT_EQ(challenger.posse->getSupporterChainPeers().size(), 2u);
+    EXPECT_EQ(challenger.posse->getConfirmedSupporterCount(), 1u);
+}
+
+inline void posseMultiDeviceBranchGrowthStopsAtCapacity(PosseMultiDeviceFixture* suite) {
+    const size_t enrolled = 21;
+    const size_t extra = enrolled + 1;
+    suite->spawnDevices(extra + 1);
+    suite->setAllHunters();
+    suite->connectPrefix(enrolled);
+    // Allow the periodic role cascade to repair any application misses during
+    // simultaneous link-up before pricing the fully enrolled branch.
+    suite->advanceClock(PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS + 1);
+    suite->syncAll();
+    suite->deliverAllPackets();
+    MultiDeviceNode& challenger = suite->node(0);
+    suite->startPosseRound(0);
+    for (size_t i = 1; i <= enrolled; ++i)
+        suite->node(i).posse->sendConfirm();
+    suite->deliverAllPackets();
+    const std::vector<std::array<uint8_t, 6>> fullBranch =
+    challenger.posse->getSupporterChainPeers();
+    ASSERT_EQ(fullBranch.size(), enrolled);
+    ASSERT_EQ(challenger.posse->getConfirmedSupporterCount(), enrolled);
+    EXPECT_EQ(challenger.posse->getBoostMs(), 270u);
+    suite->connectOutputToPrev(extra);
+    suite->node(extra).posse->sendConfirm();
+    suite->deliverAllPackets();
+    EXPECT_EQ(challenger.posse->getSupporterChainPeers(), fullBranch);
+    EXPECT_EQ(challenger.posse->getConfirmedSupporterCount(), enrolled);
+    EXPECT_EQ(challenger.posse->getBoostMs(), 270u);
+}
+
+inline void posseMultiDeviceBackstopRepairsMissedAnnounce(PosseMultiDeviceFixture* suite) {
+    suite->spawnDevices(3);
+    suite->setAllHunters();
+    MultiDeviceNode& middle = suite->node(1);
+    PeerCommsInterface::PacketCallback receive = middle.roleAnnounceHandler;
+    // The fixture reports MAC success, but the application misses the announce.
+    middle.roleAnnounceHandler = [](const uint8_t*, const uint8_t*, size_t, void*) {};
+    suite->connectLinearHunterChain();
+    ASSERT_EQ(middle.posse->getChallengerMac(), nullptr);
+    ASSERT_EQ(suite->node(0).posse->getSupporterChainPeers().size(), 1u);
+    middle.roleAnnounceHandler = receive;
+    for (unsigned long elapsed = 0; elapsed <= PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS;
+         elapsed += RemoteDeviceCoordinator::HELLO_CADENCE_MS) {
+        suite->advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
+        suite->syncAll();
+        suite->deliverAllPackets();
+    }
+    ASSERT_NE(suite->node(2).posse->getChallengerMac(), nullptr);
+    EXPECT_EQ(memcmp(suite->node(2).posse->getChallengerMac(), suite->node(0).mac, 6), 0);
+    suite->startPosseRound(0);
+    suite->node(2).posse->sendConfirm();
+    suite->deliverAllPackets();
+    EXPECT_EQ(suite->node(0).posse->getConfirmedSupporterCount(), 1u);
 }
 
 // The challenger's COUNTDOWN/WIN/LOSS have to land on every supporter, not just
@@ -792,11 +891,12 @@ inline void posseMultiDeviceGameEventReachesDistantSupporter(PosseMultiDeviceFix
 
     // Every supporter, at every depth, filters on the challenger the event names.
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
-        EXPECT_TRUE(suite->node(i).posse->isEventFromOwnChallenger(challenger.mac))
+        EXPECT_TRUE(suite->node(i).posse->isEventFromOwnChallenger(challenger.mac, challenger.mac))
         << "node " << i << " would reject its own challenger's event";
     }
     uint8_t strangerChallenger[6] = {0x77, 0x77, 0x77, 0x77, 0x77, 0x77};
-    EXPECT_FALSE(suite->node(3).posse->isEventFromOwnChallenger(strangerChallenger));
+    EXPECT_FALSE(
+    suite->node(3).posse->isEventFromOwnChallenger(challenger.mac, strangerChallenger));
 }
 
 // End-to-end Shootout consensus: 4 devices form a ring, each confirms,
@@ -1141,8 +1241,14 @@ inline void posseMultiDeviceOneSidedHelloDropoutRecoversChain(PosseMultiDeviceFi
     ASSERT_TRUE(d1.posse->isChallenger());
 
     suite->settleLinks();
-    suite->syncAll();
-    suite->deliverAllPackets();
+    // An announcement received while Connecting is not authoritative. The
+    // already-connected head must renew it within one backstop after recovery.
+    for (unsigned long elapsed = 0; elapsed <= PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS;
+         elapsed += RemoteDeviceCoordinator::HELLO_CADENCE_MS) {
+        suite->advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
+        suite->syncAll();
+        suite->deliverAllPackets();
+    }
 
     EXPECT_TRUE(d0.posse->isChallenger());
     EXPECT_TRUE(d1.posse->isSupporter());
@@ -1152,6 +1258,7 @@ inline void posseMultiDeviceOneSidedHelloDropoutRecoversChain(PosseMultiDeviceFi
     ASSERT_NE(d2.posse->getChallengerMac(), nullptr);
     EXPECT_EQ(memcmp(d2.posse->getChallengerMac(), d0.mac, 6), 0);
 
+    suite->startPosseRound(0);
     d1.posse->sendConfirm();
     d2.posse->sendConfirm();
     suite->deliverAllPackets();

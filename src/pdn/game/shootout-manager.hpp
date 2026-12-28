@@ -271,10 +271,13 @@ private:
 
     uint8_t lastBracketSeqId = 0;
     uint8_t nextShootoutSeqId;
-    // Retain the previous head and number across a disconnect. An empty
-    // ringMembers means the previous offer can no longer be accepted.
     std::array<uint8_t, 6> proposalHead{};
     uint8_t proposalId = 0;
+    // After link loss the old offer can restore the roster, but only a distinct
+    // offer establishes ordering again: a restarted head may count from one.
+    bool proposalOrderInterrupted = false;
+    // Survives the aborted screen's reset while the same oversized ring stays cabled.
+    bool ringOverflowReported = false;
 
     // Retransmits for every command family this manager sends. Owned here, not
     // shared with the coordinator's: a fan-out armed by this manager must die
