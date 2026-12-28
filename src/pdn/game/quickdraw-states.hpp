@@ -6,7 +6,6 @@
 #include "utils/debounced-condition.hpp"
 #include "state/state.hpp"
 #include "state/connect-state.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
 #include "wireless/symbol-wireless-manager.hpp"
 #include "wireless/remote-debug-manager.hpp"
 #include "game/match-manager.hpp"
@@ -14,23 +13,40 @@
 #include "game/quickdraw-resources.hpp"
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstddef>
 #include <cstdlib>
 #include <queue>
 #include <string>
 #include "device/remote-device-coordinator.hpp"
-#include "game/chain-duel-manager.hpp"
+#include "game/posse-manager.hpp"
 #include "game/shootout-manager.hpp"
+
+/**
+ * Bundle of the shared game-wide managers a state may need. Built by the
+ * GameSession that owns them and handed to every state so a new manager is a
+ * one-line addition here rather than a constructor change across every state.
+ * All pointers are non-owning; states read only the fields they use.
+ */
+struct GameContext {
+    Player* player = nullptr;
+    MatchManager* matchManager = nullptr;
+    RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
+    PosseManager* posseManager = nullptr;
+    ShootoutManager* shootoutManager = nullptr;
+    SymbolWirelessManager* symbolWirelessManager = nullptr;
+    WirelessManager* wirelessManager = nullptr;
+};
 
 enum QuickdrawStateId {
     SLEEP = 6,
     AWAKEN_SEQUENCE = 7,
     IDLE = 8,
-    DUEL_COUNTDOWN = 13,
-    DUEL = 14,
-    DUEL_PUSHED = 15,
-    DUEL_RECEIVED_RESULT = 16,
-    DUEL_RESULT = 17,
+    MATCH_COUNTDOWN = 13,
+    MATCH = 14,
+    MATCH_PUSHED = 15,
+    MATCH_RECEIVED_RESULT = 16,
+    MATCH_RESULT = 17,
     WIN = 18,
     LOSE = 19,
     UPLOAD_MATCHES = 20,
@@ -50,7 +66,8 @@ enum QuickdrawStateId {
 
 class Sleep : public TypedState<PDN> {
 public:
-    explicit Sleep(Player* player);
+    /** Creates the dormant state that precedes the wake sequence. */
+    explicit Sleep(const GameContext& ctx);
     ~Sleep();
 
     void onStateMounted(PDN* pdn) override;
@@ -62,16 +79,13 @@ private:
     bool transitionToAwakenSequenceState = false;
     SimpleTimer dormantTimer;
     Player* player;
-    bool breatheUp = true;
-    int ledBrightness = 0;
-    float pwm_val = 0.0;
-    static constexpr int smoothingPoints = 255;
     static constexpr unsigned long SLEEP_DURATION = 60000UL;
 };
 
 class AwakenSequence : public TypedState<PDN> {
 public:
-    explicit AwakenSequence(Player* player);
+    /** Creates the wake sequence that leads into idle play. */
+    explicit AwakenSequence(const GameContext& ctx);
     ~AwakenSequence() override;
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -89,13 +103,15 @@ private:
 
 class Idle : public ConnectState<PDN> {
 public:
-    Idle(Player *player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, ChainDuelManager* chainDuelManager);
+    /** Creates the state that displays player stats and waits for a game connection. */
+    explicit Idle(const GameContext& ctx);
     ~Idle();
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
-    bool transitionToDuelCountdown();
+    /** True once MatchManager has initialized a match and countdown can begin. */
+    bool transitionToMatchCountdown();
     bool transitionToSupporterReady();
     void renderStats(PDN* pdn);
     bool transitionToSymbol();
@@ -103,7 +119,7 @@ public:
 private:
     Player *player;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
     bool matchInitialized = false;
     bool displayIsDirty = false;
     int statsIndex = 0;
@@ -113,17 +129,20 @@ private:
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
 
+    DebouncedCondition openChain;
     SimpleTimer matchInitializationTimer;
-    const int MATCH_INITIALIZATION_TIMEOUT = 1000;
-
-    bool transitionToSymbolState = false;
+    // Two retransmit spans (the hunter's SEND_MATCH_ID, then the bounty's ack) plus
+    // 250 ms margin: a bounty whose ack lands after the hunter gave up counts down alone.
+    static constexpr int MATCH_INITIALIZATION_TIMEOUT =
+    2 * static_cast<int>(Resender::RETRANSMIT_SPAN_MS) + 250;
 
     // void serialEventCallbacks(const std::string& message);
 };
 
 class SupporterReady : public ConnectState<PDN> {
 public:
-    SupporterReady(Player *player, RemoteDeviceCoordinator* remoteDeviceCoordinator, ChainDuelManager* chainDuelManager);
+    /** Creates the state where a supporter follows the challenger's draw. */
+    explicit SupporterReady(const GameContext& ctx);
     ~SupporterReady();
 
     void onStateMounted(PDN* pdn) override;
@@ -131,30 +150,24 @@ public:
     void onStateDismounted(PDN* pdn) override;
     bool transitionToIdle();
 
-    // Called by Quickdraw's chain-game-event packet handler.
+    // Called by GameSession's chain-game-event packet handler.
     void onChainGameEventReceived(uint8_t event_type, const uint8_t* senderMac);
 
 public:
     // Button callback in onStateMounted uses these via `this` capture.
-    // Atomic because the ESP-NOW packet callback (WiFi task on hardware) and
-    // the button press / state-loop callbacks (main task) read and write them
-    // concurrently.
     Player *player;
     std::atomic<bool> buttonArmed{false};
     std::atomic<bool> hasConfirmed{false};
     std::atomic<bool> displayIsDirty{true};
     std::atomic<bool> ledsAreDirty{true};
     std::atomic<int> lastResult{0};
-    // resultClearTimer is touched only by onStateLoop (main task). The
-    // packet handler (WiFi task) communicates via the atomic lastResult;
-    // onStateLoop detects transitions and manages the timer here.
     SimpleTimer resultClearTimer;
     PDN* cachedPDN = nullptr;
 
     void startLEDs(PDN* pdn, bool armed, bool confirmed);
 
 private:
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
     bool transitionToIdleFlag = false;
     int lastProcessedResult_ = 0;  // main-task-only; mirrors lastResult
 
@@ -162,18 +175,56 @@ private:
     bool isAuxRequired() override;
 };
 
+/**
+ * A match state returns to Idle on a persistent disconnect, but never while a
+ * tournament is live — the shootout's own ring-break/ABORT teardown owns that
+ * path. The debounce ages on wall clock even when unsampled, so a run started
+ * before the tournament went live would fire the instant the shootout ends;
+ * reset it while active so a fresh full window is always required afterward.
+ */
+inline bool matchReturnsToIdle(ConnectState<PDN>& matchState, ShootoutManager* shootout) {
+    if (shootout && shootout->active()) {
+        matchState.resetDisconnectDebounce();
+        return false;
+    }
+    return matchState.isPersistentlyDisconnected();
+}
 
+/** Draws the last match's stats card over a Win or Lose screen. */
+inline void renderLastMatchStats(Display* display, const LastMatchDisplay& stats) {
+    if (!stats.hasData) return;
+    const bool hasBoost = stats.boostMs > 0;
+    const bool hasPenalty = stats.penaltyMs > 0;
+    // One buffer serves every line: drawText copies into the frame buffer at once.
+    char line[28];
+    display->drawImage(Image(image_stats_card, 60, 64, 0, 0));
+    snprintf(line, sizeof(line), "You:%4ld", stats.myTimeMs);
+    display->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)->drawText(line, 2, 12);
+    if (hasBoost) {
+        snprintf(line, sizeof(line), "Boost: %lu",
+                 stats.boostMs / PosseManager::BOOST_PER_SUPPORTER_MS);
+        display->drawText(line, 2, hasPenalty ? 24 : 28);
+    }
+    if (hasPenalty) {
+        snprintf(line, sizeof(line), "Pen:+%lu", stats.penaltyMs);
+        display->drawText(line, 2, hasBoost ? 36 : 28);
+    }
+    snprintf(line, sizeof(line), "Opp:%4ld", stats.opponentTimeMs);
+    display->drawText(line, 2, (hasBoost && hasPenalty) ? 48 : 44);
+}
 
-class DuelCountdown : public ConnectState<PDN> {
+class MatchCountdown : public ConnectState<PDN> {
 public:
-    DuelCountdown(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, ChainDuelManager* chainDuelManager);
-    ~DuelCountdown();
+    /** Constructs the pre-match 3-2-1 countdown state. */
+    explicit MatchCountdown(const GameContext& ctx);
+    /** Destroys the countdown state. */
+    ~MatchCountdown() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
-    bool shallWeBattle();
-    bool disconnectedBackToIdle();
+    /** True once the countdown has reached BATTLE. */
+    bool shallWeBattle() const;
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
@@ -200,7 +251,7 @@ private:
             } else if(step == CountdownStep::ONE) {
                 this->animationConfig.initialState = COUNTDOWN_ONE_STATE;
             } else if(step == CountdownStep::BATTLE) {
-                this->animationConfig.initialState = COUNTDOWN_DUEL_STATE;
+                this->animationConfig.initialState = COUNTDOWN_MATCH_STATE;
             }
         }
 
@@ -224,24 +275,29 @@ private:
     const CountdownStage countdownQueue[4] = {THREE, TWO, ONE, BATTLE};
     int currentStepIndex = 0;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
 };
 
 class ShootoutManager;
 
-class Duel : public ConnectState<PDN> {
+class MatchState : public ConnectState<PDN> {
 public:
-    Duel(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, ChainDuelManager* chainDuelManager, ShootoutManager* shootoutManager);
-    ~Duel();
+    /** Constructs the active match draw-window state. */
+    explicit MatchState(const GameContext& ctx);
+    /** Destroys the active match state. */
+    ~MatchState() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
-    bool transitionToIdle();
-    bool transitionToDuelPushed();
-    bool transitionToDuelReceivedResult();
-    bool transitionToShootoutSpectator();
-    bool transitionToShootoutEliminated();
+    /** True when the match timed out without a button press in standalone play. */
+    bool transitionToIdle() const;
+    /** True when the local player pressed the draw button during the active window. */
+    bool transitionToMatchPushed() const;
+    /** True when the remote peer's match result arrived before a local button press. */
+    bool transitionToMatchReceivedResult() const;
+    /** Wait for the coordinator after a shootout timeout. */
+    bool transitionToShootoutSpectator() const;
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
@@ -249,28 +305,28 @@ public:
 private:
     Player* player;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
     ShootoutManager* shootoutManager;
-    parameterizedCallbackFunction buttonPress;
-    bool transitionToDuelPushedState = false;
-    bool transitionToDuelReceivedResultState = false;
+    bool transitionToMatchPushedState = false;
+    bool transitionToMatchReceivedResultState = false;
     bool transitionToIdleState = false;
     bool transitionToShootoutSpectatorState = false;
-    bool transitionToShootoutEliminatedState = false;
-    SimpleTimer duelTimer;
-    const int DUEL_TIMEOUT = 4000;
+    SimpleTimer matchTimer;
+    static constexpr int MATCH_TIMEOUT = 4000;
 };
 
-class DuelPushed : public ConnectState<PDN> {
+class MatchPushed : public ConnectState<PDN> {
 public:
-    DuelPushed(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator);
-    ~DuelPushed();
+    /** Constructs the post-press grace-period state. */
+    explicit MatchPushed(const GameContext& ctx);
+    /** Destroys the post-press grace-period state. */
+    ~MatchPushed() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
-    bool transitionToDuelResult();
-    bool disconnectedBackToIdle();
+    /** True once both results are present or the post-press grace period expires. */
+    bool transitionToMatchResult();
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
@@ -279,51 +335,51 @@ private:
     Player* player;
     MatchManager* matchManager;
     SimpleTimer gracePeriodTimer;
-    const int DUEL_RESULT_GRACE_PERIOD = 900;
+    // Opponent's 750ms BUTTON_PUSH_GRACE_PERIOD + 1500ms NEVER_PRESSED retry span + 250ms margin.
+    static constexpr int MATCH_RESULT_GRACE_PERIOD = 2500;
 };
 
-class DuelReceivedResult : public ConnectState<PDN> {
+class MatchReceivedResult : public ConnectState<PDN> {
 public:
-    DuelReceivedResult(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator);
-    ~DuelReceivedResult();
+    /** Constructs the state waiting for a local counter-press after receiving peer result. */
+    explicit MatchReceivedResult(const GameContext& ctx);
+    /** Destroys the received-result grace-period state. */
+    ~MatchReceivedResult() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
-    bool transitionToDuelResult();
-    bool disconnectedBackToIdle();
+    /** True once the counter-press arrives or the grace period expires. */
+    bool transitionToMatchResult();
 
     bool isPrimaryRequired() override;
     bool isAuxRequired() override;
 
 private:
     SimpleTimer buttonPushGraceTimer;
-    bool transitionToDuelResultState = false;
+    bool transitionToMatchResultState = false;
     const int BUTTON_PUSH_GRACE_PERIOD = 750;
     Player* player;
     MatchManager* matchManager;
 };
 
-class DuelResult : public TypedState<PDN> {
+class MatchResult : public TypedState<PDN> {
 public:
-    DuelResult(Player* player, MatchManager* matchManager, QuickdrawWirelessManager* quickdrawWirelessManager, ShootoutManager* shootoutManager);
-    ~DuelResult();
+    /** Constructs the match outcome evaluation state. */
+    explicit MatchResult(const GameContext& ctx);
+    /** Destroys the match outcome evaluation state. */
+    ~MatchResult() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
     bool transitionToWin();
     bool transitionToLose();
-    // Shootout takes priority over the regular Win/Lose paths when a tournament
-    // is active; reportLocalWin fires once on the spectator transition so the
-    // bracket advances exactly once per match.
     bool transitionToShootoutSpectator();
-    bool transitionToShootoutEliminated();
 
 private:
     Player* player;
     MatchManager* matchManager;
-    QuickdrawWirelessManager* quickdrawWirelessManager;
     ShootoutManager* shootoutManager;
     bool wonBattle = false;
     bool captured = false;
@@ -331,7 +387,8 @@ private:
 
 class Win : public TypedState<PDN> {
 public:
-    Win(Player *player, ChainDuelManager* chainDuelManager, MatchManager* matchManager);
+    /** Creates the victory state for the completed match. */
+    explicit Win(const GameContext& ctx);
     ~Win();
 
     void onStateMounted(PDN* pdn) override;
@@ -343,14 +400,15 @@ public:
 private:
     SimpleTimer winTimer = SimpleTimer();
     Player *player;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
 };
 
 class Lose : public TypedState<PDN> {
 public:
-    Lose(Player *player, ChainDuelManager* chainDuelManager, MatchManager* matchManager);
+    /** Creates the defeat state for the completed match. */
+    explicit Lose(const GameContext& ctx);
     ~Lose();
 
     void onStateMounted(PDN* pdn) override;
@@ -362,14 +420,15 @@ public:
 private:
     SimpleTimer loseTimer = SimpleTimer();
     Player *player;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
 };
 
 class UploadMatchesState : public TypedState<PDN> {
 public:
-    UploadMatchesState(Player* player, WirelessManager* wirelessManager, MatchManager* matchManager);
+    /** Creates the state that uploads stored match results before sleep. */
+    explicit UploadMatchesState(const GameContext& ctx);
     ~UploadMatchesState();
 
     void onStateMounted(PDN* pdn) override;
@@ -391,89 +450,53 @@ private:
     bool shouldRetryUpload = false;
 };
 
-static constexpr unsigned long kLoopBreakDebounceMs = 500;
-
 class ShootoutProposal : public TypedState<PDN> {
 public:
-    ShootoutProposal(ShootoutManager* shootout, ChainDuelManager* chainDuelManager);
+    /** Creates the state where ring members confirm tournament participation. */
+    explicit ShootoutProposal(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
 
     bool transitionToBracketReveal();
-    bool transitionToIdle();
-    bool transitionToAborted();
 
 private:
-    ShootoutManager* shootout_;
-    ChainDuelManager* chainDuelManager_;
+    ShootoutManager* shootoutManager = nullptr;
+
     bool shouldGoToReveal_ = false;
-    bool shouldGoToIdle_ = false;
-    bool shouldGoToAborted_ = false;
-    DebouncedCondition loopBreakDebounce_;
 };
 
 class ShootoutBracketReveal : public TypedState<PDN> {
 public:
-    ShootoutBracketReveal(ShootoutManager* shootout, ChainDuelManager* chainDuelManager);
+    /** Shows the bracket until a pairing or final standings arrive. */
+    ShootoutBracketReveal();
     void onStateMounted(PDN* pdn) override;
-    void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-
-    bool transitionToDuelCountdown();
-    bool transitionToSpectator();
-    bool transitionToAborted();
-    bool transitionToIdle();
-
-private:
-    ShootoutManager* shootout_;
-    ChainDuelManager* chainDuelManager_;
-    bool shouldGoToDuelCountdown_ = false;
-    bool shouldGoToSpectator_ = false;
-    bool shouldGoToAborted_ = false;
-    bool shouldGoToIdle_ = false;
-    DebouncedCondition loopBreakDebounce_;
 };
 
 class ShootoutSpectator : public TypedState<PDN> {
 public:
-    explicit ShootoutSpectator(ShootoutManager* shootout);
+    /** Creates the state that displays the current pairing to spectators. */
+    explicit ShootoutSpectator(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-
-    bool transitionToDuelCountdown();
-    bool transitionToFinalStandings();
-    bool transitionToAborted();
 
 private:
-    ShootoutManager* shootout_;
-    bool shouldGoToDuelCountdown_ = false;
-    bool shouldGoToFinalStandings_ = false;
-    bool shouldGoToAborted_ = false;
+    ShootoutManager* shootout;
     std::array<uint8_t, 6> lastDisplayedA_{};
     std::array<uint8_t, 6> lastDisplayedB_{};
 };
 
 class ShootoutEliminated : public TypedState<PDN> {
 public:
-    explicit ShootoutEliminated(ShootoutManager* shootout);
+    /** Shows a local loss until the coordinator restores play or ends the tournament. */
+    ShootoutEliminated();
     void onStateMounted(PDN* pdn) override;
-    void onStateLoop(PDN* pdn) override;
-    void onStateDismounted(PDN* pdn) override;
-
-    bool transitionToFinalStandings();
-    bool transitionToAborted();
-
-private:
-    ShootoutManager* shootout_;
-    bool shouldGoToFinalStandings_ = false;
-    bool shouldGoToAborted_ = false;
 };
 
 class ShootoutFinalStandings : public TypedState<PDN> {
 public:
-    ShootoutFinalStandings(ShootoutManager* shootout, ChainDuelManager* chainDuelManager);
+    /** Creates the winner display shown until the ring opens. */
+    explicit ShootoutFinalStandings(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
@@ -482,14 +505,15 @@ public:
     bool transitionToSleep();
 
 private:
-    ShootoutManager* shootout_;
-    ChainDuelManager* chainDuelManager_;
+    ShootoutManager* shootoutManager = nullptr;
+    RemoteDeviceCoordinator* remoteDeviceCoordinator;
     bool shouldGoToSleep_ = false;
 };
 
 class ShootoutAborted : public TypedState<PDN> {
 public:
-    explicit ShootoutAborted(ShootoutManager* shootout);
+    /** Creates the timed cancellation display shown before returning to idle. */
+    explicit ShootoutAborted(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
     void onStateDismounted(PDN* pdn) override;
@@ -497,7 +521,7 @@ public:
     bool transitionToIdle();
 
 private:
-    ShootoutManager* shootout_;
+    ShootoutManager* shootoutManager = nullptr;
     SimpleTimer displayTimer_;
     bool shouldGoToIdle_ = false;
     static constexpr unsigned long ABORTED_DISPLAY_MS = 2000;
@@ -505,7 +529,8 @@ private:
 
 class SymbolState : public ConnectState<PDN> {
 public:
-    SymbolState(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, SymbolWirelessManager* symbolWirelessManager);
+    /** Creates the state that displays and exchanges symbols with the connected device. */
+    explicit SymbolState(const GameContext& ctx);
     ~SymbolState();
 
     void onStateMounted(PDN* pdn) override;
@@ -524,8 +549,6 @@ private:
     SymbolWirelessManager* symbolWirelessManager;
     PDN* mountedPdn = nullptr;
     uint8_t* fdnMac = nullptr;
-    /// PDN jack cabled to the FDN (OUTPUT = primary side toward FDN, INPUT = aux side toward FDN).
-    SerialIdentifier pdnJackToFdn = SerialIdentifier::OUTPUT_JACK;
     SymbolId fdnSymbol;
 
     SimpleTimer renderTimer;
@@ -552,7 +575,8 @@ private:
 
 class SymbolMatched : public ConnectState<PDN> {
 public:
-    SymbolMatched(Player* player, RemoteDeviceCoordinator* remoteDeviceCoordinator, SymbolWirelessManager* symbolWirelessManager);
+    /** Creates the state that displays a successful symbol match. */
+    explicit SymbolMatched(const GameContext& ctx);
     ~SymbolMatched();
 
     void onStateMounted(PDN* pdn) override;

@@ -1,159 +1,455 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
-#include <optional>
+#include <vector>
 #include "device/serial-manager.hpp"
+#include "device/serial-frame-parser.hpp"
 #include "utils/simple-timer.hpp"
-#include "wireless/handshake-wireless-manager.hpp"
+#include "device/wireless-manager.hpp"
+#include "wireless/reliable-transport.hpp"
 #include "device/device-type.hpp"
 
-class Device;
-class HandshakeApp;
+#ifndef NATIVE_BUILD
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
-enum class PortStatus {
-    DISCONNECTED = 0, // No Connection. Handshake is in Idle state.
-    CONNECTING = 1, // Port is NOT connected && NOT in handshake idle state.
-    CONNECTED = 2, // Port is connected to exactly 1 peer.
-    DAISY_CHAINED = 3, // Port is connected to more than 1 peer.
+class Device;
+class HelloLinkMachine;
+class RDCHelloTests;  // drives the context exchange via the owned transport in tests
+
+enum class JackStatus {
+    DISCONNECTED = 0,  // No HELLO peer on the jack.
+    CONNECTING = 1,    // A HELLO peer is present, its context exchange unfinished.
+    CONNECTED = 2,     // Jack is connected to a peer.
 };
 
-    struct PortState {
-        SerialIdentifier port;
-        PortStatus status;
-        std::vector<std::array<uint8_t, 6>> peerMacAddresses;
+// This device's position in the physical chain, derived from jack state:
+// head has no in-peer, a child has one, RING is the head of a chain whose ends
+// met. RING is deliberately head-only — it is the roster/coordinator authority.
+// Ring MEMBERSHIP, which every device on the ring shares, is isInRing().
+// Device-level (not per-jack): whether a connection makes this device a head
+// or child is a chain concern surfaced here, never a JackStatus.
+enum class ChainRole {
+    STANDALONE = 0,
+    HEAD = 1,
+    CHILD = 2,
+    RING = 3,
 };
 
 class RemoteDeviceCoordinator {
+    // Reaches the owned transport to inject SEND_SUCCESS / inbound contexts without
+    // a radio; the transport stays out of the public API.
+    friend class RDCHelloTests;
+
 public:
-    RemoteDeviceCoordinator();
-    ~RemoteDeviceCoordinator();
-
+    /** Fires on a per-jack connect (true) / disconnect (false) transition. */
+    using JackChangeCallback = std::function<void(SerialIdentifier jack, bool connected)>;
+    /** Fires when this device's ChainRole changes. */
+    using ChainRoleChangeCallback = std::function<void(ChainRole role)>;
     /**
-     * Initialize should create a HandshakeWirelessManager, as well as
-     * the handshake state machines. It should also
-     * register the handshakeWirelessManager's packet received callback.
+     * Fires when the chain member roster changes; read the new roster via
+     * getChainMembers(). Only the chain or ring head exposes the list.
      */
-    void initialize(WirelessManager* wirelessManager,
-                    SerialManager* serialManager,
-                    Device* PDN);
+    using MembershipChangeCallback = std::function<void()>;
+    /**
+     * Head-only: fires when the ring fully closes. This is the shootout
+     * coordinator claim point.
+     */
+    using RingClosedCallback = std::function<void()>;
+
+    /** Inert until initialize(). */
+    RemoteDeviceCoordinator();
+    /** Stops the emit task, unhooks the jacks and frees the link machines. */
+    virtual ~RemoteDeviceCoordinator();
 
     /**
-     * Must be called every loop tick (from PDN::loop).
-     * Drives both handshake state machines.
+     * Claims the RDC packet channels, then brings HELLO connectivity up on
+     * every jack the SerialManager reports. Call once, before sync().
+     */
+    void initialize(WirelessManager* radio, SerialManager* serial, Device* device);
+
+    /**
+     * Must be called every loop tick (from PDN::loop). Pumps the reliable
+     * transport and drives each jack's HELLO link machine.
      */
     void sync(Device* PDN);
 
-    virtual PortStatus getPortStatus(SerialIdentifier port);
-    PortState getPortState(SerialIdentifier port);
+    /**
+     * Connection state of one jack (device-level chain facts live in
+     * getChainRole(), not here).
+     */
+    virtual JackStatus getJackStatus(SerialIdentifier jack);
+    /** No peer id known: an FDN peer, an unregistered player, or no peer at all. */
+    static constexpr uint16_t PEER_USER_ID_NONE = 0xFFFF;
 
     /**
-     * Returns a pointer to the peer's MAC address for the given port, or nullptr if no peer is connected.
-     * Prefer this over getPortState() when only the MAC address is needed.
+     * Returns a pointer to the jack's direct peer MAC address, or nullptr when the
+     * jack tracks no peer. Known from the first HELLO, so it is served from
+     * CONNECTING onward, not only once CONNECTED.
      */
-    virtual const uint8_t* getPeerMac(SerialIdentifier port) const;
+    virtual const uint8_t* getPeerMac(SerialIdentifier jack) const;
 
-    virtual DeviceType getPeerDeviceType(SerialIdentifier port) const;
+    /** The cable peer's kind, or UNKNOWN until a matching context arrives. */
+    virtual DeviceType getPeerDeviceType(SerialIdentifier jack) const;
 
-    // Returns true iff `mac` matches the direct peer on either jack.
+    /**
+     * The direct peer's 4-digit player id for the given jack, lifted from the
+     * PlayerProfile its context exchange delivered; PEER_USER_ID_NONE until then.
+     * Gated on getPeerMac so the two never disagree about the jack having a peer.
+     */
+    virtual uint16_t getPeerUserId(SerialIdentifier jack) const {
+        if (getPeerMac(jack) == nullptr) return PEER_USER_ID_NONE;
+        return helloByJack[jackIndex(jack)].peerUserId;
+    }
+
+    /** Returns true iff `mac` matches the direct peer on either jack. */
     virtual bool isDirectPeer(const uint8_t* mac) const;
 
-    // Reachable via either jack (direct peer or daisy-chained).
-    virtual bool canReachPeer(const uint8_t* mac) const;
+    // ---- Chain-level surface ----
+
+    /** This device's chain role, derived from its PDN-to-PDN jack links plus the ring latch. */
+    virtual ChainRole getChainRole() const;
 
     /**
-     * Called when a chain announcement is received from a direct peer.
-     * Replaces the port's daisy-chained peer list with the announced list,
-     * filtering out self-MAC and the direct peer.
+     * The chain head's MAC, or nullptr when this device is the head or
+     * standalone. Also nullptr for a CHILD during re-convergence: after an
+     * OUTPUT-side ring break the latch clears while INPUT stays connected, and
+     * no replacement head has propagated yet.
      */
-    void onChainAnnouncementReceived(
-        const uint8_t* fromMac,
-        SerialIdentifier port,
-        const std::vector<std::array<uint8_t, 6>>& announcedPeers);
+    virtual const uint8_t* getHeadMac() const;
 
+    /** Head-only chain member roster; empty for a child or standalone device. */
+    virtual std::vector<std::array<uint8_t, 6>> getChainMembers() const;
+
+    /**
+     * True on EVERY device sitting on a closed ring, not just the one that
+     * detected the closure. The detecting device latches locally; the rest
+     * learn it from the HELLO ring flag relayed down the chain.
+     */
+    virtual bool isInRing() const;
+    /** True once the head sees both the returned ring flag and the complete ordered path. */
+    virtual bool ringRosterReady() const;
+
+    /**
+     * Registers the per-jack connect/disconnect observer. The connect fires
+     * after the chain state it implies is in place; the disconnect fires BEFORE
+     * chain-state teardown, so handlers must not read chain state there —
+     * consistent chain facts arrive via setOnChainRoleChange.
+     */
+    void setOnJackChange(JackChangeCallback callback) { jackChangeCallback = std::move(callback); }
+
+    // ---- Per-jack HELLO connectivity ----
+    // HELLO is the only thing serial carries: discovery, liveness and hop-by-hop
+    // chain context. Each jack runs an independent link SM fed by the real
+    // exec()-driven RX byte pump.
+
+    // The jacks that can carry a HELLO link, in the order sync() drives them.
+    static constexpr std::array<SerialIdentifier, 3> HELLO_JACKS = {
+    SerialIdentifier::OUTPUT_JACK,
+    SerialIdentifier::INPUT_JACK,
+    SerialIdentifier::INPUT_JACK_SECONDARY,
+    };
+
+    static constexpr unsigned long HELLO_CADENCE_MS = 20;
+    static constexpr unsigned long HELLO_SILENT_LINK_MS = 100;
+    // A link stuck mid-context-exchange past this falls back to IDLE.
+    static constexpr unsigned long CONTEXT_EXCHANGE_TIMEOUT_MS = 500;
+    // A ring latch is evidence-based: it survives a higher-MAC head claim only
+    // while this device's own MAC keeps returning on INPUT within this window, so
+    // it has to outlast a replacement claim's walk round the ring. Hand-set at 25
+    // HELLO cadences, not derived: a hop also costs the receiving device's
+    // exec()-to-parse gap, which nothing caps, so this is slack rather than
+    // arithmetic and not a bound on any particular chain length. Deliberately not
+    // sized off MAX_CHAIN_MEMBERS, a roster-array cap set past any real chain.
+    static constexpr unsigned long RING_EVIDENCE_TIMEOUT_MS = 500;
+
+    enum class HelloLinkState { IDLE, CONNECTING, CONNECTED };
+
+    // Sized to the larger of the two context profiles so a stored profile is never
+    // truncated; both are packed wire structs, so sizeof is the wire length.
+    static constexpr size_t PROFILE_CAPACITY = std::max(sizeof(PlayerProfile), sizeof(FdnProfile));
+
+    /**
+     * Hands a received peer context to the game layer opaquely: the jack it
+     * arrived on, the peer's device kind, and the raw profile bytes
+     * (PlayerProfile for PDN, FdnProfile for FDN). RDC reads only
+     * FdnProfile::utcUnixMs, for clock sync; otherwise opaque.
+     */
+    using ContextReceivedCallback = std::function<void(SerialIdentifier jack, DeviceType peerType,
+                                                       const uint8_t* profile, size_t len)>;
+    /** Registers the opaque peer-context consumer. */
+    void setOnContextReceived(ContextReceivedCallback callback) {
+        contextReceivedCallback = std::move(callback);
+    }
+
+    /**
+     * Yields this device's outgoing player profile, forwarded verbatim in the
+     * context this device sends. Opaque to RDC.
+     */
+    using SelfProfileProvider = std::function<PlayerProfile()>;
+
+    /**
+     * Registers the outgoing-profile source. A provider rather than a stored
+     * copy because the id, name, faction and role each settle at a different
+     * point in registration: reading at send time keeps a context honest
+     * without every one of those setters having to re-push here.
+     */
+    void setSelfProfileProvider(SelfProfileProvider provider) {
+        selfProfileProvider = std::move(provider);
+    }
+
+    /**
+     * Queues a fresh context to the peer on every Connected jack. The exchange
+     * is otherwise once-per-connect, so a profile field a peer acts on (the
+     * hunter/bounty role) changing on an already-open link has to push itself
+     * or the peer keeps acting on the stale value until the next replug.
+     */
+    void resendContext();
+
+    /**
+     * The peer's own ChainRole as of the context it sent on `jack`, recorded but
+     * not acted on here. 0 before any context arrives, which is also STANDALONE:
+     * a peer whose only link is the one still connecting reports exactly that.
+     */
+    uint8_t getPeerChainRole(SerialIdentifier jack) const {
+        return helloByJack[jackIndex(jack)].peerChainRole;
+    }
+
+    /**
+     * The peer's opaque profile bytes on `jack`, or nullptr before its context
+     * arrives. PlayerProfile for a PDN peer, FdnProfile for an FDN one; which it
+     * is comes from getPeerDeviceType. RDC reads only FdnProfile::utcUnixMs. Held per jack
+     * rather than only forwarded on arrival, so a state mounting later still gets
+     * the peer's identity instead of only whoever was mounted at the time.
+     */
+    virtual const uint8_t* getPeerProfile(SerialIdentifier jack, size_t& length) const {
+        const JackHelloLink& link = helloByJack[jackIndex(jack)];
+        length = link.peerProfileLen;
+        return link.peerProfileLen == 0 ? nullptr : link.peerProfile.data();
+    }
+
+    /** True while a context send to `mac` is still awaiting its SEND_SUCCESS. */
+    bool isContextSendPending(const uint8_t* mac) const;
+
+    /**
+     * Native/test hook: suppress the FreeRTOS emit-task spawn so the caller
+     * drives emitHello() and the per-jack link machines (via sync()) on one thread.
+     */
+    void setExternalConnectivityTask(bool external) { externalConnectivityTask = external; }
+
+    /**
+     * Emits one HELLO frame on every jack from the published atomic snapshot;
+     * touches no main-loop state and fires no callback.
+     */
+    void emitHello();
+
+#ifndef NATIVE_BUILD
+    /**
+     * FreeRTOS task body: emit at HELLO_CADENCE_MS until the destructor requests
+     * a stop, then self-delete. A member so it can read the stop flags directly.
+     */
+    void connectivityTaskBody();
+#endif
+
+    /**
+     * Driven by a completed context exchange: CONNECTING->CONNECTED, whose mount
+     * fires the jack-connect observer.
+     */
+    void onContextExchangeComplete(SerialIdentifier jack);
+
+    /** This jack's HELLO link state (observability / tests). */
+    HelloLinkState getHelloLinkState(SerialIdentifier jack) const;
+
+    /** Registers the chain-role transition observer. */
+    void setOnChainRoleChange(ChainRoleChangeCallback callback) {
+        chainRoleChangeCallback = std::move(callback);
+    }
+
+    /** Registers the head-only roster observer. */
+    void setOnMembershipChange(MembershipChangeCallback callback) {
+        membershipChangeCallback = std::move(callback);
+    }
+
+    /** Registers the head-only ring-closure observer. */
+    void setOnRingClosed(RingClosedCallback callback) { ringClosedCallback = std::move(callback); }
+
+    /**
+     * Registers an observer for any jack connect/disconnect. Coarser than
+     * setOnJackChange: it says the chain moved, not which jack or which way.
+     */
     void setChainChangeCallback(std::function<void()> callback);
 
-    // Direct peer drops only; daisy-chained drops arrive via chain announcements.
-    void setPeerLostCallback(std::function<void(const uint8_t*)> callback);
-
-    void processChainAnnouncementPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen);
-
-    using AnnouncementEmitCallback = std::function<void(const uint8_t* toMac, uint8_t announcementId, const std::vector<std::array<uint8_t, 6>>& peers)>;
-    void setAnnouncementEmitCallback(AnnouncementEmitCallback callback);
-
-    void processChainAnnouncementAckPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen);
-
-    void registerPeer(const uint8_t* macAddress);
-    void unregisterPeer(const uint8_t* macAddress);
-
-    // Retry / reliability observability. Cumulative since boot. For hardware
-    // validation tuning of ackTimeoutMs_ and maxRetries_ against the real
-    // deployment. ackLatencyMs / ackCount give mean RTT; abandons / (sends +
-    // retries) gives loss rate at the chain-announcement layer.
-    struct RetryStats {
-        uint32_t sends = 0;
-        uint32_t retries = 0;
-        uint32_t abandons = 0;
-        uint32_t ackLatencyMsSum = 0;
-        uint32_t ackCount = 0;
-    };
-    RetryStats getRetryStats() const { return retryStats_; }
-
 private:
-    RetryStats retryStats_;
-    static constexpr size_t kNumPorts = 3;
-    std::array<std::vector<std::array<uint8_t, 6>>, kNumPorts> daisyChainedByPort_;
-    std::array<std::optional<std::array<uint8_t, 6>>, kNumPorts> previousDirectPeer_;
-    uint8_t nextAnnouncementId_ = 1;
+    static constexpr size_t NUM_JACKS = 3;
 
-    struct PendingAnnouncement {
-        bool active = false;
-        uint8_t announcementId = 0;
-        uint8_t retries = 0;
-        std::vector<std::array<uint8_t, 6>> peers;
-        SimpleTimer timer;
-    };
-    std::array<PendingAnnouncement, kNumPorts> pendingByPort_;
-    static constexpr unsigned long ackTimeoutMs_ = 100;
-    static constexpr uint8_t maxRetries_ = 3;
-    // ESP-NOW peer-table capacity is 20 on ESP32-S3. Reserve margin for the
-    // direct peer on each jack, the champion registration on supporters, and
-    // brief transient registrations during chain reconfig.
-    static constexpr size_t kMaxChainPeersPerPort = 18;
+    size_t jackIndex(SerialIdentifier jack) const;
 
-    void emitAnnouncementVia(SerialIdentifier viaPort, const std::vector<std::array<uint8_t, 6>>& peers);
-    std::vector<std::array<uint8_t, 6>> peersReachableVia(SerialIdentifier port);
-
-    size_t portIndex(SerialIdentifier port) const;
-
-    void notifyDisconnect();
-    void notifyConnect();
-    void notifyDaisyChained();
-
-    /**
-     * handshake idle state - disconnected
-     * handshake send id state - connecting
-     * handshake connected state - connected
-     */
-    PortStatus mapHandshakeStateToStatus(SerialIdentifier port);
-
-    void addDaisyChainedPeer(SerialIdentifier port, const uint8_t* macAddress);
-    void removeDaisyChainedPeer(SerialIdentifier port, const uint8_t* macAddress);
+    void notifyChainChange();
+    void recordJackContext(SerialIdentifier jack, DeviceType peerType, uint8_t chainRole,
+                           uint16_t peerUserId, const uint8_t* profile, size_t len);
 
     SerialManager* serialManager = nullptr;
-    WirelessManager* wirelessManager_ = nullptr;
-    std::function<void()> chainChangeCallback_;
-    std::function<void(const uint8_t*)> peerLostCallback_;
-    AnnouncementEmitCallback announcementEmitCallback_;
+    WirelessManager* wirelessManager = nullptr;
+    std::function<void()> chainChangeCallback;
+    JackChangeCallback jackChangeCallback;
+    ChainRoleChangeCallback chainRoleChangeCallback;
+    MembershipChangeCallback membershipChangeCallback;
+    RingClosedCallback ringClosedCallback;
 
-    HandshakeWirelessManager handshakeWirelessManager;
+    // ---- HELLO connectivity internals ----
+    struct JackHelloLink {
+        SerialFrameParser parser;             // non-copyable; default-constructed in place
+        HelloLinkMachine* machine = nullptr;  // per-jack link SM; owned, deleted in dtor
+        // Recorded from the peer's received context; consumed by the chain SM.
+        uint8_t peerChainRole = 0;
+        std::array<uint8_t, PROFILE_CAPACITY> peerProfile{};
+        size_t peerProfileLen = 0;
+        // The only profile field lifted onto the jack surface; the profile itself
+        // stays opaque and reaches the game layer as raw bytes.
+        uint16_t peerUserId = PEER_USER_ID_NONE;
+        SimpleTimer contextResendThrottleTimer;
+    };
+    std::array<JackHelloLink, NUM_JACKS> helloByJack;
+    bool externalConnectivityTask = false;
+    ContextReceivedCallback contextReceivedCallback;
+    SelfProfileProvider selfProfileProvider;
+    std::array<uint8_t, 6> selfMac{};
+    DeviceType selfDeviceType = DeviceType::UNKNOWN;
 
-    HandshakeApp* inputPortHandshake = nullptr;
-    HandshakeApp* outputPortHandshake = nullptr;
-    HandshakeApp* secondaryInputPortHandshake = nullptr;
+    // Owned reliable transport + one context channel per device-type PktType.
+    // Device-level, not per-jack: on receive the source MAC is matched back to a
+    // jack. Constructed in initialize() once the WirelessManager is known.
+    ReliableTransport* transport = nullptr;
+    ReliableChannel<PdnConnectionContext>* pdnContextChannel = nullptr;
+    ReliableChannel<FdnConnectionContext>* fdnContextChannel = nullptr;
 
-    // Returns the list of ports that have active handshake apps.
-    std::vector<SerialIdentifier> activePorts() const;
-    HandshakeApp* handshakeAppForPort(SerialIdentifier port) const;
+    // A context (ESP-NOW) can beat its own HELLO (serial) and arrive before any jack
+    // is CONNECTING for that MAC. Rather than drop it, hold it here and apply it when
+    // the jack connects. Bounded + TTL'd on purpose: an on-channel attacker who knows
+    // our MAC can spray contexts from fabricated sources, so the fixed cap is the OOM
+    // guard and the short TTL clears junk; the worst it can do is evict a genuine
+    // early-arrival (that link then half-opens, same as with no buffer). Legitimate
+    // occupancy is at most one per jack.
+    static constexpr size_t CONTEXT_BUFFER_SLOTS = 8;
+    // TTL = silent-link window on purpose: a live peer's HELLO lands inside that
+    // window, so a context older than it can never pair with a connecting jack.
+    static constexpr unsigned long CONTEXT_BUFFER_TTL_MS = HELLO_SILENT_LINK_MS;
+    struct BufferedContext {
+        std::array<uint8_t, 6> mac{};
+        DeviceType peerType = DeviceType::UNKNOWN;
+        uint8_t chainRole = 0;
+        uint16_t peerUserId = PEER_USER_ID_NONE;
+        std::array<uint8_t, PROFILE_CAPACITY> profile{};
+        size_t len = 0;
+        unsigned long arrivedAtMs = 0;
+        bool valid = false;
+        /** Returns whether the buffered context has exceeded its lifetime at the given time. */
+        bool isExpiredAt(unsigned long now) const {
+            return now - arrivedAtMs > CONTEXT_BUFFER_TTL_MS;
+        }
+    };
+    std::array<BufferedContext, CONTEXT_BUFFER_SLOTS> contextBuffer;
+
+    // A jack entering Connecting initiates: apply any context buffered for its peer,
+    // then reliably send this device's context (skipped if our other jack already
+    // has a send pending to that same peer).
+    void initiateContextExchange(SerialIdentifier jack);
+    // Serialize + reliably send this device's context to `mac` per selfDeviceType.
+    void sendSelfContext(const uint8_t* mac);
+    void onContextReceived(const uint8_t* fromMac, DeviceType peerType, uint8_t chainRole,
+                           uint16_t peerUserId, const uint8_t* profile, size_t len);
+    // Assumes `jack` is CONNECTING to this peer; both timing paths route through here,
+    // so the context callback fires once per connect.
+    void completeJackContext(SerialIdentifier jack, DeviceType peerType, uint8_t chainRole,
+                             uint16_t peerUserId, const uint8_t* profile, size_t len);
+    // Holds a context whose jack is not yet CONNECTING; evicts oldest when full.
+    void bufferContext(const uint8_t* fromMac, DeviceType peerType, uint8_t chainRole,
+                       uint16_t peerUserId, const uint8_t* profile, size_t len);
+    // Applies the cached context of the HELLO's kind for `jack`'s peer to `jack` as
+    // it connects. Leaves the cache entry for the peer's other jack (2-node ring);
+    // the TTL clears it.
+    void drainBufferedContext(SerialIdentifier jack);
+    // Link death on `jack`: clear the jack's peer residue; kill its context retries
+    // unless another jack still faces this peer.
+    void releaseHelloPeer(SerialIdentifier jack, const uint8_t* mac);
+#ifndef NATIVE_BUILD
+    TaskHandle_t connectivityTaskHandle = nullptr;
+    // Cooperative stop: the destructor sets stopRequested and waits for the task
+    // to observe it and self-delete (setting exited), rather than a cross-core
+    // vTaskDelete that could truncate an in-flight emit or strand the UART lock.
+    std::atomic<bool> connectivityTaskStopRequested{false};
+    std::atomic<bool> connectivityTaskExited{false};
+    static constexpr uint32_t CONNECTIVITY_TASK_STACK = 4096;
+    static constexpr unsigned CONNECTIVITY_TASK_PRIORITY = 1;
+#endif
+
+    /**
+     * Wires byte callbacks + parsers on every present jack and (unless the
+     * caller drives it) spawns the emit task. Called once, from initialize().
+     */
+    void enableHelloConnectivity();
+
+    HWSerialWrapper* jackWrapper(SerialIdentifier jack) const;
+    void onHelloReceived(SerialIdentifier jack, const HelloPayload& hello);
+    static unsigned long nowMs();
+
+    // ---- Device-level chain state machine ----
+    // Main-loop-owned; chainHeadMac is all-zero when no upstream head is held.
+    std::array<uint8_t, 6> chainHeadMac{};
+    // Latched when this structural head sees its own MAC return on the INPUT jack;
+    // cleared when any ring link drops. Dominates getChainRole().
+    bool ringLatched = false;
+    // The ring flag the INPUT peer last advertised. Only the latching device can
+    // observe closure, so every other member learns it from upstream and relays
+    // it on. Relayed only while a head is held, which keeps the assertion
+    // single-sourced: the latching device holds no head, so its own flag is
+    // never fed back to it and a cleared latch drains round the ring.
+    bool upstreamRingClosed = false;
+    // Written only by publishHelloState() on the main loop so emitHello() reads
+    // a consistent view in one load.
+    static constexpr uint64_t HEAD_MAC_MASK = 0xFFFFFFFFFFFFULL;
+    static constexpr uint64_t CUT_BIT = 1ULL << 48;
+    static constexpr uint64_t RING_CLOSED_BIT = 1ULL << 49;
+    std::atomic<uint64_t> publishedHelloState{0};
+    // Last time the own-MAC head returned on INPUT while latched (seeded at
+    // closure): the ring-latch evidence stamp checked against RING_EVIDENCE_TIMEOUT_MS.
+    unsigned long lastSelfHeadReturnMs = 0;
+    // Last role reported to chainRoleChangeCallback, for edge-triggered firing.
+    ChainRole lastChainRole = ChainRole::STANDALONE;
+    // The effective head the INPUT peer last advertised (all-zero = none), kept
+    // apart from chainHeadMac: a HELLO can advertise a head long before the
+    // link carrying it is established, and only the latter may be acted on.
+    std::array<uint8_t, 6> upstreamAdvertisedHead{};
+
+    static void unpackMac(uint64_t value, uint8_t* out);
+    void publishHelloState();
+    // A Connected jack counts toward the chain unless either end is an FDN, which
+    // is a jack peer for symbol match and never a chain member.
+    bool isChainLink(SerialIdentifier jack) const;
+    // Ring detection and the latched-head conflict, driven by every INPUT HELLO a
+    // PDN hears; taking on a foreign head is left to adoptUpstreamHead.
+    void applyUpstreamHead(const HelloPayload& hello);
+    // Adopt the advertised head when the physical INPUT link commits.
+    void adoptUpstreamHead();
+    void onLinkLost(SerialIdentifier jack);
+    void maybeFireChainRoleChange();
+
+    using Mac = std::array<uint8_t, 6>;
+    std::vector<Mac> downstream;
+    std::atomic<uint64_t> reverseHello{0};
+    uint8_t acknowledged = 0;
+    bool lookahead = false;
+    bool triedAhead = false;
+    bool cut = false;
+    bool receivedCut = false;
+    uint8_t truncateAt = MAX_CHAIN_MEMBERS;
+    void publishDelta();
+    void receiveDelta(const HelloPayload& hello);
+    void trim(size_t count);
+    void rosterChanged();
 };

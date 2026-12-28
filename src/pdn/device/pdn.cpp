@@ -8,7 +8,12 @@ PDN* PDN::createPDN(DriverConfig& driverConfig) {
 }
 
 PDN::~PDN() {
+    // The coordinator needs both serial and wireless managers to detach callbacks.
+    delete remoteDeviceCoordinator;
     delete firmwareUpdateManager;
+    delete wirelessManager;
+    delete serialManager;
+    delete lightManager;
 }
 
 PDN::PDN(DriverConfig& driverConfig) : Device(driverConfig) {

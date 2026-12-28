@@ -1,0 +1,106 @@
+#include "wireless/reliable-channel.hpp"
+#include "device/wireless-manager.hpp"
+#include "device/drivers/logger.hpp"
+
+#ifdef NATIVE_BUILD
+#include <random>
+#else
+#include <esp_random.h>
+#endif
+
+namespace {
+constexpr const char* RELIABLE_CHANNEL_TAG = "ReliableChannel";
+constexpr size_t MAX_RX_SENDERS = 32;
+}
+
+uint8_t seedInitialSeqId() {
+#ifdef NATIVE_BUILD
+    const uint32_t raw = std::random_device{}();
+#else
+    const uint32_t raw = esp_random();
+#endif
+    return static_cast<uint8_t>(1 + (raw % 255));
+}
+
+ReliableChannelBase::ReliableChannelBase(WirelessManager* wirelessManager, Resender* resender,
+                                         PktType type, OnAbandon onAbandon,
+                                         Resender::SendMode sendMode)
+    : resender(resender)
+    , packetType(type)
+    , wirelessManager(wirelessManager)
+    , sendMode(sendMode)
+    , onAbandon(std::move(onAbandon))
+    , lastSentSeqId(seedInitialSeqId()) {
+    // Owning the PktType is the whole registration. This channel already holds
+    // both things the wiring needs, and a channel whose send results never
+    // arrive retries to exhaustion in silence — so leaving the install to
+    // whoever constructs it makes a second, undeclared step that every caller
+    // has to imitate and any caller can forget.
+    if (this->wirelessManager == nullptr) return;
+    this->wirelessManager->setEspNowPacketHandler(
+    type,
+    [](const uint8_t* src, const uint8_t* data, const size_t len, void* ctx) {
+        static_cast<ReliableChannelBase*>(ctx)->deliverBytes(src, data, len);
+    },
+    this);
+    this->wirelessManager->setEspNowSendStatusHandler(
+    type,
+    [](const uint8_t* dst, const uint8_t* data, const size_t len, bool success, void* ctx) {
+        static_cast<ReliableChannelBase*>(ctx)->onSendResult(dst, data, len, success);
+    },
+    this);
+}
+
+ReliableChannelBase::~ReliableChannelBase() {
+    // A base destructor runs AFTER the derived one, so between the two the slot
+    // still points at an object whose deliverBytes is pure virtual again. What
+    // makes that safe is not the ordering here: the driver queues receives and
+    // records a send verdict, acting on both from the main loop, which
+    // is also where channels are destroyed, so no dispatch can land mid-teardown.
+    if (resender != nullptr) resender->cancelAll(packetType);
+    if (wirelessManager == nullptr) return;
+    wirelessManager->clearEspNowPacketHandler(packetType);
+    wirelessManager->clearEspNowSendStatusHandler(packetType);
+}
+
+void ReliableChannelBase::onResenderAbandon(uint8_t seqId, const uint8_t* targetMac) {
+    if (onAbandon) onAbandon(seqId, targetMac);
+}
+
+bool ReliableChannelBase::isPending(const uint8_t* mac) const {
+    return resender->isPending(packetType, mac);
+}
+
+void ReliableChannelBase::cancel(const uint8_t* mac) { resender->cancel(packetType, mac); }
+
+uint8_t ReliableChannelBase::nextSeqId() {
+    // 0 is reserved for "no ack expected"; skip it on wrap.
+    lastSentSeqId = lastSentSeqId == 255 ? 1 : lastSentSeqId + 1;
+    return lastSentSeqId;
+}
+
+bool ReliableChannelBase::isDuplicateReliableRx(const uint8_t* fromMac, uint8_t seqId) {
+    if (seqId == 0 || fromMac == nullptr) return false;
+    for (RxSeqRecord& r : rxSeq) {
+        if (std::memcmp(r.mac.data(), fromMac, 6) == 0) {
+            if (r.lastSeqId == seqId && !r.staleTimer.expired()) return true;
+            r.lastSeqId = seqId;
+            r.staleTimer.setTimer(Resender::STALE_AFTER_MS);
+            return false;
+        }
+    }
+    RxSeqRecord rec;
+    std::memcpy(rec.mac.data(), fromMac, 6);
+    rec.lastSeqId = seqId;
+    rec.staleTimer.setTimer(Resender::STALE_AFTER_MS);
+    if (rxSeq.size() >= MAX_RX_SENDERS) {
+        rxSeq.erase(rxSeq.begin());
+    }
+    rxSeq.push_back(rec);
+    return false;
+}
+
+void ReliableChannelBase::logLengthMismatch(PktType type, size_t got, size_t want) {
+    LOG_W(RELIABLE_CHANNEL_TAG, "reliable rx len mismatch type=%u got=%zu want=%zu", (unsigned)type,
+          got, want);
+}

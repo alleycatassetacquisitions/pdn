@@ -1,11 +1,12 @@
 #include "game/quickdraw-states.hpp"
 #include "device/device.hpp"
 
-ShootoutProposal::ShootoutProposal(ShootoutManager* shootout, ChainDuelManager* chainDuelManager)
-    : TypedState<PDN>(SHOOTOUT_PROPOSAL), shootout_(shootout), chainDuelManager_(chainDuelManager) {}
+ShootoutProposal::ShootoutProposal(const GameContext& ctx)
+    : TypedState<PDN>(SHOOTOUT_PROPOSAL)
+    , shootoutManager(ctx.shootoutManager) {}
 
 void ShootoutProposal::onStateMounted(PDN* pdn) {
-    shootout_->startProposal();
+    shootoutManager->startProposal();
     auto* d = pdn->getDisplay();
     d->invalidateScreen()->setGlyphMode(FontMode::TEXT_INVERTED_LARGE);
     d->drawCenteredText("SHOOTOUT", 15);
@@ -14,35 +15,22 @@ void ShootoutProposal::onStateMounted(PDN* pdn) {
     d->drawCenteredText("confirm", 55);
     d->render();
 
-    parameterizedCallbackFunction confirmCb = [](void *ctx) {
-        static_cast<ShootoutProposal*>(ctx)->shootout_->confirmLocal();
+    parameterizedCallbackFunction confirmCb = [](void* ctx) {
+        static_cast<ShootoutProposal*>(ctx)->shootoutManager->confirmLocal();
     };
     pdn->getPrimaryButton()->setButtonPress(confirmCb, this, ButtonInteraction::CLICK);
     pdn->getSecondaryButton()->setButtonPress(confirmCb, this, ButtonInteraction::CLICK);
 }
 
 void ShootoutProposal::onStateLoop(PDN* pdn) {
-    shootout_->sync();
-    auto p = shootout_->getPhase();
+    ShootoutManager::Phase p = shootoutManager->getPhase();
     if (p == ShootoutManager::Phase::BRACKET_REVEAL) shouldGoToReveal_ = true;
-    if (p == ShootoutManager::Phase::ABORTED) shouldGoToAborted_ = true;
-    if (p == ShootoutManager::Phase::IDLE) shouldGoToIdle_ = true;
-    bool loopBroken = chainDuelManager_ && !chainDuelManager_->isLoop();
-    if (loopBreakDebounce_.heldFor(loopBroken, kLoopBreakDebounceMs)) {
-        shootout_->resetToIdle();
-        shouldGoToIdle_ = true;
-    }
 }
 
 void ShootoutProposal::onStateDismounted(PDN* pdn) {
     pdn->getPrimaryButton()->removeButtonCallbacks();
     pdn->getSecondaryButton()->removeButtonCallbacks();
     shouldGoToReveal_ = false;
-    shouldGoToIdle_ = false;
-    shouldGoToAborted_ = false;
-    loopBreakDebounce_.reset();
 }
 
 bool ShootoutProposal::transitionToBracketReveal() { return shouldGoToReveal_; }
-bool ShootoutProposal::transitionToIdle() { return shouldGoToIdle_; }
-bool ShootoutProposal::transitionToAborted() { return shouldGoToAborted_; }

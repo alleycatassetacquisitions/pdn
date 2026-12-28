@@ -6,10 +6,10 @@
 
 static const char* TAG = "SymbolMatched";
 
-SymbolMatched::SymbolMatched(Player* player, RemoteDeviceCoordinator* remoteDeviceCoordinator, SymbolWirelessManager* symbolWirelessManager) : ConnectState<PDN>(remoteDeviceCoordinator, SYMBOL_MATCHED) {
-    this->player = player;
-    this->symbolWirelessManager = symbolWirelessManager;
-}
+SymbolMatched::SymbolMatched(const GameContext& ctx)
+    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, SYMBOL_MATCHED)
+    , player(ctx.player)
+    , symbolWirelessManager(ctx.symbolWirelessManager) {}
 
 SymbolMatched::~SymbolMatched() {
     this->player = nullptr;
@@ -68,7 +68,6 @@ void SymbolMatched::onStateLoop(PDN* pdn) {
 
 void SymbolMatched::onStateDismounted(PDN* pdn) {
     LOG_W(TAG, "dismounted");
-    const bool showRefreshScreen = transitionToIdleState && !transitionToSymbolState;
     transitionToSymbolState = false;
     transitionToIdleState = false;
     toggleBlink = true;
@@ -76,22 +75,9 @@ void SymbolMatched::onStateDismounted(PDN* pdn) {
     blinkTimer.invalidate();
     successTimer.invalidate();
 
-
     pdn->getLightManager()->stopAnimation();
     pdn->getLightManager()->clear();
     pdn->getHaptics()->off();
-
-    if (showRefreshScreen) {
-        SimpleTimer bufferTimer;
-        const int bufferTimeout = 1000;
-        bufferTimer.setTimer(bufferTimeout);
-        while (!bufferTimer.expired()) {
-            if (SimpleTimer::getPlatformClock()->milliseconds() % 50 == 0) {
-                renderLoadingScreen(pdn->getDisplay());
-            }
-        }
-        bufferTimer.invalidate();
-    }
 
     symbolWirelessManager->clearCallback();
 }

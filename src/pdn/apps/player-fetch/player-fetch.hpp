@@ -2,12 +2,11 @@
 
 #include "state/state-machine.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
+#include "apps/pdn-app-ids.hpp"
 #include "device/wireless-manager.hpp"
 #include "game/player-provider.hpp"
 
 class FirmwareUpdateManager;
-
-constexpr int PLAYER_FETCH_APP_ID = 0;
 
 /** Standalone registration app using the protobuf device player API. */
 class PlayerFetchApp : public StateMachine {
@@ -20,9 +19,6 @@ public:
 
     /** Registers PlayerFetch states and transitions. */
     void populateStateMap() override;
-
-    /** True when welcome finishes; Quickdraw transitions out of this app to AwakenSequence. */
-    bool readyForGameplay();
 
 private:
     WirelessManager* wirelessManager = nullptr;

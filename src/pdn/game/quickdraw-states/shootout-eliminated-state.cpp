@@ -1,8 +1,8 @@
 #include "game/quickdraw-states.hpp"
 #include "device/device.hpp"
 
-ShootoutEliminated::ShootoutEliminated(ShootoutManager* shootout)
-    : TypedState<PDN>(SHOOTOUT_ELIMINATED), shootout_(shootout) {}
+ShootoutEliminated::ShootoutEliminated()
+    : TypedState<PDN>(SHOOTOUT_ELIMINATED) {}
 
 void ShootoutEliminated::onStateMounted(PDN* pdn) {
     pdn->getPrimaryButton()->removeButtonCallbacks();
@@ -15,18 +15,3 @@ void ShootoutEliminated::onStateMounted(PDN* pdn) {
     d->drawCenteredText("spectating", 50);
     d->render();
 }
-
-void ShootoutEliminated::onStateLoop(PDN* pdn) {
-    shootout_->sync();
-    auto p = shootout_->getPhase();
-    if (p == ShootoutManager::Phase::ENDED) shouldGoToFinalStandings_ = true;
-    if (p == ShootoutManager::Phase::ABORTED) shouldGoToAborted_ = true;
-}
-
-void ShootoutEliminated::onStateDismounted(PDN* pdn) {
-    shouldGoToFinalStandings_ = false;
-    shouldGoToAborted_ = false;
-}
-
-bool ShootoutEliminated::transitionToFinalStandings() { return shouldGoToFinalStandings_; }
-bool ShootoutEliminated::transitionToAborted() { return shouldGoToAborted_; }

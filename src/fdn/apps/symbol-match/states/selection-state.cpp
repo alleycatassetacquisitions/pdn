@@ -35,13 +35,13 @@ void Selection::onStateMounted(FDN* fdn) {
 
     // Unacked: a PDN that misses this keeps last round's state (win screen, or a stale
     // matchReady) until the next refresh or an unplug.
-    for (SerialIdentifier port :
+    for (SerialIdentifier jack :
          {SerialIdentifier::INPUT_JACK, SerialIdentifier::INPUT_JACK_SECONDARY}) {
-        const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(port);
+        const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(jack);
         if (peerMac) {
             symbolWirelessManager->setMacPeer(peerMac);
             symbolWirelessManager->sendPacket(SMCommand::SYMBOLS_REFRESHED, SymbolId::SYMBOL_A,
-                                              port);
+                                              jack);
         }
     }
 }

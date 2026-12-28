@@ -1,8 +1,10 @@
 #include "game/shootout-manager.hpp"
 #include "game/match-manager.hpp"
+#include "game/posse-manager.hpp"
 #include "device/drivers/logger.hpp"
 #include "utils/simple-timer.hpp"
 #include "wireless/mac-functions.hpp"
+#include "wireless/reliable-channel.hpp"
 #include "id-generator.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -12,216 +14,342 @@
 #define TAG "SHT"
 
 namespace {
-// Indexed by retry count. Table length matches kMaxShootoutAckRetries.
-constexpr unsigned long kAckBackoffMs[] = {100, 200, 400};
+constexpr size_t RESULT_BYTES = 3 + 2 * sizeof(int32_t);
 
 void deriveShootoutMatchId(int matchIndex, char* out, size_t outSize) {
-    // Deterministic ID so both duelists prime MatchManager with the same
+    // Deterministic ID so both players prime MatchManager with the same
     // value without a SEND_MATCH_ID handshake.
     snprintf(out, outSize, "%s%032d", kShootoutMatchIdPrefix, matchIndex);
 }
 }
 
-ShootoutManager::ShootoutManager(Player* player,
-                                 WirelessManager* wirelessManager,
-                                 RemoteDeviceCoordinator* rdc,
-                                 ChainDuelManager* cdm)
-    : player_(player), wirelessManager_(wirelessManager), rdc_(rdc), cdm_(cdm) {}
-
-bool ShootoutManager::active() const {
-    return phase_ != Phase::IDLE;
+ShootoutManager::ShootoutManager(Player* player, WirelessManager* wirelessManager,
+                                 RemoteDeviceCoordinator* rdc, uint8_t initialSeqId)
+    : player(player)
+    , wirelessManager(wirelessManager)
+    , rdc(rdc)
+    , nextShootoutSeqId(initialSeqId ? initialSeqId : seedInitialSeqId())
+    , resender(wirelessManager) {
+    resender.setAbandonCallback(
+    [this](PktType, uint8_t seqId, const uint8_t* targetMac, const uint8_t* packet, size_t len) {
+        onCommandAbandoned(seqId, targetMac, packet, len);
+    });
+    if (rdc == nullptr) return;
+    // Subscribed here rather than by whoever builds this manager: see
+    // PosseManager's constructor for the reasoning.
+    rdc->setOnRingClosed([this]() { onRingClosed(); });
+    rdc->setOnMembershipChange([this]() {
+        if (headsRing()) onRingClosed();
+    });
 }
 
-ShootoutManager::Phase ShootoutManager::getPhase() const {
-    return phase_;
+ShootoutManager::~ShootoutManager() {
+    if (rdc == nullptr) return;
+    rdc->setOnRingClosed(nullptr);
+    rdc->setOnMembershipChange(nullptr);
 }
 
-size_t ShootoutManager::getConfirmedCount() const {
-    return confirmedSet_.size();
+bool ShootoutManager::active() const { return phase != Phase::IDLE; }
+
+ShootoutManager::Phase ShootoutManager::getPhase() const { return phase; }
+
+size_t ShootoutManager::getConfirmedCount() const { return confirmedSet.size(); }
+
+std::vector<std::array<uint8_t, 6>> ShootoutManager::getBracket() const { return bracket; }
+
+bool ShootoutManager::hasBye() const { return bracket.size() % 2 == 1; }
+
+size_t ShootoutManager::getPendingAckCount(uint8_t seqId) const {
+    return resender.pendingCount(PktType::kShootoutCommand, seqId);
 }
 
-std::vector<std::array<uint8_t, 6>> ShootoutManager::getBracket() const {
-    return bracket_;
-}
+uint8_t ShootoutManager::getLastBracketSeqId() const { return lastBracketSeqId; }
 
-bool ShootoutManager::hasBye() const {
-    return bracket_.size() % 2 == 1;
-}
+int ShootoutManager::getCurrentMatchIndex() const { return currentMatchIndex; }
 
-uint8_t ShootoutManager::getLastBracketSeqId() const {
-    return lastBracketSeqId_;
-}
-
-size_t ShootoutManager::getBracketPendingAckCount() const {
-    return bracketPendingAcks_.size();
-}
-
-int ShootoutManager::getCurrentMatchIndex() const {
-    return currentMatchIndex_;
-}
-
-bool ShootoutManager::isLocalDuelist() const {
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
+bool ShootoutManager::isInCurrentMatch() const {
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) return false;
-    return memcmp(selfMac, currentDuelistA_.data(), 6) == 0 ||
-           memcmp(selfMac, currentDuelistB_.data(), 6) == 0;
+    return memcmp(selfMac, currentPlayerA.data(), 6) == 0 ||
+           memcmp(selfMac, currentPlayerB.data(), 6) == 0;
 }
 
+// The single seqId allocator for every reliably-sent command this manager
+// sends, and for proposals echoed by unacknowledged confirmations. That
+// is load-bearing, not incidental: because one counter serves all of them, a
+// seqId in flight names exactly one of this device's frames, which is what lets
+// an ack be answered on its seqId alone.
 uint8_t ShootoutManager::nextSeqId() {
-    uint8_t id = nextShootoutSeqId_++;
-    if (nextShootoutSeqId_ == 0) nextShootoutSeqId_ = 1;
+    uint8_t id = nextShootoutSeqId++;
+    if (nextShootoutSeqId == 0) nextShootoutSeqId = 1;
     return id;
 }
 
-void ShootoutManager::sendToPeers(const std::vector<std::array<uint8_t, 6>>& peers,
-                                  const uint8_t* packet, size_t len) {
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
-    for (const auto& m : peers) {
+bool ShootoutManager::containsMac(const std::vector<std::array<uint8_t, 6>>& set,
+                                  const uint8_t* mac) {
+    if (mac == nullptr) return false;
+    for (const std::array<uint8_t, 6>& entry : set) {
+        if (memcmp(entry.data(), mac, 6) == 0) return true;
+    }
+    return false;
+}
+
+bool ShootoutManager::isFromCoordinator(const uint8_t* mac) const {
+    // An all-zero anchor (no ring closed yet) matches no real sender.
+    return mac != nullptr && memcmp(mac, coordinatorMac.data(), 6) == 0;
+}
+
+bool ShootoutManager::isRingMember(const uint8_t* mac) const {
+    if (containsMac(bracket, mac)) return true;
+    if (containsMac(confirmedSet, mac)) return true;
+    return containsMac(getRingMembers(), mac);
+}
+
+void ShootoutManager::broadcastCommand(const uint8_t* packet, size_t len) {
+    wirelessManager->sendEspNowData(wirelessManager->getBroadcastAddress(),
+                                    PktType::kShootoutCommand, packet, len);
+}
+
+void ShootoutManager::broadcastToRing(const std::vector<std::array<uint8_t, 6>>& peers,
+                                      const uint8_t* packet, size_t len) {
+    // A ring fan-out is one broadcast frame, not one unicast per member: the
+    // ESP-NOW peer table holds 20 entries, so unicast addressing cannot reach a
+    // ring larger than that at all, whereas the broadcast slot is registered once
+    // at radio init. Receivers must drop commands naming MACs outside their own ring.
+    if (peersExcludingSelf(peers).empty()) return;
+    broadcastCommand(packet, len);
+}
+
+// Who a ring fan-out is addressed to. One spelling, asked by both send paths, so
+// a device can never end up owing an ack to itself.
+std::vector<std::array<uint8_t, 6>>
+ShootoutManager::peersExcludingSelf(const std::vector<std::array<uint8_t, 6>>& peers) const {
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
+    std::vector<std::array<uint8_t, 6>> others;
+    for (const std::array<uint8_t, 6>& m : peers) {
         if (selfMac != nullptr && memcmp(m.data(), selfMac, 6) == 0) continue;
-        wirelessManager_->sendEspNowData(m.data(), PktType::kShootoutCommand, packet, len);
+        others.push_back(m);
     }
+    return others;
 }
 
-void ShootoutManager::sendReliablyToPeers(std::vector<BracketPending>& pending,
-                                          const std::vector<std::array<uint8_t, 6>>& peers,
-                                          const uint8_t* packet, size_t len) {
-    sendToPeers(peers, packet, len);
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
-    pending.clear();
-    for (const auto& m : peers) {
-        if (selfMac != nullptr && memcmp(m.data(), selfMac, 6) == 0) continue;
-        BracketPending p;
-        p.peer = m;
-        p.timer.setTimer(ackTimeoutForRetry(0));
-        pending.push_back(p);
+void ShootoutManager::sendReliablyToPeers(const std::vector<std::array<uint8_t, 6>>& peers,
+                                          uint8_t seqId, const uint8_t* packet, size_t len) {
+    resender.sendBroadcast(peersExcludingSelf(peers), PktType::kShootoutCommand, seqId, packet,
+                           len);
+}
+
+void ShootoutManager::onCommandAckReceived(const uint8_t* fromMac, uint8_t seqId) {
+    // seqId alone names the fan-out: nextSeqId() is the single allocator for all
+    // five command families, so no two frames in flight from this device share
+    // one. Cross-checking the ack's command against a per-family cursor would
+    // catch nothing — an ack echoes both fields out of the frame it answers —
+    // and would refuse a valid ack for a still-armed frame that is no longer its
+    // family's latest.
+    resender.onAck(PktType::kShootoutCommand, seqId, fromMac);
+}
+
+void ShootoutManager::onCommandAbandoned(uint8_t seqId, const uint8_t* targetMac,
+                                         const uint8_t* packet, size_t len) {
+    if (len == 0) return;
+    const ShootoutCmd cmd = static_cast<ShootoutCmd>(packet[0]);
+
+    // A delayed MATCH_START abandonment belongs to the pair named in that frame.
+    bool blocksTournament = false;
+    if (cmd == ShootoutCmd::BRACKET) {
+        blocksTournament = containsMac(bracket, targetMac) && !isEliminated(targetMac);
+    } else if (cmd == ShootoutCmd::MATCH_START && len >= 14) {
+        blocksTournament =
+        memcmp(&packet[2], targetMac, 6) == 0 || memcmp(&packet[8], targetMac, 6) == 0;
     }
-}
 
-void ShootoutManager::eraseFromPending(std::vector<BracketPending>& pending,
-                                       const uint8_t* fromMac) {
-    for (auto it = pending.begin(); it != pending.end(); ) {
-        if (memcmp(it->peer.data(), fromMac, 6) == 0) {
-            it = pending.erase(it);
-        } else {
-            ++it;
-        }
+    // A short blackout can outlast all three retransmits. Allow one more window.
+    if (cmd == ShootoutCmd::MATCH_RESULT && len == RESULT_BYTES && packet[2] == currentMatchIndex &&
+        phase == Phase::MATCH_IN_PROGRESS && !retriedTime) {
+        retriedTime = true;
+        resender.send(targetMac, PktType::kShootoutCommand, seqId, packet, len,
+                      Resender::SendMode::KEEP_DISTINCT);
+        return;
     }
+    if (blocksTournament) {
+        LOG_E(TAG, "shootout cmd=%u seq=%u unacked by %s; ending tournament", (unsigned)packet[0],
+              (unsigned)seqId, MacToString(targetMac));
+        abortTournament();
+        return;
+    }
+    LOG_W(TAG, "shootout cmd=%u seq=%u unacked by %s", (unsigned)packet[0], (unsigned)seqId,
+          MacToString(targetMac));
 }
 
-std::array<uint8_t, 6> ShootoutManager::getOpponentMac() const {
-    return opponentMac_;
+std::array<uint8_t, 6> ShootoutManager::getOpponentMac() const { return opponentMac; }
+
+uint8_t ShootoutManager::getLastMatchStartSeqId() const { return lastMatchStartSeqId; }
+
+std::array<uint8_t, 6> ShootoutManager::getTournamentWinner() const { return tournamentWinner; }
+
+void ShootoutManager::setRingMembersForTest(const std::vector<std::array<uint8_t, 6>>& members) {
+    testRingMembers = members;
+    testRingMembersOverride = !members.empty();
 }
 
-uint8_t ShootoutManager::getLastMatchStartSeqId() const {
-    return lastMatchStartSeqId_;
-}
-
-size_t ShootoutManager::getTournamentEndPendingAckCount() const {
-    return tournamentEndPendingAcks_.size();
-}
-
-std::array<uint8_t, 6> ShootoutManager::getTournamentWinner() const {
-    return tournamentWinner_;
-}
-
-void ShootoutManager::setLoopMembersForTest(const std::vector<std::array<uint8_t, 6>>& members) {
-    testLoopMembers_ = members;
-    testLoopMembersOverride_ = !members.empty();
-}
-
-std::vector<std::array<uint8_t, 6>> ShootoutManager::getLoopMembers() const {
-    if (testLoopMembersOverride_) return testLoopMembers_;
-    return buildLoopMemberSet();
+std::vector<std::array<uint8_t, 6>> ShootoutManager::getRingMembers() const {
+    if (testRingMembersOverride) return testRingMembers;
+    return buildRingMemberSet();
 }
 
 void ShootoutManager::resetToIdle() {
-    LOG_W(TAG, "resetToIdle from phase=%d", static_cast<int>(phase_));
-    phase_ = Phase::IDLE;
-    confirmedSet_.clear();
-    bracket_.clear();
-    currentRound_.clear();
-    bracketPendingAcks_.clear();
-    matchStartPendingAcks_.clear();
-    tournamentEndPendingAcks_.clear();
-    matchResultPendingAcks_.clear();
-    eliminated_.clear();
-    reportedLocalWin_ = false;
-    names_.clear();
-    lastObservedBracketSeqId_ = 0;
-    lastObservedMatchStartSeqId_ = 0;
-    lastObservedTournamentEndSeqId_ = 0;
-    currentMatchIndex_ = -1;
-    memset(tournamentWinner_.data(), 0, 6);
-    memset(opponentMac_.data(), 0, 6);
-    memset(currentDuelistA_.data(), 0, 6);
-    memset(currentDuelistB_.data(), 0, 6);
-    memset(coordinatorMac_.data(), 0, 6);
-    if (originalIsHunter_ && player_) {
-        player_->setIsHunter(*originalIsHunter_);
-    }
-    originalIsHunter_.reset();
+    LOG_W(TAG, "resetToIdle from phase=%d", static_cast<int>(phase));
+    resetTournamentState();
+    ringMembers.clear();
+    proposalOrderInterrupted = false;
+    ringClosedRebroadcastTimer.invalidate();
+}
+
+void ShootoutManager::resetTournamentState() {
+    phase = Phase::IDLE;
+    // Retire a match this tournament primed: the match app's dismount is the only
+    // other path and cannot run for a match abandoned before that app mounts,
+    // and Idle mounts a match from whatever match is ready.
+    if (matchManager) matchManager->clearShootoutMatch();
+    confirmedSet.clear();
+    bracket.clear();
+    currentRound.clear();
+    memset(coordinatorMac.data(), 0, 6);
+    // A retransmit landing after the reset would speak for a tournament that no
+    // longer exists — except the frame reporting the ending, whose recipients are
+    // exactly the members yet to hear it. Both the screen showing the ending and
+    // the proposal after it reset, so it has to survive more than one.
+    resender.cancelAllExcept(PktType::kShootoutCommand, terminalFanOutSeqId);
+    if (getPendingAckCount(terminalFanOutSeqId) == 0) terminalFanOutSeqId = 0;
+    eliminated = 0;
+    finishedLocalIndex = -1;
+    replaying = false;
+    names.clear();
+    currentMatchIndex = -1;
+    roundPairIndex = -1;
+    memset(tournamentWinner.data(), 0, 6);
+    memset(opponentMac.data(), 0, 6);
+    memset(currentPlayerA.data(), 0, 6);
+    memset(currentPlayerB.data(), 0, 6);
 }
 
 void ShootoutManager::startProposal() {
     LOG_W(TAG, "startProposal");
-    resetToIdle();
-    if (player_) {
-        originalIsHunter_ = player_->isHunter();
+    resetTournamentState();
+    phase = Phase::PROPOSAL;
+    if (ringMembers.empty() && headsRing()) onRingClosed();
+}
+
+void ShootoutManager::onRingClosed() {
+    if (phase != Phase::IDLE && phase != Phase::PROPOSAL) {
+        LOG_W(TAG, "onRingClosed ignored; phase=%d", static_cast<int>(phase));
+        return;
     }
-    phase_ = Phase::PROPOSAL;
+    if (!rdc || !rdc->ringRosterReady()) {
+        ringMembers.clear();
+        confirmedSet.clear();
+        return;
+    }
+    std::vector<std::array<uint8_t, 6>> members = getRingMembers();
+    if (members.size() > MAX_BRACKET_SIZE) {
+        if (phase == Phase::PROPOSAL) abortTo(ringMembers.empty() ? members : ringMembers);
+        return;
+    }
+    if (members.size() < MIN_PARTICIPANTS || ringMembers == members) return;
+    ringMembers.swap(members);
+    proposalId = nextSeqId();
+    proposalHead = ringMembers.back();
+    proposalOrderInterrupted = false;
+    confirmedSet.clear();
+    sendRingClosed();
+}
+
+void ShootoutManager::onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
+                                           const std::vector<std::array<uint8_t, 6>>& members) {
+    if (headsRing()) return;
+    const uint8_t* head = ringHead();
+    if (!head || memcmp(fromMac, head, 6) || members.empty() ||
+        memcmp(members.back().data(), head, 6))
+        return;
+    if (phase != Phase::IDLE && phase != Phase::PROPOSAL) return;
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
+    if (selfMac == nullptr) {
+        LOG_E(TAG, "onRingClosedReceived with no local MAC");
+        return;
+    }
+    // A broadcast reaches every ring in radio range; the roster is what says
+    // whether this closure is ours.
+    if (!id || !containsMac(members, selfMac)) return;
+    const bool sameHead = !memcmp(fromMac, proposalHead.data(), 6);
+    if (sameHead && id == proposalId) {
+        if (!proposalOrderInterrupted || !ringMembers.empty()) return;
+    } else {
+        const int distance = (id + 255 - proposalId) % 255;
+        if (sameHead && !proposalOrderInterrupted && !ringMembers.empty() && distance > 127) return;
+        proposalOrderInterrupted = false;
+    }
+    memcpy(proposalHead.data(), fromMac, 6);
+    proposalId = id;
+    confirmedSet.clear();
+    ringMembers = members;
+    LOG_W(TAG, "ring closed by %s members=%zu", MacToString(fromMac), members.size());
+}
+
+bool ShootoutManager::shouldEnterProposal() const {
+    // A member may enter only under the head that sent its active roster.
+    if (phase != Phase::IDLE) return false;
+    if (headsRing()) return rdc->ringRosterReady();
+    const uint8_t* head = ringHead();
+    return head && !ringMembers.empty() && !memcmp(ringMembers.back().data(), head, 6);
+}
+
+void ShootoutManager::sendRingClosed() {
+    LOG_W(TAG, "ring closed; announcing members=%zu", ringMembers.size());
+    std::vector<uint8_t> packet =
+    buildMacListPacket(ShootoutCmd::RING_CLOSED, proposalId, ringMembers);
+    broadcastToRing(ringMembers, packet.data(), packet.size());
+    ringClosedRebroadcastTimer.setTimer(kConfirmRebroadcastMs);
 }
 
 void ShootoutManager::confirmLocal() {
     // Gate on PROPOSAL: stale ShootoutProposal button callbacks can fire in
     // later phases and re-advance the bracket if not guarded.
-    if (phase_ != Phase::PROPOSAL) {
-        LOG_W(TAG, "confirmLocal ignored; phase=%d", static_cast<int>(phase_));
+    if (phase != Phase::PROPOSAL || (headsRing() && !rdc->ringRosterReady())) {
+        LOG_W(TAG, "confirmLocal ignored; phase=%d", static_cast<int>(phase));
         return;
     }
-    LOG_W(TAG, "confirmLocal; confirmedCount before=%zu", confirmedSet_.size());
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
+    LOG_W(TAG, "confirmLocal; confirmedCount before=%zu", confirmedSet.size());
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) return;
     std::array<uint8_t, 6> mac;
     memcpy(mac.data(), selfMac, 6);
     if (!hasConfirmed(mac.data())) {
-        confirmedSet_.push_back(mac);
+        confirmedSet.push_back(mac);
     }
-    if (player_ != nullptr) {
-        recordName(selfMac, player_->getName().c_str());
+    if (player != nullptr) {
+        recordName(selfMac, player->getName().c_str());
     }
     sendLocalConfirm();
-    if (allMembersConfirmed()) {
-        LOG_W(TAG, "allMembersConfirmed -> advanceToBracketReveal");
-        advanceToBracketReveal();
-    }
+    if (headsRing()) tryDrawBracket(ringMembers);
 }
 
-void ShootoutManager::onConfirmReceived(const uint8_t* fromMac, const char* name) {
-    if (phase_ != Phase::PROPOSAL) return;
-    // Fast path: already-confirmed peers bypass the loop-membership scan (this
+void ShootoutManager::onConfirmReceived(const uint8_t* fromMac, uint8_t id, const char* name) {
+    if (!id || id != proposalId || ringMembers.empty()) return;
+    if (phase != Phase::PROPOSAL || (headsRing() && !rdc->ringRosterReady())) return;
+    // Fast path: already-confirmed peers bypass the ring-membership scan (this
     // is the common case during 1Hz rebroadcasts — the gate only needs to
     // block first-time stray CONFIRMs from outside the ring).
-    if (!hasConfirmed(fromMac)) {
-        auto members = getLoopMembers();
-        bool inLoop = false;
-        for (const auto& m : members) {
-            if (memcmp(m.data(), fromMac, 6) == 0) { inLoop = true; break; }
-        }
-        if (!inLoop) return;
-    }
+    if (!hasConfirmed(fromMac) && !containsMac(ringMembers, fromMac)) return;
     recordName(fromMac, name);
     bool added = !hasConfirmed(fromMac);
     if (added) {
         std::array<uint8_t, 6> mac;
         memcpy(mac.data(), fromMac, 6);
-        confirmedSet_.push_back(mac);
-        LOG_W(TAG, "onConfirmReceived from=%s count=%zu",
-              MacToString(fromMac), confirmedSet_.size());
+        confirmedSet.push_back(mac);
+        LOG_W(TAG, "onConfirmReceived from=%s count=%zu", MacToString(fromMac),
+              confirmedSet.size());
     }
-    if (allMembersConfirmed()) {
-        LOG_W(TAG, "allMembersConfirmed -> advanceToBracketReveal");
-        advanceToBracketReveal();
-    }
+    if (headsRing()) tryDrawBracket(ringMembers);
 }
 
 void ShootoutManager::recordName(const uint8_t* mac, const char* name) {
@@ -230,7 +358,7 @@ void ShootoutManager::recordName(const uint8_t* mac, const char* name) {
     strncpy(buf, name, kNameLength);
     buf[kNameLength] = '\0';
     if (buf[0] == '\0') return;
-    for (auto& entry : names_) {
+    for (auto& entry : names) {
         if (memcmp(entry.mac.data(), mac, 6) == 0) {
             entry.name = buf;
             return;
@@ -239,11 +367,11 @@ void ShootoutManager::recordName(const uint8_t* mac, const char* name) {
     NameEntry e;
     memcpy(e.mac.data(), mac, 6);
     e.name = buf;
-    names_.push_back(std::move(e));
+    names.push_back(std::move(e));
 }
 
 std::string ShootoutManager::getNameForMac(const uint8_t* mac) const {
-    for (const auto& entry : names_) {
+    for (const auto& entry : names) {
         if (memcmp(entry.mac.data(), mac, 6) == 0) return entry.name;
     }
     char fallback[4];
@@ -252,556 +380,449 @@ std::string ShootoutManager::getNameForMac(const uint8_t* mac) const {
 }
 
 bool ShootoutManager::hasConfirmed(const uint8_t* mac) const {
-    for (const auto& existing : confirmedSet_) {
-        if (memcmp(existing.data(), mac, 6) == 0) return true;
-    }
-    return false;
+    return containsMac(confirmedSet, mac);
 }
 
-bool ShootoutManager::allMembersConfirmed() const {
-    auto members = getLoopMembers();
-    if (members.empty()) return false;
-    for (const auto& m : members) {
-        if (!hasConfirmed(m.data())) return false;
-    }
-    return true;
+std::array<uint8_t, 6> ShootoutManager::getCoordinatorMac() const { return coordinatorMac; }
+
+bool ShootoutManager::headsRing() const {
+    return rdc != nullptr && rdc->getChainRole() == ChainRole::RING;
 }
 
-std::array<uint8_t, 6> ShootoutManager::getCoordinatorMac() const {
-    if (!bracket_.empty()) return coordinatorMac_;
-    return lowestMacIn(confirmedSet_);
+const uint8_t* ShootoutManager::ringHead() const {
+    if (headsRing()) return wirelessManager->getMacAddress();
+    if (rdc == nullptr || !rdc->isInRing()) return nullptr;
+    return rdc->getHeadMac();
 }
 
 bool ShootoutManager::isCoordinator() const {
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) return false;
     auto coord = getCoordinatorMac();
     return memcmp(coord.data(), selfMac, 6) == 0;
 }
 
 void ShootoutManager::generateBracket() {
-    bracket_ = confirmedSet_;
-    coordinatorMac_ = lowestMacIn(bracket_);
     // std::random_device is deterministic under newlib on ESP32, so seed
     // from platform clock XOR self-MAC to get real variation.
     unsigned long seed = 0;
     auto* clk = SimpleTimer::getPlatformClock();
     if (clk != nullptr) seed = clk->milliseconds();
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac != nullptr) {
         for (int i = 0; i < 6; i++) {
             seed ^= static_cast<unsigned long>(selfMac[i]) << ((i % 4) * 8);
         }
     }
     std::mt19937 rng(seed);
-    std::shuffle(bracket_.begin(), bracket_.end(), rng);
-    currentRound_ = bracket_;
+    std::shuffle(bracket.begin(), bracket.end(), rng);
+    currentRound = bracket;
 }
 
 void ShootoutManager::primeMatchManagerForMatch() {
-    if (!matchManager_) return;
-    if (!isLocalDuelist()) return;
+    if (!shouldPlay()) return;
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
+    opponentMac = memcmp(selfMac, currentPlayerA.data(), 6) == 0 ? currentPlayerB : currentPlayerA;
+    if (!matchManager || matchManager->getCurrentMatch()) return;
 
     // Role-for-this-match from MAC ordering: both sides compute the same
     // ordering so the hunter_draw_time and bounty_time slots in MatchManager
-    // are written by exactly one duelist each.
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
-    bool localIsHunterForMatch = selfMac != nullptr &&
-        memcmp(selfMac, opponentMac_.data(), 6) < 0;
-    if (player_) player_->setIsHunter(localIsHunterForMatch);
-
+    // are written by exactly one player each. It goes to the match, never to the
+    // Player: the standing role outlives the match and answers other questions.
+    const bool localIsHunterForMatch = memcmp(selfMac, opponentMac.data(), 6) < 0;
     char matchId[IdGenerator::UUID_BUFFER_SIZE];
-    deriveShootoutMatchId(currentMatchIndex_, matchId, sizeof(matchId));
-    LOG_W(TAG, "primeMatchManagerForMatch matchIndex=%d localHunter=%d",
-          currentMatchIndex_, localIsHunterForMatch);
-    matchManager_->initializeShootoutMatch(matchId, opponentMac_.data());
+    deriveShootoutMatchId(currentMatchIndex, matchId, sizeof(matchId));
+    LOG_W(TAG, "primeMatchManagerForMatch matchIndex=%d localHunter=%d", currentMatchIndex,
+          localIsHunterForMatch);
+    matchManager->initializeShootoutMatch(matchId, opponentMac.data(), localIsHunterForMatch);
 }
 
-void ShootoutManager::advanceToBracketReveal() {
-    phase_ = Phase::BRACKET_REVEAL;
-    bracketRevealTimer_.setTimer(kBracketRevealMs);
-    if (isCoordinator()) {
-        generateBracket();
-        sendBracketToPeers();
-    }
+void ShootoutManager::tryDrawBracket(const std::vector<std::array<uint8_t, 6>>& members) {
+    if (!rdc || !rdc->ringRosterReady()) return;
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
+    if (!selfMac || members.size() < MIN_PARTICIPANTS) return;
+    for (const auto& member : members)
+        if (!hasConfirmed(member.data())) return;
+    bracket = members;
+    phase = Phase::BRACKET_REVEAL;
+    phaseTimer.setTimer(kBracketRevealMs);
+    memcpy(coordinatorMac.data(), selfMac, 6);
+    generateBracket();
+    sendBracketToPeers();
 }
 
-unsigned long ShootoutManager::ackTimeoutForRetry(uint8_t retries) {
-    constexpr size_t kTableSize = sizeof(kAckBackoffMs) / sizeof(kAckBackoffMs[0]);
-    if (retries >= kTableSize) return kAckBackoffMs[kTableSize - 1];
-    return kAckBackoffMs[retries];
-}
-
-std::vector<uint8_t> ShootoutManager::buildBracketPacket() const {
+std::vector<uint8_t>
+ShootoutManager::buildMacListPacket(ShootoutCmd cmd, uint8_t seqId,
+                                    const std::vector<std::array<uint8_t, 6>>& macs) const {
     std::vector<uint8_t> packet;
-    packet.push_back(static_cast<uint8_t>(ShootoutCmd::BRACKET));
-    packet.push_back(lastBracketSeqId_);
-    packet.push_back(static_cast<uint8_t>(bracket_.size()));
-    for (const auto& m : bracket_) {
-        packet.insert(packet.end(), m.begin(), m.end());
+    packet.push_back(static_cast<uint8_t>(cmd));
+    packet.push_back(seqId);
+    const size_t count = macs.size();
+    packet.push_back(static_cast<uint8_t>(count));
+    for (size_t i = 0; i < count; i++) {
+        packet.insert(packet.end(), macs[i].begin(), macs[i].end());
     }
     return packet;
 }
 
 void ShootoutManager::sendBracketToPeers() {
-    if (bracket_.empty()) return;
-    lastBracketSeqId_ = nextSeqId();
-    auto packet = buildBracketPacket();
-    sendReliablyToPeers(bracketPendingAcks_, bracket_, packet.data(), packet.size());
-}
-
-void ShootoutManager::onBracketAckReceived(const uint8_t* fromMac, uint8_t seqId) {
-    if (seqId != lastBracketSeqId_) return;
-    eraseFromPending(bracketPendingAcks_, fromMac);
-}
-
-bool ShootoutManager::retryBracketForPeer(BracketPending& p) {
-    if (p.retries >= kMaxShootoutAckRetries) {
-        // Caller is iterating bracketPendingAcks_; don't abort here (that
-        // clears the vector and invalidates the iterator). Signal and let
-        // the caller abort after exiting the loop.
-        return true;
-    }
-    auto packet = buildBracketPacket();
-    wirelessManager_->sendEspNowData(p.peer.data(), PktType::kShootoutCommand,
-                                     packet.data(), packet.size());
-    p.retries++;
-    p.timer.setTimer(ackTimeoutForRetry(p.retries));
-    return false;
+    if (bracket.empty()) return;
+    lastBracketSeqId = nextSeqId();
+    std::vector<uint8_t> packet =
+    buildMacListPacket(ShootoutCmd::BRACKET, lastBracketSeqId, bracket);
+    sendReliablyToPeers(bracket, lastBracketSeqId, packet.data(), packet.size());
 }
 
 void ShootoutManager::abortTournament() {
-    if (phase_ == Phase::ABORTED) return;
-    LOG_W(TAG, "abortTournament from phase=%d", static_cast<int>(phase_));
+    if (isTerminalPhase()) return;
+    abortTo(bracket.empty() ? confirmedSet : bracket);
+}
 
-    // Broadcast before resetToIdle clears bracket_/confirmedSet_.
+void ShootoutManager::abortTo(const std::vector<std::array<uint8_t, 6>>& roster) {
+    const std::vector<std::array<uint8_t, 6>> targets = roster;
+    resetToIdle();
+    phase = Phase::ABORTED;
+
+    // Reliable rather than rebroadcast on a timer like RING_CLOSED and CONFIRM:
+    // this device has already left the tournament and has nothing to rebroadcast
+    // from. Load-bearing on the abandonment path, where the ring is still closed
+    // and no member's own ring-break guard will ever fire.
     uint8_t packet[2];
     packet[0] = static_cast<uint8_t>(ShootoutCmd::ABORT);
-    packet[1] = 0;
-    const auto& targets = bracket_.empty() ? confirmedSet_ : bracket_;
-    sendToPeers(targets, packet, sizeof(packet));
-
-    resetToIdle();
-    phase_ = Phase::ABORTED;
+    packet[1] = nextSeqId();
+    sendReliablyToPeers(targets, packet[1], packet, sizeof(packet));
+    // Only if one actually went out. A ring of one names no recipients, so there
+    // is no group to spare and a seqId recorded here would spare a later frame
+    // that happens to reuse it.
+    terminalFanOutSeqId = getPendingAckCount(packet[1]) > 0 ? packet[1] : 0;
 }
 
 void ShootoutManager::sendLocalConfirm() {
     // [cmd, seq, 6-byte MAC, kNameLength-byte null-padded name]
     uint8_t payload[2 + 6 + kNameLength];
     payload[0] = static_cast<uint8_t>(ShootoutCmd::CONFIRM);
-    payload[1] = 0;
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
+    payload[1] = proposalId;
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
     memcpy(&payload[2], selfMac, 6);
     memset(&payload[8], 0, kNameLength);
-    if (player_ != nullptr) {
-        const std::string& n = player_->getName();
+    if (player != nullptr) {
+        const std::string& n = player->getName();
         size_t copyLen = n.size() < kNameLength ? n.size() : kNameLength;
         memcpy(&payload[8], n.data(), copyLen);
     }
 
-    sendToPeers(getLoopMembers(), payload, sizeof(payload));
-    confirmRebroadcastTimer_.setTimer(kConfirmRebroadcastMs);
+    broadcastToRing(ringMembers, payload, sizeof(payload));
+    confirmRebroadcastTimer.setTimer(kConfirmRebroadcastMs);
 }
 
 void ShootoutManager::sync() {
-    // Check cheap conditions before allMembersConfirmed(), which rebuilds the
-    // loop-member set each call.
-    if (phase_ == Phase::PROPOSAL && confirmRebroadcastTimer_.expired()) {
-        const uint8_t* selfMac = wirelessManager_->getMacAddress();
-        if (selfMac != nullptr && hasConfirmed(selfMac) && !allMembersConfirmed()) {
+    // No event means "the ring opened": a device still holding the peer on its
+    // other jack cannot tell a ring-open from a chain getting shorter, so only
+    // polling the ring flag sees it. The phase test sits inside the condition
+    // because heldFor has to be sampled every tick or its window ages unwatched.
+    const bool ringBrokeDuringTournament =
+    active() && !isTerminalPhase() && rdc != nullptr && !rdc->isInRing();
+    if (ringBreakDebounce.heldFor(ringBrokeDuringTournament, RING_BREAK_DEBOUNCE_MS)) {
+        abortTournament();
+    }
+
+    if (phase == Phase::IDLE && !ringHead()) {
+        ringMembers.clear();
+        proposalOrderInterrupted = true;
+    }
+    if (phase == Phase::PROPOSAL && !ringMembers.empty() && ringHead()) {
+        if (headsRing() && rdc->ringRosterReady() && ringClosedRebroadcastTimer.expired()) {
+            sendRingClosed();
+        }
+        const uint8_t* selfMac = wirelessManager->getMacAddress();
+        if (confirmRebroadcastTimer.expired() && selfMac && hasConfirmed(selfMac)) {
             sendLocalConfirm();
         }
     }
 
-    bool shouldAbort = false;
-    for (auto& p : bracketPendingAcks_) {
-        if (p.timer.expired()) {
-            if (retryBracketForPeer(p)) {
-                shouldAbort = true;
-                break;
-            }
-        }
-    }
-    if (shouldAbort) abortTournament();
+    // Every command family retransmits and abandons here; which one gave up is
+    // read off the frame in onCommandAbandoned.
+    resender.sync();
 
     maybeStartNextMatch();
-
-    if (isCoordinator() && phase_ == Phase::MATCH_IN_PROGRESS &&
-        matchStartPendingAcks_.empty() &&
-        matchStartWatchdog_.expired()) {
-        sendMatchStartToPeers(currentMatchIndex_);
-    }
-
-    if (phase_ == Phase::ENDED && !tournamentEndPendingAcks_.empty()) {
-        uint8_t packet[8];
-        packet[0] = static_cast<uint8_t>(ShootoutCmd::TOURNAMENT_END);
-        packet[1] = lastTournamentEndSeqId_;
-        memcpy(&packet[2], tournamentWinner_.data(), 6);
-        for (auto it = tournamentEndPendingAcks_.begin();
-             it != tournamentEndPendingAcks_.end(); ) {
-            if (!it->timer.expired()) { ++it; continue; }
-            if (it->retries >= kMaxShootoutAckRetries) {
-                LOG_W(TAG, "TOURNAMENT_END retries exhausted for %s",
-                      MacToString(it->peer.data()));
-                it = tournamentEndPendingAcks_.erase(it);
-                continue;
-            }
-            wirelessManager_->sendEspNowData(it->peer.data(),
-                                             PktType::kShootoutCommand,
-                                             packet, sizeof(packet));
-            it->retries++;
-            it->timer.setTimer(ackTimeoutForRetry(it->retries));
-            ++it;
-        }
-    }
-
-    if (!matchResultPendingAcks_.empty()) {
-        auto packet = buildMatchResultPacket(
-            lastMatchResult_.winner.data(), lastMatchResult_.loser.data(),
-            lastMatchResult_.matchIndex);
-        for (auto it = matchResultPendingAcks_.begin();
-             it != matchResultPendingAcks_.end(); ) {
-            if (!it->timer.expired()) { ++it; continue; }
-            if (it->retries >= kMaxShootoutAckRetries) {
-                LOG_W(TAG, "MATCH_RESULT retries exhausted for %s",
-                      MacToString(it->peer.data()));
-                it = matchResultPendingAcks_.erase(it);
-                continue;
-            }
-            wirelessManager_->sendEspNowData(it->peer.data(),
-                                             PktType::kShootoutCommand,
-                                             packet.data(), packet.size());
-            it->retries++;
-            it->timer.setTimer(ackTimeoutForRetry(it->retries));
-            ++it;
-        }
-    }
+    // A newer pairing can arrive before MatchApp tears down the previous draw.
+    if (matchManager && !matchManager->getCurrentMatch()) primeMatchManagerForMatch();
 }
 
 std::pair<std::array<uint8_t,6>, std::array<uint8_t,6>>
 ShootoutManager::getCurrentMatchPair() const {
-    if (currentMatchIndex_ < 0) return {};
-    return {currentDuelistA_, currentDuelistB_};
+    if (currentMatchIndex < 0) return {};
+    return {currentPlayerA, currentPlayerB};
 }
 
-std::vector<uint8_t> ShootoutManager::buildMatchStartPacket(int matchIndex) const {
+std::vector<uint8_t> ShootoutManager::buildMatchStartPacket() const {
     std::vector<uint8_t> packet;
     packet.push_back(static_cast<uint8_t>(ShootoutCmd::MATCH_START));
-    packet.push_back(lastMatchStartSeqId_);
-    const auto& a = currentRound_[matchIndex * 2];
-    const auto& b = currentRound_[matchIndex * 2 + 1];
-    packet.insert(packet.end(), a.begin(), a.end());
-    packet.insert(packet.end(), b.begin(), b.end());
-    packet.push_back(static_cast<uint8_t>(matchIndex));
+    packet.push_back(lastMatchStartSeqId);
+    packet.insert(packet.end(), currentPlayerA.begin(), currentPlayerA.end());
+    packet.insert(packet.end(), currentPlayerB.begin(), currentPlayerB.end());
+    packet.push_back(static_cast<uint8_t>(currentMatchIndex));
+    // Bit i names the ith entry of the immutable bracket, low byte first.
+    for (unsigned shift = 0; shift < 64; shift += 8)
+        packet.push_back(static_cast<uint8_t>(eliminated >> shift));
     return packet;
 }
 
-void ShootoutManager::sendMatchStartToPeers(int matchIndex) {
-    lastMatchStartSeqId_ = nextSeqId();
+void ShootoutManager::sendMatchStartToPeers() {
+    lastMatchStartSeqId = nextSeqId();
 
-    auto packet = buildMatchStartPacket(matchIndex);
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
-    const auto& a = currentRound_[matchIndex * 2];
-    const auto& b = currentRound_[matchIndex * 2 + 1];
-    bool sameMatch = isSameMatch(matchIndex, a.data(), b.data());
-    currentDuelistA_ = a;
-    currentDuelistB_ = b;
-    currentMatchIndex_ = matchIndex;
-    if (!sameMatch) reportedLocalWin_ = false;
-    if (!sameMatch && isLocalDuelist() && selfMac != nullptr) {
-        const uint8_t* opp = (memcmp(selfMac, a.data(), 6) == 0) ? b.data() : a.data();
-        memcpy(opponentMac_.data(), opp, 6);
-        primeMatchManagerForMatch();
-    }
-    sendReliablyToPeers(matchStartPendingAcks_, bracket_, packet.data(), packet.size());
-    matchStartWatchdog_.setTimer(kMatchWatchdogMs);
-}
-
-void ShootoutManager::onMatchStartAckReceived(const uint8_t* fromMac, uint8_t seqId) {
-    if (seqId != lastMatchStartSeqId_) return;
-    eraseFromPending(matchStartPendingAcks_, fromMac);
-}
-
-bool ShootoutManager::isSameMatch(int matchIndex, const uint8_t* a, const uint8_t* b) const {
-    return matchIndex == currentMatchIndex_
-        && phase_ == Phase::MATCH_IN_PROGRESS
-        && memcmp(currentDuelistA_.data(), a, 6) == 0
-        && memcmp(currentDuelistB_.data(), b, 6) == 0;
-}
-
-bool ShootoutManager::isActiveDuelist(const uint8_t* mac) const {
-    if (currentMatchIndex_ < 0) return false;
-    auto pair = getCurrentMatchPair();
-    return memcmp(pair.first.data(), mac, 6) == 0 ||
-           memcmp(pair.second.data(), mac, 6) == 0;
-}
-
-void ShootoutManager::onLocalRDCDisconnect(const uint8_t* lostMac) {
-    LOG_W(TAG, "onLocalRDCDisconnect %s phase=%d",
-          MacToString(lostMac), static_cast<int>(phase_));
-    if (phase_ == Phase::IDLE || phase_ == Phase::ABORTED || phase_ == Phase::ENDED) return;
-    if (rdc_ && rdc_->canReachPeer(lostMac)) return;
-    uint8_t packet[8];
-    packet[0] = static_cast<uint8_t>(ShootoutCmd::PEER_LOST);
-    packet[1] = 0;
-    memcpy(&packet[2], lostMac, 6);
-    const auto& targets = bracket_.empty() ? confirmedSet_ : bracket_;
-    sendToPeers(targets, packet, sizeof(packet));
-    onPeerLostReceived(lostMac);
-}
-
-void ShootoutManager::onPeerLostReceived(const uint8_t* lostMac) {
-    LOG_W(TAG, "onPeerLostReceived %s phase=%d",
-          MacToString(lostMac), static_cast<int>(phase_));
-    if (phase_ == Phase::IDLE || phase_ == Phase::ABORTED || phase_ == Phase::ENDED) return;
-    if (rdc_ && rdc_->canReachPeer(lostMac)) return;
-    abortTournament();
+    currentPlayerA = currentRound[roundPairIndex * 2];
+    currentPlayerB = currentRound[roundPairIndex * 2 + 1];
+    currentMatchIndex++;
+    timeA = timeB = MISSING_TIME;
+    phaseTimer.setTimer(MATCH_DEADLINE_MS);
+    phase = Phase::MATCH_IN_PROGRESS;
+    primeMatchManagerForMatch();
+    std::vector<uint8_t> packet = buildMatchStartPacket();
+    sendReliablyToPeers(bracket, lastMatchStartSeqId, packet.data(), packet.size());
 }
 
 void ShootoutManager::maybeStartNextMatch() {
     if (!isCoordinator()) return;
-    if (!bracketPendingAcks_.empty()) return;
-    if (phase_ != Phase::BRACKET_REVEAL && phase_ != Phase::BETWEEN_MATCHES) return;
-    if (phase_ == Phase::BRACKET_REVEAL && !bracketRevealTimer_.expired()) return;
-    // Re-entrancy guard: this function mutates currentMatchIndex_, bracket_,
-    // and phase_; concurrent entry from sync() and ESP-NOW recv callbacks
-    // (Core 0 vs main loop) would double-advance the bracket.
-    if (inMaybeStartNextMatch_) return;
-    inMaybeStartNextMatch_ = true;
-    struct Guard { bool& f; ~Guard() { f = false; } } guard{inMaybeStartNextMatch_};
-
-    currentMatchIndex_++;
-    int pairEnd = currentMatchIndex_ * 2 + 1;
-    if (pairEnd >= (int)currentRound_.size()) {
-        std::vector<std::array<uint8_t, 6>> survivors;
-        for (const auto& m : currentRound_) {
-            if (!isEliminated(m.data())) survivors.push_back(m);
+    if (phase == Phase::MATCH_IN_PROGRESS) {
+        const bool missing = timeA == MISSING_TIME || timeB == MISSING_TIME;
+        if (missing && !phaseTimer.expired()) return;
+        if (missing || (timeA == timeB && timeA != INT32_MAX)) {
+            if (replaying) return abortTournament();
+            replaying = true;
+            return sendMatchStartToPeers();
         }
-        if (survivors.size() <= 1) {
-            auto winner = survivors.empty()
-                ? findLastRemaining()
-                : survivors[0];
-            sendTournamentEndToPeers(winner.data());
-            return;
-        }
-        LOG_W(TAG, "advancing round: %zu survivors -> %zu",
-              currentRound_.size(), survivors.size());
-        currentRound_ = survivors;
-        currentMatchIndex_ = 0;
+        // If neither pressed, retain the existing lower-MAC forfeit.
+        bool aLost = timeA == timeB ? currentPlayerA < currentPlayerB : timeA > timeB;
+        eliminated |= memberBit((aLost ? currentPlayerA : currentPlayerB).data());
+        recordLocalOutcome();
+        replaying = false;
+    } else if (phase == Phase::BRACKET_REVEAL) {
+        if (!phaseTimer.expired() || getPendingAckCount(lastBracketSeqId) > 0) return;
+    } else {
+        return;
     }
-    sendMatchStartToPeers(currentMatchIndex_);
-    phase_ = Phase::MATCH_IN_PROGRESS;
+    if (++roundPairIndex * 2 + 1 < static_cast<int>(currentRound.size()))
+        return sendMatchStartToPeers();
+    currentRound.erase(std::remove_if(currentRound.begin(), currentRound.end(),
+                                      [this](const std::array<uint8_t, 6>& player) {
+                                          return isEliminated(player.data());
+                                      }),
+                       currentRound.end());
+    if (currentRound.size() == 1) {
+        sendTournamentEndToPeers(currentRound[0].data());
+        return;
+    }
+    roundPairIndex = 0;
+    sendMatchStartToPeers();
 }
 
-std::array<uint8_t, 6> ShootoutManager::lowestMacIn(
-    const std::vector<std::array<uint8_t, 6>>& set) {
-    std::array<uint8_t, 6> lowest = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    for (const auto& m : set) {
-        if (memcmp(m.data(), lowest.data(), 6) < 0) lowest = m;
+void ShootoutManager::onBracketReceived(const uint8_t* fromMac,
+                                        const std::vector<std::array<uint8_t, 6>>& offeredBracket,
+                                        uint8_t seqId) {
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
+    // BRACKET is broadcast, so the roster is what says whether this frame is ours.
+    if (offeredBracket.size() > MAX_BRACKET_SIZE || !containsMac(offeredBracket, selfMac)) return;
+    if (isTerminalPhase()) return;
+    const uint8_t* author = bracket.empty() ? ringHead() : coordinatorMac.data();
+    if (author == nullptr || memcmp(fromMac, author, 6) != 0) return;
+    if (!bracket.empty()) {
+        sendShootoutAck(ShootoutCmd::BRACKET, seqId, coordinatorMac.data());
+        return;
     }
-    return lowest;
+    // Adopting a bracket is the one way into a tournament that runs no reset, so
+    // an exemption left by the last one is retired here instead.
+    terminalFanOutSeqId = 0;
+    bracket = offeredBracket;
+    memcpy(coordinatorMac.data(), fromMac, 6);
+    phase = Phase::BRACKET_REVEAL;
+    sendShootoutAck(ShootoutCmd::BRACKET, seqId, coordinatorMac.data());
 }
 
-void ShootoutManager::onBracketReceived(
-    const std::vector<std::array<uint8_t, 6>>& bracket, uint8_t seqId) {
+void ShootoutManager::onMatchStartFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                                        uint8_t seqId) {
+    if (len != 21) return;
+    uint64_t snapshot = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        snapshot |= static_cast<uint64_t>(payload[13 + i]) << (8 * i);
+    onMatchStartReceived(fromMac, payload, payload + 6, payload[12], seqId, snapshot);
+}
+
+void ShootoutManager::onMatchStartReceived(const uint8_t* fromMac, const uint8_t* playerA,
+                                           const uint8_t* playerB, uint8_t matchIndex,
+                                           uint8_t seqId, uint64_t snapshot) {
     if (isCoordinator()) return;
-    if (seqId != 0 && seqId == lastObservedBracketSeqId_) {
-        auto coord = lowestMacIn(bracket);
-        sendShootoutAck(ShootoutCmd::BRACKET, seqId, coord.data());
-        return;
-    }
-    lastObservedBracketSeqId_ = seqId;
-    bracket_ = bracket;
-    currentRound_ = bracket;
-    coordinatorMac_ = lowestMacIn(bracket_);
-    phase_ = Phase::BRACKET_REVEAL;
-    bracketRevealTimer_.setTimer(kBracketRevealMs);
-    sendShootoutAck(ShootoutCmd::BRACKET, seqId, coordinatorMac_.data());
-}
-
-void ShootoutManager::onMatchStartReceived(
-    const uint8_t* duelistA, const uint8_t* duelistB,
-    uint8_t matchIndex, uint8_t seqId) {
-    if (isCoordinator()) return;
-    if (seqId != 0 && seqId == lastObservedMatchStartSeqId_) {
-        sendShootoutAck(ShootoutCmd::MATCH_START, seqId, coordinatorMac_.data());
-        return;
-    }
-    bool sameMatch = isSameMatch(matchIndex, duelistA, duelistB);
-    lastObservedMatchStartSeqId_ = seqId;
-    if (sameMatch) {
-        sendShootoutAck(ShootoutCmd::MATCH_START, seqId, coordinatorMac_.data());
-        return;
-    }
-    currentMatchIndex_ = matchIndex;
-    memcpy(currentDuelistA_.data(), duelistA, 6);
-    memcpy(currentDuelistB_.data(), duelistB, 6);
-    phase_ = Phase::MATCH_IN_PROGRESS;
-    reportedLocalWin_ = false;
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
-    if (isLocalDuelist() && selfMac != nullptr) {
-        const uint8_t* opp = (memcmp(selfMac, duelistA, 6) == 0) ? duelistB : duelistA;
-        memcpy(opponentMac_.data(), opp, 6);
-        primeMatchManagerForMatch();
-    }
-    sendShootoutAck(ShootoutCmd::MATCH_START, seqId, coordinatorMac_.data());
+    if (!isFromCoordinator(fromMac)) return;
+    // The coordinator and bracket outlive the final match.
+    if (isTerminalPhase()) return;
+    // Admitted on the sender, so the ack is owed however the payload reads.
+    sendShootoutAck(ShootoutCmd::MATCH_START, seqId, coordinatorMac.data());
+    if (static_cast<int>(matchIndex) <= currentMatchIndex) return;
+    const uint64_t a = memberBit(playerA);
+    const uint64_t b = memberBit(playerB);
+    if (!a || !b || a == b || (snapshot & (a | b))) return;
+    if (bracket.size() < 64 && (snapshot >> bracket.size())) return;
+    eliminated = snapshot;
+    // A replay eliminates neither participant.
+    if (isEliminated(currentPlayerA.data()) || isEliminated(currentPlayerB.data()))
+        recordLocalOutcome();
+    currentMatchIndex = matchIndex;
+    memcpy(currentPlayerA.data(), playerA, 6);
+    memcpy(currentPlayerB.data(), playerB, 6);
+    phase = Phase::MATCH_IN_PROGRESS;
+    primeMatchManagerForMatch();
 }
 
 void ShootoutManager::sendShootoutAck(ShootoutCmd cmd, uint8_t seqId, const uint8_t* toMac) {
     ShootoutAckPayload ack{cmd, seqId};
-    wirelessManager_->sendEspNowData(toMac, PktType::kShootoutCommandAck,
-                                     reinterpret_cast<uint8_t*>(&ack), sizeof(ack));
+    wirelessManager->sendEspNowData(toMac, PktType::kShootoutCommandAck,
+                                    reinterpret_cast<uint8_t*>(&ack), sizeof(ack));
+}
+
+uint64_t ShootoutManager::memberBit(const uint8_t* mac) const {
+    for (size_t i = 0; i < bracket.size() && i < 64; ++i)
+        if (memcmp(bracket[i].data(), mac, 6) == 0) return uint64_t{1} << i;
+    return 0;
 }
 
 bool ShootoutManager::isEliminated(const uint8_t* mac) const {
-    for (const auto& m : eliminated_) {
-        if (memcmp(m.data(), mac, 6) == 0) return true;
+    // A spectator may have missed the final. The announced winner is the sole survivor.
+    if (phase == Phase::ENDED) {
+        return memberBit(mac) != 0 && memcmp(mac, tournamentWinner.data(), 6) != 0;
     }
-    return false;
+    return (eliminated & memberBit(mac)) != 0;
 }
 
-void ShootoutManager::applyMatchResult(const uint8_t* winner, const uint8_t* loser) {
-    if (!isEliminated(loser)) {
-        std::array<uint8_t, 6> mac;
-        memcpy(mac.data(), loser, 6);
-        eliminated_.push_back(mac);
-    }
-    // Restore pre-tournament role at each match boundary. primeMatchManagerForMatch
-    // re-applies the per-match override on the next match start if this device is a
-    // duelist again. Prevents role from staying flipped when the tournament ends.
-    if (originalIsHunter_ && player_) {
-        player_->setIsHunter(*originalIsHunter_);
-    }
-    phase_ = Phase::BETWEEN_MATCHES;
-    matchStartWatchdog_.invalidate();
+bool ShootoutManager::shouldPlay() const {
+    return phase == Phase::MATCH_IN_PROGRESS && currentMatchIndex != finishedLocalIndex &&
+           isInCurrentMatch();
 }
 
-std::vector<uint8_t> ShootoutManager::buildMatchResultPacket(
-    const uint8_t* winner, const uint8_t* loser, uint8_t matchIndex) const {
-    std::vector<uint8_t> packet;
-    packet.push_back(static_cast<uint8_t>(ShootoutCmd::MATCH_RESULT));
-    packet.push_back(lastMatchResultSeqId_);
-    packet.insert(packet.end(), winner, winner + 6);
-    packet.insert(packet.end(), loser, loser + 6);
-    packet.push_back(matchIndex);
-    return packet;
+bool ShootoutManager::shouldWatch() const {
+    const uint8_t* self = wirelessManager->getMacAddress();
+    return phase == Phase::MATCH_IN_PROGRESS && self && !isInCurrentMatch() && !isEliminated(self);
 }
 
-void ShootoutManager::sendMatchResultToPeers(
-    const uint8_t* winner, const uint8_t* loser, uint8_t matchIndex) {
-    lastMatchResultSeqId_ = nextSeqId();
-    memcpy(lastMatchResult_.winner.data(), winner, 6);
-    memcpy(lastMatchResult_.loser.data(), loser, 6);
-    lastMatchResult_.matchIndex = matchIndex;
-    auto packet = buildMatchResultPacket(winner, loser, matchIndex);
-    // Targets confirmedSet_ to reach already-eliminated players too.
-    sendReliablyToPeers(matchResultPendingAcks_, confirmedSet_, packet.data(), packet.size());
+bool ShootoutManager::currentDrawMounted() const {
+    if (!matchManager || !shouldPlay()) return false;
+    const std::optional<Match>& match = matchManager->getCurrentMatch();
+    char expected[IdGenerator::UUID_BUFFER_SIZE];
+    deriveShootoutMatchId(currentMatchIndex, expected, sizeof(expected));
+    return match && strcmp(match->getMatchId(), expected) == 0;
 }
 
-void ShootoutManager::reportLocalWin() {
-    const uint8_t* selfMac = wirelessManager_->getMacAddress();
-    if (selfMac == nullptr) return;
-    if (reportedLocalWin_) return;
-    reportedLocalWin_ = true;
-    LOG_W(TAG, "reportLocalWin matchIndex=%d", currentMatchIndex_);
-    sendMatchResultToPeers(selfMac, opponentMac_.data(), static_cast<uint8_t>(currentMatchIndex_));
-    applyMatchResult(selfMac, opponentMac_.data());
-    if (isCoordinator()) maybeStartNextMatch();
+void ShootoutManager::finishLocalMatch() {
+    if (!currentDrawMounted()) return;
+    finishedLocalIndex = currentMatchIndex;
+    retriedTime = false;
+    const std::array<int32_t, 2> times = matchManager->shootoutTimes();
+    matchManager->clearShootoutMatch();
+    if (isCoordinator())
+        return onMatchResultReceived(wirelessManager->getMacAddress(), currentMatchIndex, times[0],
+                                     0, times[1]);
+    uint8_t packet[RESULT_BYTES] = {static_cast<uint8_t>(ShootoutCmd::MATCH_RESULT), nextSeqId(),
+                                    static_cast<uint8_t>(currentMatchIndex)};
+    memcpy(packet + 3, times.data(), RESULT_BYTES - 3);
+    resender.send(coordinatorMac.data(), PktType::kShootoutCommand, packet[1], packet,
+                  sizeof(packet), Resender::SendMode::KEEP_DISTINCT);
 }
 
-void ShootoutManager::onMatchResultReceived(
-    const uint8_t* winner, const uint8_t* loser,
-    uint8_t matchIndex, uint8_t seqId, const uint8_t* fromMac) {
-    // Always ack so the sender stops retrying, even when this is a duplicate.
-    sendShootoutAck(ShootoutCmd::MATCH_RESULT, seqId, fromMac);
-    // Dedup by loser-MAC rather than seqId: non-coord senders have independent
-    // seq counters, but each loser is eliminated exactly once per tournament.
-    if (isEliminated(loser)) {
+void ShootoutManager::onMatchResultFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                                         uint8_t seqId) {
+    if (len != RESULT_BYTES - 2) return;
+    std::array<int32_t, 2> times;
+    memcpy(times.data(), payload + 1, RESULT_BYTES - 3);
+    onMatchResultReceived(fromMac, payload[0], times[0], seqId, times[1]);
+}
+
+void ShootoutManager::onMatchResultReceived(const uint8_t* fromMac, uint8_t index, int32_t time,
+                                            uint8_t seqId, int32_t opponent) {
+    if (!isCoordinator() || !memberBit(fromMac)) return;
+    if (seqId) sendShootoutAck(ShootoutCmd::MATCH_RESULT, seqId, fromMac);
+    if (phase != Phase::MATCH_IN_PROGRESS || index != currentMatchIndex) return;
+    const int32_t minimum = -static_cast<int32_t>(PosseManager::getMaxBoostMs());
+    if (time < minimum || (opponent != MISSING_TIME && opponent < minimum)) return;
+    if (!memcmp(fromMac, currentPlayerB.data(), 6))
+        std::swap(time, opponent);
+    else if (memcmp(fromMac, currentPlayerA.data(), 6))
         return;
+    // Each slot keeps its first observation, including across reordered retries.
+    if (timeA == MISSING_TIME) timeA = time;
+    if (timeB == MISSING_TIME) timeB = opponent;
+}
+
+void ShootoutManager::recordLocalOutcome() {
+    // The other player can supply both times before this device leaves the draw.
+    if (currentMatchIndex < 0 || !isInCurrentMatch()) return;
+    player->incrementMatchesPlayed();
+    if (localEliminated()) {
+        player->resetStreak();
+        player->incrementLosses();
+    } else {
+        player->incrementWins();
+        player->incrementStreak();
     }
-    LOG_W(TAG, "onMatchResultReceived matchIndex=%u", matchIndex);
-    applyMatchResult(winner, loser);
-    if (isCoordinator()) maybeStartNextMatch();
-}
-
-void ShootoutManager::onMatchResultAckReceived(const uint8_t* fromMac, uint8_t seqId) {
-    if (seqId != lastMatchResultSeqId_) return;
-    eraseFromPending(matchResultPendingAcks_, fromMac);
-}
-
-size_t ShootoutManager::getMatchResultPendingAckCount() const {
-    return matchResultPendingAcks_.size();
-}
-
-std::array<uint8_t, 6> ShootoutManager::findLastRemaining() const {
-    for (const auto& m : bracket_) {
-        if (!isEliminated(m.data())) return m;
-    }
-    return {};
 }
 
 void ShootoutManager::sendTournamentEndToPeers(const uint8_t* winner) {
     LOG_W(TAG, "tournamentEnd winner=%s", MacToString(winner));
-    lastTournamentEndSeqId_ = nextSeqId();
+    lastTournamentEndSeqId = nextSeqId();
     uint8_t packet[8];
     packet[0] = static_cast<uint8_t>(ShootoutCmd::TOURNAMENT_END);
-    packet[1] = lastTournamentEndSeqId_;
+    packet[1] = lastTournamentEndSeqId;
     memcpy(&packet[2], winner, 6);
-    // Targets confirmedSet_ rather than bracket_: eliminated players need the
-    // tournament-end transition or they stall in BETWEEN_MATCHES.
-    sendReliablyToPeers(tournamentEndPendingAcks_, confirmedSet_, packet, sizeof(packet));
-    memcpy(tournamentWinner_.data(), winner, 6);
-    phase_ = Phase::ENDED;
+    // Eliminated players also need the final standings.
+    sendReliablyToPeers(confirmedSet, lastTournamentEndSeqId, packet, sizeof(packet));
+    terminalFanOutSeqId = lastTournamentEndSeqId;
+    memcpy(tournamentWinner.data(), winner, 6);
+    phase = Phase::ENDED;
 }
 
-void ShootoutManager::onTournamentEndAckReceived(const uint8_t* fromMac, uint8_t seqId) {
-    if (seqId != lastTournamentEndSeqId_) return;
-    eraseFromPending(tournamentEndPendingAcks_, fromMac);
-}
-
-void ShootoutManager::onTournamentEndReceived(const uint8_t* winner, uint8_t seqId) {
-    if (seqId != 0 && seqId == lastObservedTournamentEndSeqId_) {
-        auto coord = getCoordinatorMac();
-        sendShootoutAck(ShootoutCmd::TOURNAMENT_END, seqId, coord.data());
+void ShootoutManager::onTournamentEndReceived(const uint8_t* fromMac, const uint8_t* winner,
+                                              uint8_t seqId) {
+    if (!isFromCoordinator(fromMac)) return;
+    // Admitted on the sender, so the ack is owed however the payload reads.
+    sendShootoutAck(ShootoutCmd::TOURNAMENT_END, seqId, coordinatorMac.data());
+    if (isTerminalPhase()) return;
+    if (!containsMac(bracket, winner)) {
+        LOG_E(TAG, "TOURNAMENT_END from coordinator names a winner outside our bracket");
         return;
     }
-    lastObservedTournamentEndSeqId_ = seqId;
-    memcpy(tournamentWinner_.data(), winner, 6);
-    phase_ = Phase::ENDED;
-    auto coord = getCoordinatorMac();
-    sendShootoutAck(ShootoutCmd::TOURNAMENT_END, seqId, coord.data());
+    memcpy(tournamentWinner.data(), winner, 6);
+    phase = Phase::ENDED;
+    recordLocalOutcome();
 }
 
-void ShootoutManager::onAbortReceived() {
-    if (phase_ == Phase::ABORTED || phase_ == Phase::IDLE) return;
+void ShootoutManager::onAbortReceived(const uint8_t* fromMac, uint8_t seqId) {
+    // One broadcast reaches every device in radio range, other rings included.
+    // The ack stays behind this filter because a unicast takes one of the radio's
+    // 20 peer slots, evicting whatever sat there longest. A follower that already
+    // aborted fails it too, its rosters cleared, so the sender spends retries on a
+    // device that has stopped; a still-cabled head keeps answering, its roster
+    // coming live from the RDC.
+    if (!isRingMember(fromMac)) return;
+    // Addressed to fromMac because any ring member may abort, not just the
+    // coordinator.
+    if (seqId != 0) sendShootoutAck(ShootoutCmd::ABORT, seqId, fromMac);
+    // A member that missed the ending may still send ABORT after the winner appears.
+    if (isTerminalPhase() || phase == Phase::IDLE) return;
     resetToIdle();
-    phase_ = Phase::ABORTED;
+    phase = Phase::ABORTED;
 }
 
-std::vector<std::array<uint8_t, 6>> ShootoutManager::buildLoopMemberSet() const {
-    if (!cdm_->isLoop()) return {};
+std::vector<std::array<uint8_t, 6>> ShootoutManager::buildRingMemberSet() const {
+    // The RDC serves a roster only where it is the authority, which inside a ring
+    // is the head that latched it. Every other member holds the copy that head
+    // sent with RING_CLOSED.
+    if (rdc == nullptr || rdc->getChainRole() != ChainRole::RING) return ringMembers;
 
-    std::vector<std::array<uint8_t, 6>> out;
-    auto addUnique = [&out](const uint8_t* mac) {
-        if (mac == nullptr) return;
-        for (const auto& existing : out) {
-            if (memcmp(existing.data(), mac, 6) == 0) return;
-        }
-        std::array<uint8_t, 6> copy;
-        memcpy(copy.data(), mac, 6);
-        out.push_back(copy);
-    };
-
-    addUnique(wirelessManager_->getMacAddress());
-    addUnique(rdc_->getPeerMac(SerialIdentifier::OUTPUT_JACK));
-    addUnique(rdc_->getPeerMac(SerialIdentifier::INPUT_JACK));
-
-    for (auto jack : {SerialIdentifier::OUTPUT_JACK, SerialIdentifier::INPUT_JACK}) {
-        PortState state = rdc_->getPortState(jack);
-        for (const auto& peer : state.peerMacAddresses) {
-            addUnique(peer.data());
-        }
+    std::vector<std::array<uint8_t, 6>> members = rdc->getChainMembers();
+    // The ordered path ends with the head after its downstream peers.
+    const uint8_t* selfMac = wirelessManager->getMacAddress();
+    if (selfMac != nullptr && !containsMac(members, selfMac)) {
+        std::array<uint8_t, 6> self;
+        memcpy(self.data(), selfMac, 6);
+        members.push_back(self);
     }
-
-    return out;
+    return members;
 }

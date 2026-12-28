@@ -22,53 +22,57 @@
 // Core game components
 #include "device/pdn.hpp"
 #include "game/player.hpp"
-#include "game/quickdraw.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
+#include "game/game-session.hpp"
+#include "game/quickdraw-apps.hpp"
 #include "wireless/symbol-wireless-manager.hpp"
 #include "device/drivers/peer-comms-types.hpp"
 #include "apps/player-fetch/player-fetch.hpp"
 #include "game/player-provider.hpp"
 
 // CLI components
+#include "apps/player-fetch/player-fetch-states.hpp"
+#include "game/quickdraw-states.hpp"
+
 #include "cli/cli-serial-broker.hpp"
 #include "cli/cli-http-server.hpp"
 
 namespace cli {
 
 /**
- * Get human-readable name for a Quickdraw state ID.
- * TODO: Eventually move this to the State class itself.
+ * Human-readable name for a state id shown in the CLI's state history.
+ *
+ * Ids come from two namespaces that share one numbering: player-fetch owns
+ * 0-4 (and 31) and the game owns the rest. Naming the constants rather than the
+ * numbers is what keeps this from drifting — a retired state stops compiling here.
  */
 inline const char* getStateName(int stateId) {
     switch (stateId) {
-        case 0:  return "PlayerRegistration";
-        case 1:  return "FetchUserData";
-        case 2:  return "ConfirmOffline";
-        case 3:  return "ChooseRole";
-        case 4:  return "AllegiancePicker";
-        case 5:  return "WelcomeMessage";
-        case 6:  return "Sleep";
-        case 7:  return "AwakenSequence";
-        case 8:  return "Idle";
-        case 9:  return "HandshakeInitiate";
-        case 10: return "BountySendCC";
-        case 11: return "HunterSendId";
-        case 12: return "ConnectionSuccessful";
-        case 13: return "DuelCountdown";
-        case 14: return "Duel";
-        case 15: return "DuelPushed";
-        case 16: return "DuelReceivedResult";
-        case 17: return "DuelResult";
-        case 18: return "Win";
-        case 19: return "Lose";
-        case 20: return "UploadMatches";
-        case 21: return "PosseReady";
-        case 22: return "ShootoutProposal";
-        case 23: return "ShootoutBracketReveal";
-        case 24: return "ShootoutSpectator";
-        case 25: return "ShootoutEliminated";
-        case 26: return "ShootoutFinalStandings";
-        case 27: return "ShootoutAborted";
+        case PlayerFetchStateId::PIN_ENTRY: return "PinEntry";
+        case PlayerFetchStateId::FETCH_USER: return "FetchUser";
+        case PlayerFetchStateId::CHOOSE_TEAM: return "ChooseTeam";
+        case PlayerFetchStateId::DEMO_STUB: return "DemoStub";
+        case PlayerFetchStateId::WELCOME: return "WelcomeMessage";
+        case PlayerFetchStateId::FIRMWARE_UPDATE: return "FirmwareUpdate";
+        case SLEEP: return "Sleep";
+        case AWAKEN_SEQUENCE: return "AwakenSequence";
+        case IDLE: return "Idle";
+        case MATCH_COUNTDOWN: return "MatchCountdown";
+        case MATCH: return "MatchState";
+        case MATCH_PUSHED: return "MatchPushed";
+        case MATCH_RECEIVED_RESULT: return "MatchReceivedResult";
+        case MATCH_RESULT: return "MatchResult";
+        case WIN: return "Win";
+        case LOSE: return "Lose";
+        case UPLOAD_MATCHES: return "UploadMatches";
+        case SUPPORTER_READY: return "SupporterReady";
+        case SHOOTOUT_PROPOSAL: return "ShootoutProposal";
+        case SHOOTOUT_BRACKET_REVEAL: return "ShootoutBracketReveal";
+        case SHOOTOUT_SPECTATOR: return "ShootoutSpectator";
+        case SHOOTOUT_ELIMINATED: return "ShootoutEliminated";
+        case SHOOTOUT_FINAL_STANDINGS: return "ShootoutFinalStandings";
+        case SHOOTOUT_ABORTED: return "ShootoutAborted";
+        case SYMBOL: return "Symbol";
+        case SYMBOL_MATCHED: return "SymbolMatched";
         default: return "Unknown";
     }
 }
@@ -99,14 +103,26 @@ struct DeviceInstance {
     PDN* pdn = nullptr;
     PlayerProvider* playerProvider = nullptr;
     Player* player = nullptr;
-    Quickdraw* game = nullptr;
-    QuickdrawWirelessManager* quickdrawWirelessManager = nullptr;
+    GameSession* gameSession = nullptr;
+    PlayerFetchApp* playerFetchApp = nullptr;
+    HubApp* hubApp = nullptr;
+    MatchApp* matchApp = nullptr;
+    ShootoutApp* shootoutApp = nullptr;
+    SymbolApp* symbolApp = nullptr;
     SymbolWirelessManager* symbolWirelessManager = nullptr;
-    
+
     // State history (circular buffer, most recent at back)
     std::deque<int> stateHistory;
     int lastStateId = -1;
-    
+
+    /**
+     * State the device is actually running, from whichever app is mounted.
+     */
+    State* getCurrentState() const {
+        StateMachine* app = pdn ? pdn->getActiveApp() : nullptr;
+        return app ? app->getCurrentState() : nullptr;
+    }
+
     /**
      * Track state transitions for display in the UI.
      */
@@ -198,50 +214,36 @@ public:
         strcpy(idPtr, instance.deviceId.c_str());
         instance.player->setUserID(idPtr);
         instance.player->setIsHunter(isHunter);
-        instance.player->setAllegiance(Allegiance::RESISTANCE);
+        instance.player->setAllegiance(Allegiance::RESISTANCE);  // Default allegiance
         instance.playerProvider->setRegistrationPin(instance.deviceId.c_str());
 
-        // Create QuickdrawWirelessManager (required by game states even when mocking)
-        instance.quickdrawWirelessManager = new QuickdrawWirelessManager();
-        instance.quickdrawWirelessManager->initialize(instance.player, instance.pdn->getWirelessManager(), 1000);
-        
-        // Register ESP-NOW packet handlers (similar to setupEspNow in main.cpp)
-        // This is required for devices to actually receive and process ESP-NOW packets
-        instance.pdn->getWirelessManager()->setEspNowPacketHandler(
-            PktType::kQuickdrawCommand,
-            [](const uint8_t* src, const uint8_t* data, const size_t len, void* userArg) {
-                ((QuickdrawWirelessManager*)userArg)->processQuickdrawCommand(src, data, len);
-            },
-            instance.quickdrawWirelessManager
-        );
+        instance.symbolWirelessManager = new SymbolWirelessManager(
+        instance.pdn->getWirelessManager(), instance.pdn->getRemoteDeviceCoordinator());
 
-        instance.symbolWirelessManager = new SymbolWirelessManager();
-        instance.symbolWirelessManager->initialize(
-            instance.pdn->getWirelessManager(),
-            instance.pdn->getRemoteDeviceCoordinator());
-        instance.pdn->getWirelessManager()->setEspNowPacketHandler(
-            PktType::kSymbolMatchCommand,
-            [](const uint8_t* src, const uint8_t* data, const size_t len, void* userArg) {
-                ((SymbolWirelessManager*)userArg)->processSymbolMatchCommand(src, data, len);
-            },
-            instance.symbolWirelessManager
-        );
-        
-        // Create game (no remote debug manager for now)
-        instance.game =
-        new Quickdraw(instance.playerProvider, instance.pdn,
-                      instance.quickdrawWirelessManager, nullptr, instance.symbolWirelessManager);
+        // Create the shared managers and the apps that read them
+        instance.gameSession =
+        new GameSession(instance.player, instance.pdn, instance.symbolWirelessManager);
 
-        // Register state machines with the device and launch Quickdraw
+        GameContext gameContext = instance.gameSession->getContext();
+        instance.playerFetchApp =
+        new PlayerFetchApp(instance.pdn->getWirelessManager(),
+                           instance.pdn->getFirmwareUpdateManager(), instance.playerProvider);
+        instance.hubApp = new HubApp(gameContext);
+        instance.matchApp = new MatchApp(gameContext);
+        instance.shootoutApp = new ShootoutApp(gameContext);
+        instance.symbolApp = new SymbolApp(gameContext);
+
         AppConfig apps = {
-            {StateId(QUICKDRAW_APP_ID), instance.game}
+        {StateId(PLAYER_FETCH_APP_ID), instance.playerFetchApp},
+        {StateId(HUB_APP_ID), instance.hubApp},
+        {StateId(MATCH_APP_ID), instance.matchApp},
+        {StateId(SHOOTOUT_APP_ID), instance.shootoutApp},
+        {StateId(SYMBOL_APP_ID), instance.symbolApp},
         };
-        instance.pdn->loadAppConfig(apps, StateId(QUICKDRAW_APP_ID));
-
-        // Skip PlayerFetchApp (index 0) to AwakenSequence (index 1). Player is preconfigured in the
-        // factory.
-        instance.game->skipToState(instance.pdn, 1);
-        
+        // Skip the entire registration flow: launch straight into the hub's first
+        // state (AwakenSequence). The player is already configured with ID, role,
+        // and allegiance from DeviceFactory.
+        instance.pdn->loadAppConfig(apps, StateId(HUB_APP_ID));
         // Register with SerialCableBroker for cable simulation
         SerialCableBroker::getInstance().registerDevice(
             deviceIndex, instance.serialOutDriver, instance.serialInDriver, isHunter);
@@ -258,15 +260,32 @@ public:
         
         // Remove player config from mock HTTP server
         MockHttpServer::getInstance().removePlayer(device.deviceId);
-        
-        delete device.game;
-        delete device.quickdrawWirelessManager;
+
+        // Apps before the session, which owns the managers their GameContext
+        // copies point at. No state destructor dereferences one today, so this is
+        // ordering hygiene rather than a fix for a live use-after-free.
+        delete device.playerFetchApp;
+        delete device.hubApp;
+        delete device.matchApp;
+        delete device.shootoutApp;
+        delete device.symbolApp;
+        delete device.gameSession;
         delete device.symbolWirelessManager;
         delete device.playerProvider;
         delete device.pdn;
         // Note: drivers are owned by DriverManager via PDN, so they're deleted when PDN is deleted
     }
 };
+
+/** One simulator tick. HELLO goes out here: native builds spawn no FreeRTOS emit task. */
+inline void advanceSimulation(std::vector<DeviceInstance>& devices) {
+    NativePeerBroker::getInstance().deliverPackets();
+    SerialCableBroker::getInstance().transferData();
+    for (DeviceInstance& device : devices) {
+        device.pdn->getRemoteDeviceCoordinator()->emitHello();
+        device.pdn->loop();
+    }
+}
 
 } // namespace cli
 

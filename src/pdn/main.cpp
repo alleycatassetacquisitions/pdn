@@ -24,12 +24,13 @@ constexpr unsigned long SPLASH_HOLD_MS = 3000;
 #include "game/player-provider.hpp"
 #include "state/state-machine.hpp"
 #include "device/pdn.hpp"
-#include "game/quickdraw.hpp"
+#include "game/game-session.hpp"
+#include "game/quickdraw-apps.hpp"
+#include "apps/player-fetch/player-fetch.hpp"
 #include "id-generator.hpp"
 #include "wireless/remote-player-manager.hpp"
 #include "game/match-manager.hpp"
 #include "wireless/wireless-types.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
 #include "wireless/remote-debug-manager.hpp"
 #include "wireless/symbol-wireless-manager.hpp"
 #include "device/drivers/peer-comms-interface.hpp"
@@ -70,43 +71,26 @@ Esp32S3PrefsDriver* storageDriver = nullptr;
 Device* pdn = nullptr;
 PlayerProvider* playerProvider = nullptr;
 
-// Game instance
-Quickdraw* game = nullptr;
+// Shared game managers, and the apps the device swaps between
+GameSession* gameSession = nullptr;
+PlayerFetchApp* playerFetchApp = nullptr;
+HubApp* hubApp = nullptr;
+MatchApp* matchApp = nullptr;
+ShootoutApp* shootoutApp = nullptr;
+SymbolApp* symbolApp = nullptr;
 
 // Remote player management
-QuickdrawWirelessManager* quickdrawWirelessManager = nullptr;
 SymbolWirelessManager* symbolWirelessManager = nullptr;
 RemoteDebugManager* remoteDebugManager = nullptr;
 
-void setupEspNow(
-    QuickdrawWirelessManager* quickdrawWirelessManager,
-    RemoteDebugManager* remoteDebugManager,
-    SymbolWirelessManager* symbolWirelessManager,
-    PeerCommsInterface* peerCommsDriver) {
+void setupEspNow(RemoteDebugManager* remoteDebugManager, PeerCommsInterface* peerCommsDriver) {
     // Register packet handlers
     peerCommsDriver->setPacketHandler(
-        PktType::kQuickdrawCommand,
-        [](const uint8_t* src, const uint8_t* data, const size_t len, void* userArg) {
-            ((QuickdrawWirelessManager*)userArg)->processQuickdrawCommand(src, data, len);
-        },
-        quickdrawWirelessManager
-    );
-    
-    peerCommsDriver->setPacketHandler(
-        PktType::kDebugPacket,
-        [](const uint8_t* srcAddr, const uint8_t* data, const size_t len, void* userArg) {
-            ((RemoteDebugManager*)userArg)->ProcessDebugPacket(srcAddr, data, len);
-        },
-        remoteDebugManager
-    );
-
-    peerCommsDriver->setPacketHandler(
-        PktType::kSymbolMatchCommand,
-        [](const uint8_t* srcAddr, const uint8_t* data, const size_t len, void* userArg) {
-            ((SymbolWirelessManager*)userArg)->processSymbolMatchCommand(srcAddr, data, len);
-        },
-        symbolWirelessManager
-    );
+    PktType::kDebugPacket,
+    [](const uint8_t* srcAddr, const uint8_t* data, const size_t len, void* userArg) {
+        ((RemoteDebugManager*)userArg)->ProcessDebugPacket(srcAddr, data, len);
+    },
+    remoteDebugManager);
 }
 
 static void setup() {
@@ -174,28 +158,32 @@ static void setup() {
     playerProvider->getPlayer()->setUserID(IdGenerator::getInstance().generateId());
     pdn->begin();
     // Create wireless managers
-    LOG_I("SETUP", "Creating QuickdrawWirelessManager...");
-    quickdrawWirelessManager = new QuickdrawWirelessManager();
     LOG_I("SETUP", "Creating SymbolWirelessManager...");
-    symbolWirelessManager = new SymbolWirelessManager();
+    symbolWirelessManager =
+    new SymbolWirelessManager(pdn->getWirelessManager(), pdn->getRemoteDeviceCoordinator());
     LOG_I("SETUP", "Creating RemoteDebugManager...");
     remoteDebugManager = new RemoteDebugManager(peerCommsDriver);
     
     // WiFi credentials are compile-time constants from build flags
     remoteDebugManager->Initialize(WIFI_SSID, WIFI_PASSWORD, BASE_URL);
 
-    quickdrawWirelessManager->initialize(playerProvider->getPlayer(), pdn->getWirelessManager(), 1000);
-    symbolWirelessManager->initialize(pdn->getWirelessManager(), pdn->getRemoteDeviceCoordinator());
-    
     // Register ESP-NOW packet handlers
-    setupEspNow(quickdrawWirelessManager, remoteDebugManager, symbolWirelessManager, peerCommsDriver);
+    setupEspNow(remoteDebugManager, peerCommsDriver);
 
     crashLogger = new CrashLogger(storageDriver, pdn->getWirelessManager());
     crashLogger->capture(crashedBootUptimeMs);
     crashLogger->transmitPending();
 
-    game = new Quickdraw(playerProvider, pdn, quickdrawWirelessManager, remoteDebugManager,
-                         symbolWirelessManager);
+    gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
+
+    GameContext gameContext = gameSession->getContext();
+    playerFetchApp =
+    new PlayerFetchApp(pdn->getWirelessManager(), pdn->getFirmwareUpdateManager(), playerProvider);
+    hubApp = new HubApp(gameContext);
+    matchApp = new MatchApp(gameContext);
+    shootoutApp = new ShootoutApp(gameContext);
+    symbolApp = new SymbolApp(gameContext);
+
     pdn->getDisplay()->
     invalidateScreen()->
         drawImage(getImageForAllegiance(Allegiance::ALLEYCAT, ImageType::LOGO_LEFT))->
@@ -209,11 +197,15 @@ static void setup() {
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 
-    // Register state machines with the device and launch Quickdraw
+    // Register the swappable state machines and boot into registration
     AppConfig apps = {
-        {StateId(QUICKDRAW_APP_ID), game}
+    {StateId(PLAYER_FETCH_APP_ID), playerFetchApp},
+    {StateId(HUB_APP_ID), hubApp},
+    {StateId(MATCH_APP_ID), matchApp},
+    {StateId(SHOOTOUT_APP_ID), shootoutApp},
+    {StateId(SYMBOL_APP_ID), symbolApp},
     };
-    pdn->loadAppConfig(apps, StateId(QUICKDRAW_APP_ID));
+    pdn->loadAppConfig(apps, StateId(PLAYER_FETCH_APP_ID));
 }
 
 void loop() {
@@ -223,6 +215,10 @@ void loop() {
         crashLogger->restoreEspNowAfterUploads();
     }
     pdn->loop();
+    // After the device loop, so the one offer per boot runs with exec() having
+    // pumped the radio at least once: the channel pin is retried from there, and a
+    // frame sent before it lands goes out where nobody is listening.
+    if (crashLogger != nullptr) crashLogger->transmitPending();
 }
 
 extern "C" void app_main() {

@@ -1,16 +1,15 @@
 #include "game/quickdraw-states.hpp"
 #include "game/quickdraw-resources.hpp"
 #include "device/animation/lose-animation.hpp"
-#include "game/chain-duel-manager.hpp"
+#include "game/posse-manager.hpp"
 #include "game/match-manager.hpp"
 #include "device/device.hpp"
-#include <cstdio>
 
-Lose::Lose(Player *player, ChainDuelManager* chainDuelManager, MatchManager* matchManager) : TypedState<PDN>(LOSE) {
-    this->player = player;
-    this->chainDuelManager = chainDuelManager;
-    this->matchManager = matchManager;
-}
+Lose::Lose(const GameContext& ctx)
+    : TypedState<PDN>(LOSE)
+    , player(ctx.player)
+    , posseManager(ctx.posseManager)
+    , matchManager(ctx.matchManager) {}
 
 Lose::~Lose() {
     player = nullptr;
@@ -18,32 +17,13 @@ Lose::~Lose() {
 }
 
 void Lose::onStateMounted(PDN* pdn) {
-    chainDuelManager->sendGameEventToSupporters(ChainGameEventType::LOSS);
+    posseManager->sendGameEventToSupporters(ChainGameEventType::LOSS);
 
     pdn->getDisplay()->invalidateScreen()
         ->drawImage(getImageForAllegiance(player->getAllegiance(), ImageType::LOSE));
 
     if (matchManager != nullptr) {
-        const LastMatchDisplay& d = matchManager->getLastMatchDisplay();
-        if (d.hasData) {
-            pdn->getDisplay()->drawImage(Image(image_stats_card, 60, 64, 0, 0));
-            char myLine[16];
-            // "Boost: " plus any 32-bit %lu, so the size does not depend on the divisor.
-            char boostLine[18];
-            char oppLine[16];
-            snprintf(myLine, sizeof(myLine), "You:%4lu", d.myTimeMs);
-            snprintf(oppLine, sizeof(oppLine), "Opp:%4lu", d.opponentTimeMs);
-            pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)
-                ->drawText(myLine, 2, 12);
-            if (d.boostMs > 0) {
-                unsigned long boosts = d.boostMs / ChainDuelManager::BOOST_PER_SUPPORTER_MS;
-                snprintf(boostLine, sizeof(boostLine), "Boost: %lu", boosts);
-                pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)
-                    ->drawText(boostLine, 2, 28);
-            }
-            pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)
-                ->drawText(oppLine, 2, 44);
-        }
+        renderLastMatchStats(pdn->getDisplay(), matchManager->getLastMatchDisplay());
     }
 
     pdn->getDisplay()->render();

@@ -7,11 +7,11 @@
 
 static const char* TAG = "SymbolState";
 
-SymbolState::SymbolState(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, SymbolWirelessManager* symbolWirelessManager) : ConnectState<PDN>(remoteDeviceCoordinator, SYMBOL) {
-    this->player = player;
-    this->matchManager = matchManager;
-    this->symbolWirelessManager = symbolWirelessManager;
-}
+SymbolState::SymbolState(const GameContext& ctx)
+    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, SYMBOL)
+    , player(ctx.player)
+    , matchManager(ctx.matchManager)
+    , symbolWirelessManager(ctx.symbolWirelessManager) {}
 
 SymbolState::~SymbolState() {
     this->player = nullptr;
@@ -74,7 +74,6 @@ void SymbolState::onStateLoop(PDN* pdn) {
             hapticPulseActive = true;
         }
 
-        // sendSymbolToFDN();
         advanceSymbolRender(pdn);
         renderTimer.invalidate();
     }
@@ -85,7 +84,7 @@ void SymbolState::onStateLoop(PDN* pdn) {
         hapticPulseActive = false;
     }
 
-    // Buffer animation must not block the main loop — handshake/sync needs to run every tick.
+    // Buffer animation must not block the main loop — sync needs to run every tick.
     if (bufferTimer.isRunning()) {
         if (bufferTimer.expired()) {
             bufferTimer.invalidate();
@@ -110,7 +109,6 @@ void SymbolState::onStateLoop(PDN* pdn) {
 
 void SymbolState::onStateDismounted(PDN* pdn) {
     LOG_W(TAG, "dismounted");
-    const bool showRefreshScreen = transitionToIdleState && !transitionToSymbolMatchedState;
     mountedPdn = nullptr;
     fdnMac = nullptr;
     transitionToIdleState = false;
@@ -122,16 +120,6 @@ void SymbolState::onStateDismounted(PDN* pdn) {
     pdn->getHaptics()->off();
     if (renderTimer.isRunning()) {
         renderTimer.invalidate();
-    }
-
-    if (showRefreshScreen) {
-        bufferTimer.setTimer(BUFFER_TIMEOUT);
-        while (!bufferTimer.expired()) {
-            if (SimpleTimer::getPlatformClock()->milliseconds() % 50 == 0) {
-                renderLoadingScreen(pdn->getDisplay());
-            }
-        }
-        bufferTimer.invalidate();
     }
 
     symbolWirelessManager->clearCallback();

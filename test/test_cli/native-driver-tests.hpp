@@ -129,63 +129,63 @@ void serialDriverStripsFraming(NativeSerialDriverTestSuite* suite) {
 class NativePeerCommsDriverTestSuite : public testing::Test {
 public:  // Public for test function access
     void SetUp() override {
-        driver_ = new NativePeerCommsDriver("TestPeerComms");
-        driver_->initialize();
-        driver_->connect();
+        driver = new NativePeerCommsDriver("TestPeerComms");
+        driver->initialize();
+        driver->enable();
     }
     
     void TearDown() override {
-        driver_->disconnect();
-        delete driver_;
+        driver->disable();
+        delete driver;
     }
-    
-    NativePeerCommsDriver* driver_;
+
+    NativePeerCommsDriver* driver;
 };
 
 // Test: Packet history is tracked
 void peerCommsTracksHistory(NativePeerCommsDriverTestSuite* suite) {
     uint8_t dstMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     uint8_t data[] = {0x01, 0x02};
-    
-    suite->driver_->sendData(dstMac, PktType::kQuickdrawCommand, data, sizeof(data));
-    
-    const auto& history = suite->driver_->getPacketHistory();
+
+    suite->driver->sendData(dstMac, PktType::kMatchCommand, data, sizeof(data));
+
+    const std::deque<PacketHistoryEntry>& history = suite->driver->getPacketHistory();
     ASSERT_EQ(history.size(), 1);
     ASSERT_TRUE(history[0].isSent);
-    ASSERT_EQ(history[0].packetType, PktType::kQuickdrawCommand);
+    ASSERT_EQ(history[0].packetType, PktType::kMatchCommand);
 }
 
 // Test: State string returns correct values
 void peerCommsStateString(NativePeerCommsDriverTestSuite* suite) {
-    ASSERT_EQ(suite->driver_->getStateString(), "CONNECTED");
-    
-    suite->driver_->disconnect();
-    ASSERT_EQ(suite->driver_->getStateString(), "DISCONNECTED");
-    
-    suite->driver_->connect();  // Reconnect for teardown
+    ASSERT_EQ(suite->driver->getStateString(), "ENABLED");
+
+    suite->driver->disable();
+    ASSERT_EQ(suite->driver->getStateString(), "DISABLED");
+
+    suite->driver->enable();  // Re-enable for teardown
 }
 
 // Test: MAC string format
 void peerCommsMacString(NativePeerCommsDriverTestSuite* suite) {
-    std::string macStr = suite->driver_->getMacString();
-    
+    std::string macStr = suite->driver->getMacString();
+
     // Should be in XX:XX:XX:XX:XX:XX format
     ASSERT_EQ(macStr.length(), 17);  // 6 hex pairs + 5 colons
     ASSERT_EQ(macStr[2], ':');
     ASSERT_EQ(macStr[5], ':');
 }
 
-// Test: Cannot send when disconnected
-void peerCommsCannotSendWhenDisconnected(NativePeerCommsDriverTestSuite* suite) {
-    suite->driver_->disconnect();
-    
+// Test: Cannot send when disabled
+void peerCommsCannotSendWhenDisabled(NativePeerCommsDriverTestSuite* suite) {
+    suite->driver->disable();
+
     uint8_t dstMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     uint8_t data[] = {0x01};
-    
-    int result = suite->driver_->sendData(dstMac, PktType::kQuickdrawCommand, data, 1);
+
+    int result = suite->driver->sendData(dstMac, PktType::kMatchCommand, data, 1);
     ASSERT_EQ(result, -1);  // Should fail
-    
-    suite->driver_->connect();  // Reconnect for teardown
+
+    suite->driver->enable();  // Re-enable for teardown
 }
 
 // Test: Handler registration and clearance
@@ -195,22 +195,22 @@ void peerCommsHandlerRegistration(NativePeerCommsDriverTestSuite* suite) {
     auto handler = [](const uint8_t* srcMac, const uint8_t* data, size_t length, void* ctx) {
         *static_cast<bool*>(ctx) = true;
     };
-    
-    suite->driver_->setPacketHandler(PktType::kQuickdrawCommand, handler, &handlerCalled);
-    
+
+    suite->driver->setPacketHandler(PktType::kMatchCommand, handler, &handlerCalled);
+
     // Simulate receiving a packet
     uint8_t srcMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     uint8_t data[] = {0x01};
-    suite->driver_->receivePacket(srcMac, PktType::kQuickdrawCommand, data, 1);
-    suite->driver_->exec();  // Drain queue to invoke handler
+    suite->driver->receivePacket(srcMac, PktType::kMatchCommand, data, 1);
+    suite->driver->exec();  // Drain queue to invoke handler
 
     ASSERT_TRUE(handlerCalled);
     
     // Clear handler
     handlerCalled = false;
-    suite->driver_->clearPacketHandler(PktType::kQuickdrawCommand);
-    suite->driver_->receivePacket(srcMac, PktType::kQuickdrawCommand, data, 1);
-    suite->driver_->exec();  // Drain queue — cleared handler must not fire
+    suite->driver->clearPacketHandler(PktType::kMatchCommand);
+    suite->driver->receivePacket(srcMac, PktType::kMatchCommand, data, 1);
+    suite->driver->exec();        // Drain queue — cleared handler must not fire
     ASSERT_FALSE(handlerCalled);  // Should not be called after clear
 }
 
@@ -902,13 +902,8 @@ void cliCommandDisplayAlias(CliDisplayCommandTestSuite* suite) {
 
 /** Pin entry clears the provider on mount; set PIN after PlayerFetch mounts. */
 inline void cliSkipQuickdrawToFetchUser(cli::DeviceInstance& device) {
-    device.game->skipToState(device.pdn, 0);
-    State* state = device.game->getCurrentState();
-    if (state && state->getStateId() == PLAYER_FETCH_APP_ID) {
-        device.playerProvider->setRegistrationPin(device.deviceId.c_str());
-        static_cast<PlayerFetchApp*>(state)->skipToState(device.pdn,
-                                                         PlayerFetchStateId::FETCH_USER);
-    }
+    device.playerProvider->setRegistrationPin(device.deviceId.c_str());
+    device.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID), StateId(PlayerFetchStateId::FETCH_USER));
 }
 
 class CliCommandTestSuite : public testing::Test {
@@ -919,121 +914,95 @@ public:
         globalLogger_->setSuppressOutput(true);
         g_logger = globalLogger_;
         SimpleTimer::setPlatformClock(globalClock_);
-        device_ = cli::DeviceFactory::createDevice(0, true);
+        device = cli::DeviceFactory::createDevice(0, true);
 
-        cliSkipQuickdrawToFetchUser(device_);
+        // The CLI factory launches into the hub. These tests exercise the
+        // registration flow (HTTP fetch transitions, reboot semantics), so swap
+        // back to the registration app at its fetch state.
+        cliSkipQuickdrawToFetchUser(device);
     }
 
     void TearDown() override {
-        cli::DeviceFactory::destroyDevice(device_);
+        cli::DeviceFactory::destroyDevice(device);
         SimpleTimer::setPlatformClock(nullptr);
         g_logger = nullptr;
         delete globalLogger_;
         delete globalClock_;
     }
 
-    cli::DeviceInstance device_;
+    cli::DeviceInstance device;
     NativeClockDriver* globalClock_;
     NativeLoggerDriver* globalLogger_;
 };
 
 // Test: Mock HTTP fetch transitions device from FetchUserData to WelcomeMessage
 void cliDeviceMockHttpFetchTransitions(CliCommandTestSuite* suite) {
-    // Device starts at PlayerFetchApp (state machine)
-    State* state = suite->device_.game->getCurrentState();
+    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
+    State* state = suite->device.getCurrentState();
     ASSERT_NE(state, nullptr);
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-
-    // Get the internal state of the PlayerFetchApp
-    PlayerFetchApp* prApp = static_cast<PlayerFetchApp*>(state);
-    State* prState = prApp->getCurrentState();
-    ASSERT_NE(prState, nullptr);
-    ASSERT_EQ(prState->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 
     // Run a few loop cycles — mock HTTP responds immediately
     for (int i = 0; i < 10; i++) {
-        suite->device_.pdn->loop();
+        suite->device.pdn->loop();
     }
 
-    // Should have transitioned to WelcomeMessage within PlayerFetchApp
-    state = suite->device_.game->getCurrentState();
+    // Should have transitioned to WelcomeMessage, still inside the registration app
+    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
+    state = suite->device.getCurrentState();
     ASSERT_NE(state, nullptr);
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-
-    prApp = static_cast<PlayerFetchApp*>(state);
-    prState = prApp->getCurrentState();
-    ASSERT_NE(prState, nullptr);
-    ASSERT_EQ(prState->getStateId(), PlayerFetchStateId::WELCOME);
+    ASSERT_EQ(state->getStateId(), PlayerFetchStateId::WELCOME);
 }
 
 // Test: Reboot resets device back to FetchUserData
 void cliCommandRebootResetsState(CliCommandTestSuite* suite) {
     // Advance past FetchUserData
     for (int i = 0; i < 10; i++) {
-        suite->device_.pdn->loop();
+        suite->device.pdn->loop();
     }
-    State* state = suite->device_.game->getCurrentState();
+    State* state = suite->device.getCurrentState();
     ASSERT_NE(state, nullptr);
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-
-    PlayerFetchApp* prApp = static_cast<PlayerFetchApp*>(state);
-    State* prState = prApp->getCurrentState();
-    ASSERT_NE(prState, nullptr);
-    ASSERT_NE(prState->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_NE(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 
     // Reboot: same sequence as cmdReboot
-    suite->device_.httpClientDriver->setMockServerEnabled(true);
-    suite->device_.httpClientDriver->setConnected(true);
-    suite->device_.stateHistory.clear();
-    suite->device_.lastStateId = -1;
+    suite->device.httpClientDriver->setMockServerEnabled(true);
+    suite->device.httpClientDriver->setConnected(true);
+    suite->device.stateHistory.clear();
+    suite->device.lastStateId = -1;
+    cliSkipQuickdrawToFetchUser(suite->device);
 
-    cliSkipQuickdrawToFetchUser(suite->device_);
-
-    // Should be back at FetchUserData within PlayerFetchApp
-    state = suite->device_.game->getCurrentState();
+    // Should be back at FetchUserData within the registration app
+    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
+    state = suite->device.getCurrentState();
     ASSERT_NE(state, nullptr);
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-
-    prApp = static_cast<PlayerFetchApp*>(state);
-    prState = prApp->getCurrentState();
-    ASSERT_NE(prState, nullptr);
-    ASSERT_EQ(prState->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 }
 
 // Test: Reboot from a later state returns to FetchUserData and can re-transition
 void cliCommandRebootFromLaterState(CliCommandTestSuite* suite) {
     // Advance device further (past FetchUserData into WelcomeMessage or beyond)
     for (int i = 0; i < 10; i++) {
-        suite->device_.pdn->loop();
+        suite->device.pdn->loop();
     }
-    
-    State* state = suite->device_.game->getCurrentState();
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-    PlayerFetchApp* prApp = static_cast<PlayerFetchApp*>(state);
-    ASSERT_EQ(prApp->getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
+
+    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
 
     // Reboot
-    suite->device_.httpClientDriver->setMockServerEnabled(true);
-    suite->device_.httpClientDriver->setConnected(true);
-    suite->device_.stateHistory.clear();
-    suite->device_.lastStateId = -1;
+    suite->device.httpClientDriver->setMockServerEnabled(true);
+    suite->device.httpClientDriver->setConnected(true);
+    suite->device.stateHistory.clear();
+    suite->device.lastStateId = -1;
+    cliSkipQuickdrawToFetchUser(suite->device);
 
-    cliSkipQuickdrawToFetchUser(suite->device_);
-
-    state = suite->device_.game->getCurrentState();
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-    prApp = static_cast<PlayerFetchApp*>(state);
-    ASSERT_EQ(prApp->getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
+    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
 
     // Run loops again — should transition to WelcomeMessage again
     for (int i = 0; i < 10; i++) {
-        suite->device_.pdn->loop();
+        suite->device.pdn->loop();
     }
-    
-    state = suite->device_.game->getCurrentState();
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-    prApp = static_cast<PlayerFetchApp*>(state);
-    ASSERT_EQ(prApp->getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
+
+    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
 }
 
 // ============================================
@@ -1080,6 +1049,44 @@ public:
     NativeClockDriver* globalClock_;
     NativeLoggerDriver* globalLogger_;
 };
+
+class CliSimulationTestSuite : public testing::Test {
+public:
+    /** A hunter and a bounty on a real clock, uncabled. */
+    void SetUp() override {
+        globalLogger.setSuppressOutput(true);
+        g_logger = &globalLogger;
+        SimpleTimer::setPlatformClock(&globalClock);
+        devices.push_back(cli::DeviceFactory::createDevice(0, true));
+        devices.push_back(cli::DeviceFactory::createDevice(1, false));
+    }
+
+    /** Drains the radio broker so no packet reaches a later test. */
+    void TearDown() override {
+        NativePeerBroker::getInstance().deliverPackets();
+        for (cli::DeviceInstance& device : devices) {
+            cli::DeviceFactory::destroyDevice(device);
+        }
+        SimpleTimer::setPlatformClock(nullptr);
+        g_logger = nullptr;
+    }
+
+    std::vector<cli::DeviceInstance> devices;
+    NativeClockDriver globalClock{"test_sim_clock"};
+    NativeLoggerDriver globalLogger{"test_sim_logger"};
+};
+
+// Test: a cabled hunter and bounty link through the simulator's own tick (HELLO + loop)
+void cliSimulationCabledDevicesConnect(CliSimulationTestSuite* suite) {
+    ASSERT_TRUE(cli::SerialCableBroker::getInstance().connect(0, 1));
+    RemoteDeviceCoordinator* hunter = suite->devices[0].pdn->getRemoteDeviceCoordinator();
+    RemoteDeviceCoordinator* bounty = suite->devices[1].pdn->getRemoteDeviceCoordinator();
+    for (int tick = 0; tick < 200; tick++) {
+        cli::advanceSimulation(suite->devices);
+    }
+    ASSERT_EQ(hunter->getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
+    ASSERT_EQ(bounty->getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
+}
 
 // Test: role command shows selected device's role
 void cliRoleCommandShowsSelectedDevice(CliRoleCommandTestSuite* suite) {
@@ -1156,29 +1163,27 @@ void cliRoleCommandNoDevices(CliRoleCommandTestSuite* suite) {
 // Test: Reboot clears state history and resets lastStateId
 void cliCommandRebootClearsHistory(CliCommandTestSuite* suite) {
     // Add some fake state history
-    suite->device_.stateHistory.push_back(1);
-    suite->device_.stateHistory.push_back(5);
-    suite->device_.stateHistory.push_back(7);
-    suite->device_.lastStateId = 7;
+    suite->device.stateHistory.push_back(1);
+    suite->device.stateHistory.push_back(5);
+    suite->device.stateHistory.push_back(7);
+    suite->device.lastStateId = 7;
 
-    ASSERT_EQ(suite->device_.stateHistory.size(), 3u);
-    ASSERT_EQ(suite->device_.lastStateId, 7);
+    ASSERT_EQ(suite->device.stateHistory.size(), 3u);
+    ASSERT_EQ(suite->device.lastStateId, 7);
 
     // Reboot
-    suite->device_.httpClientDriver->setMockServerEnabled(true);
-    suite->device_.httpClientDriver->setConnected(true);
-    suite->device_.stateHistory.clear();
-    suite->device_.lastStateId = -1;
+    suite->device.httpClientDriver->setMockServerEnabled(true);
+    suite->device.httpClientDriver->setConnected(true);
+    suite->device.stateHistory.clear();
+    suite->device.lastStateId = -1;
 
-    cliSkipQuickdrawToFetchUser(suite->device_);
+    cliSkipQuickdrawToFetchUser(suite->device);
 
     // History should be cleared
-    ASSERT_TRUE(suite->device_.stateHistory.empty());
-    ASSERT_EQ(suite->device_.lastStateId, -1);
+    ASSERT_TRUE(suite->device.stateHistory.empty());
+    ASSERT_EQ(suite->device.lastStateId, -1);
 
-    // Device should be at FetchUserData within PlayerFetchApp
-    State* state = suite->device_.game->getCurrentState();
-    ASSERT_EQ(state->getStateId(), PLAYER_FETCH_APP_ID);
-    PlayerFetchApp* prApp = static_cast<PlayerFetchApp*>(state);
-    ASSERT_EQ(prApp->getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+    // Device should be at FetchUserData within the registration app
+    ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
+    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
 }

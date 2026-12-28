@@ -27,6 +27,17 @@ public:
         : condition(std::move(condition)), nextState(nextState) {
     }
 
+    /**
+     * An edge that leaves the state machine entirely: the device dismounts the
+     * running app and mounts `targetAppId`, entering it at the state named by
+     * `entryStateId`. An unset id means the app's boot state, which is what an
+     * app transition that names no entry point gets.
+     */
+    StateTransition(std::function<bool()> condition, StateId targetAppId, StateId entryStateId)
+        : condition(std::move(condition))
+        , targetAppId(targetAppId)
+        , entryStateId(entryStateId) {}
+
     // Method to check if the transition condition is met
     bool isConditionMet() const {
         return condition();
@@ -37,8 +48,24 @@ public:
         return nextState;
     };
 
+    /**
+     * The app this edge hands off to; id < 0 when the edge stays inside the
+     * machine, in which case getNextState() carries the target instead.
+     */
+    StateId getTargetAppId() const { return targetAppId; };
+
+    /**
+     * The state in the target app the hand-off lands on, or an unset id for its
+     * boot state. Meaningless on an intra-machine edge.
+     */
+    StateId getEntryStateId() const { return entryStateId; };
+
     std::function<bool()> condition; // Function pointer that returns true based on the global state
-    State *nextState; // Pointer to the next state
+    State* nextState = nullptr;      // Pointer to the next state, null on an app transition
+    /** Negative when this edge stays inside the machine. */
+    StateId targetAppId = StateId(-1);
+    /** Negative to enter the target app at whichever state it registered first. */
+    StateId entryStateId = StateId(-1);
 };
 
 /*
@@ -83,25 +110,42 @@ public:
         transitions.push_back(transition);
     }
 
-    void addAppTransition(std::function<bool()> condition, StateId targetAppId) {
-        appTransitions.push_back({std::move(condition), targetAppId});
+    /** Declares an edge to a sibling state in the same machine. */
+    void addTransition(std::function<bool()> condition, State* nextState) {
+        transitions.push_back(new StateTransition(std::move(condition), nextState));
     }
 
-    StateId checkAppTransitions() const {
-        for (const auto& t : appTransitions) {
-            if (t.condition()) return t.targetAppId;
-        }
-        return StateId(-1);
+    /**
+     * Declares an edge out of this state's app, entering the target at the state
+     * named by `entryStateId`. Omit it to enter at the target's boot state.
+     *
+     * App and intra-machine edges share one priority list, so an app transition
+     * declared before a sibling outranks it: the alternative — checking every
+     * intra edge first — would silently demote every hand-off below the local
+     * edges of the state it leaves.
+     */
+    void addAppTransition(std::function<bool()> condition, StateId targetAppId,
+                          StateId entryStateId = StateId(-1)) {
+        transitions.push_back(new StateTransition(std::move(condition), targetAppId, entryStateId));
     }
 
-    State* checkTransitions() {
+    /** The first transition whose condition holds, or null when none do. */
+    StateTransition* checkTransitions() {
         for (StateTransition* transition : transitions) {
             if (transition->isConditionMet()) {
-                return transition->getNextState();
+                return transition;
             }
         }
         return nullptr;
     }
+
+    /**
+     * The transition list in priority order — checkTransitions takes the first
+     * whose condition holds, so position is behaviour. Reading it does not
+     * evaluate the conditions, which is what lets a graph be inspected before
+     * its managers exist.
+     */
+    const std::vector<StateTransition*>& getTransitions() const { return transitions; }
 
     int getStateId() const { return name.id; }
 
@@ -135,14 +179,19 @@ private:
  * the typed onStateMounted(DeviceT*) / onStateLoop(DeviceT*) / onStateDismounted(DeviceT*)
  * API — no manual casting needed and no accidental bridge override is possible.
  *
+ * An intermediate base (ConnectState) that must run code around every subclass's
+ * mount and dismount uses afterMount/beforeDismount. Overriding onStateMounted
+ * instead would be silently shadowed by the concrete subclass's own override
+ * unless every subclass remembered to chain to it.
+ *
  * Usage:
  *   class IdleState : public TypedState<PDN> {
  *       void onStateMounted(PDN* pdn) override { ... }
  *       void onStateLoop(PDN* pdn) override    { ... }
  *   };
  *
- * Device-agnostic states (e.g. handshake states) use TypedState<Device>, whose
- * cast is an identity conversion.
+ * Device-agnostic states use TypedState<Device>, whose cast is an identity
+ * conversion.
  */
 template<typename DeviceT>
 class TypedState : public State {
@@ -154,16 +203,27 @@ public:
     virtual void onStateLoop(DeviceT* device) {}
     virtual void onStateDismounted(DeviceT* device) {}
 
+protected:
+    // Bracket the subclass's own hooks. Ordering is the contract: afterMount runs
+    // once onStateMounted has initialized the subclass, beforeDismount while it is
+    // still live. For intermediate bases only, not concrete states.
+    virtual void afterMount(DeviceT* device) {}
+    virtual void beforeDismount(DeviceT* device) {}
+
 private:
     // Private final bridge — casts once and forwards to the typed user API above.
     // State implementers cannot override or call these.
     void mount(Device* device) final {
-        onStateMounted(static_cast<DeviceT*>(device));
+        DeviceT* typed = static_cast<DeviceT*>(device);
+        onStateMounted(typed);
+        afterMount(typed);
     }
     void loop(Device* device) final {
         onStateLoop(static_cast<DeviceT*>(device));
     }
     void dismount(Device* device) final {
-        onStateDismounted(static_cast<DeviceT*>(device));
+        DeviceT* typed = static_cast<DeviceT*>(device);
+        beforeDismount(typed);
+        onStateDismounted(typed);
     }
 };

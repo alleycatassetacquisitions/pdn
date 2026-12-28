@@ -2,12 +2,13 @@
 
 #include <array>
 #include <cstdint>
-#include <optional>
 #include <vector>
 #include "game/player.hpp"
-#include "game/chain-duel-manager.hpp"
 #include "device/remote-device-coordinator.hpp"
+#include "wireless/resender.hpp"
+#include "device/drivers/peer-comms-types.hpp"
 #include "device/wireless-manager.hpp"
+#include "utils/debounced-condition.hpp"
 #include "utils/simple-timer.hpp"
 
 class MatchManager;
@@ -22,31 +23,50 @@ public:
         PROPOSAL = 1,
         BRACKET_REVEAL = 2,
         MATCH_IN_PROGRESS = 3,
-        BETWEEN_MATCHES = 4,
         ENDED = 5,
         ABORTED = 6,
     };
 
-    ShootoutManager(Player* player,
-                    WirelessManager* wirelessManager,
-                    RemoteDeviceCoordinator* rdc,
-                    ChainDuelManager* cdm);
-    ~ShootoutManager() = default;
+    /**
+     * Subscribes to the coordinator's ring-closed edge when given one. That
+     * callback is a single slot, so at most one ShootoutManager per coordinator:
+     * a second built on the same one takes the slot over, and whichever is
+     * destroyed first empties it for both. A zero initialSeqId selects a random start.
+     */
+    ShootoutManager(Player* player, WirelessManager* wirelessManager, RemoteDeviceCoordinator* rdc,
+                    uint8_t initialSeqId = 0);
+    /** Drops the coordinator subscriptions the constructor took, which hold `this`. */
+    ~ShootoutManager();
 
-    // Optional MatchManager injection. When set, Shootout primes the
-    // MatchManager with the duelist pair on each MATCH_START so duel
-    // states find a ready match. Tests leave this unset.
-    void setMatchManager(MatchManager* matchManager) { matchManager_ = matchManager; }
+    /**
+     * Optional MatchManager injection. When set, Shootout primes the
+     * MatchManager with the player pair on each MATCH_START so match
+     * states find a ready match. Tests leave this unset.
+     */
+    void setMatchManager(MatchManager* manager) { matchManager = manager; }
 
     bool active() const;
     Phase getPhase() const;
 
-    // Returns the set of MACs that participate in the current loop. Returns
-    // empty when not in a loop and no test override is set.
-    std::vector<std::array<uint8_t, 6>> getLoopMembers() const;
+    /**
+     * Participants in the current ring: live RDC roster + self on the ring head,
+     * or the latched RING_CLOSED roster.
+     */
+    std::vector<std::array<uint8_t, 6>> getRingMembers() const;
 
-    // Test-only: override the loop-member set. Pass an empty vector to clear.
-    void setLoopMembersForTest(const std::vector<std::array<uint8_t, 6>>& members);
+    /** Overrides the ring member roster for tests (empty clears). */
+    void setRingMembersForTest(const std::vector<std::array<uint8_t, 6>>& members);
+
+    /** Announces a new numbered proposal when the ring head has a changed, eligible roster. */
+    void onRingClosed();
+    /** Adopt a numbered roster from the current ring head. */
+    void onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
+                              const std::vector<std::array<uint8_t, 6>>& members);
+    /**
+     * True while this device sits on a closed ring and no tournament is running:
+     * the Idle -> ShootoutProposal transition predicate.
+     */
+    bool shouldEnterProposal() const;
 
     void startProposal();
     void confirmLocal();
@@ -54,7 +74,8 @@ public:
     // Fixed on-wire name length for CONFIRM payloads. Local Player names are
     // null-padded/truncated to this size.
     static constexpr size_t kNameLength = 12;
-    void onConfirmReceived(const uint8_t* fromMac, const char* name = nullptr);
+    /** Count a confirmation only for its matching proposal. */
+    void onConfirmReceived(const uint8_t* fromMac, uint8_t id, const char* name = nullptr);
     // Returns the display name for a MAC: the name announced during CONFIRM
     // if known, otherwise the last-two-byte MAC hex suffix.
     std::string getNameForMac(const uint8_t* mac) const;
@@ -66,174 +87,249 @@ public:
     std::vector<std::array<uint8_t, 6>> getBracket() const;
     bool hasBye() const;
 
-    void onBracketAckReceived(const uint8_t* fromMac, uint8_t seqId);
+    /**
+     * Cumulative retry counters for this manager's command channel. Sends and
+     * retries count frames, abandons count recipients; see Resender::Stats.
+     */
+    const Resender::Stats& getRetryStats() const { return resender.getStats(); }
+
+    /**
+     * Recipients of the fan-out sent under `seqId` that have not yet acked.
+     * Zero once every one of them has answered or been given up on.
+     */
+    size_t getPendingAckCount(uint8_t seqId) const;
     uint8_t getLastBracketSeqId() const;
-    size_t getBracketPendingAckCount() const;
 
     int getCurrentMatchIndex() const;
-    std::pair<std::array<uint8_t,6>, std::array<uint8_t,6>> getCurrentMatchPair() const;
-    void onMatchStartAckReceived(const uint8_t* fromMac, uint8_t seqId);
+    /**
+     * The two devices of the current match index. Zero MACs only before the
+     * first match; the index is not cleared at a match boundary, so between
+     * matches and after the tournament ends this still names the last pair.
+     */
+    std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> getCurrentMatchPair() const;
 
-    void onBracketReceived(const std::vector<std::array<uint8_t, 6>>& bracket, uint8_t seqId);
-    void onMatchStartReceived(const uint8_t* duelistA, const uint8_t* duelistB,
-                              uint8_t matchIndex, uint8_t seqId);
-    bool isLocalDuelist() const;
+    /** Adopts the ring head's bracket if it includes this device; acknowledges repeats. */
+    void onBracketReceived(const uint8_t* fromMac,
+                           const std::vector<std::array<uint8_t, 6>>& offeredBracket,
+                           uint8_t seqId);
+    /**
+     * Only the coordinator named by BRACKET may start matches.
+     */
+    void onMatchStartFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                           uint8_t seqId);
+    /** Apply a decoded start with one elimination bit per original bracket entry. */
+    void onMatchStartReceived(const uint8_t* fromMac, const uint8_t* playerA,
+                              const uint8_t* playerB, uint8_t matchIndex, uint8_t seqId,
+                              uint64_t snapshot);
+    /** True when this device is one of the two players in the current match. */
+    bool isInCurrentMatch() const;
     std::array<uint8_t, 6> getOpponentMac() const;
 
-    void reportLocalWin();
-    void onMatchResultReceived(const uint8_t* winner, const uint8_t* loser,
-                               uint8_t matchIndex, uint8_t seqId,
-                               const uint8_t* fromMac);
-    void onMatchResultAckReceived(const uint8_t* fromMac, uint8_t seqId);
-    size_t getMatchResultPendingAckCount() const;
-    uint8_t getLastMatchResultSeqId() const { return lastMatchResultSeqId_; }
+    /** True when the mounted draw still belongs to the active pairing. */
+    bool currentDrawMounted() const;
+    /** Submit the mounted draw once and release it for the next pairing. */
+    void finishLocalMatch();
+    /** A local forfeit must wait for a newer start before returning to play. */
+    bool shouldPlay() const;
+    /** A newer snapshot may restore a player who is waiting out this pairing. */
+    bool shouldWatch() const;
+    /** Whether the current standings eliminate this device. */
+    bool localEliminated() const { return isEliminated(wirelessManager->getMacAddress()); }
+    /** An ack for one of this manager's fan-outs, named by the seqId it answers. */
+    void onCommandAckReceived(const uint8_t* fromMac, uint8_t seqId);
+
+    /** Decode the two effective draw times in MATCH_RESULT. */
+    void onMatchResultFrame(const uint8_t* fromMac, const uint8_t* payload, size_t len,
+                            uint8_t seqId);
+    /** Accept the first available observation for each participant. */
+    void onMatchResultReceived(const uint8_t* fromMac, uint8_t index, int32_t time, uint8_t seqId,
+                               int32_t opponent = INT32_MIN);
     bool isEliminated(const uint8_t* mac) const;
 
-    void onLocalRDCDisconnect(const uint8_t* lostMac);
-    void onPeerLostReceived(const uint8_t* lostMac);
     uint8_t getLastMatchStartSeqId() const;
 
-    void onTournamentEndReceived(const uint8_t* winner, uint8_t seqId);
-    void onTournamentEndAckReceived(const uint8_t* fromMac, uint8_t seqId);
-    size_t getTournamentEndPendingAckCount() const;
-    uint8_t getLastTournamentEndSeqId() const { return lastTournamentEndSeqId_; }
-    void onAbortReceived();
+    /**
+     * Inbound TOURNAMENT_END, admitted on `fromMac` for the same reason as
+     * onMatchStartReceived.
+     */
+    void onTournamentEndReceived(const uint8_t* fromMac, const uint8_t* winner, uint8_t seqId);
+    /** seqId of the TOURNAMENT_END this device most recently sent. */
+    uint8_t getLastTournamentEndSeqId() const { return lastTournamentEndSeqId; }
+    /**
+     * Tears down on a peer's ABORT. fromMac identifies the sending ring: the
+     * command carries no MACs of its own, and a broadcast reaches every ring
+     * in radio range.
+     */
+    void onAbortReceived(const uint8_t* fromMac, uint8_t seqId);
     std::array<uint8_t, 6> getTournamentWinner() const;
 
-    // Reset all tournament state back to IDLE phase so a subsequent loop
+    // Reset all tournament state back to IDLE phase so a subsequent ring
     // closure triggers a fresh proposal. Called when the physical ring is
     // broken after TOURNAMENT_END or ABORTED.
     void resetToIdle();
 
+    /**
+     * Tears down, lands in Phase::ABORTED, and only then fans ABORT out to the
+     * ring (bracket, or confirmedSet before a bracket exists). Armed after the
+     * teardown because the teardown cancels the fan-outs in flight, sparing only
+     * the seqId already recorded as terminal — which this one is not yet.
+     * Idempotent, and refuses ENDED as well as ABORTED.
+     */
+    void abortTournament();
+
+    /**
+     * Ring-break debounce. A cable nudge flickers the ring on real hardware; act
+     * only once the break has settled. This covers the flicker, not a recovery:
+     * healing a nudge costs a link re-handshake, the latching device's own MAC
+     * walking the ring to re-latch, then the flag walking back, all of which
+     * outlast it. Calibrated against how long a nudge flickers, so it is not the
+     * RDC's propagation window even though both are 500 — widening this one is a
+     * rig question and does not imply widening that one.
+     */
+    static constexpr unsigned long RING_BREAK_DEBOUNCE_MS = 500;
+    /**
+     * Confirmed members needed to draw a bracket. Two is the structural floor —
+     * a match needs two players — so a two-device ring is exactly at it and runs.
+     */
+    static constexpr size_t MIN_PARTICIPANTS = 2;
     static constexpr unsigned long kConfirmRebroadcastMs = 1000;
     static constexpr unsigned long kBracketRevealMs = 5000;
-    static constexpr unsigned long kMatchWatchdogMs = 10000;
-    // Absolute upper bound on bracket size. RDC peer-table capacity and
-    // kMaxChainPeersPerPort=18 cap real hardware tournaments well below this;
-    // value is a packet-validation clamp to reject malformed BRACKET packets.
-    static constexpr uint8_t kMaxBracketSize = 32;
+
+    // Keeps the reveal window the binding wait between the two gates in
+    // maybeStartNextMatch. Invert it and the ack gate becomes the only thing
+    // holding the start, with no timeout of its own to resolve it.
+    static_assert(kBracketRevealMs > Resender::RETRANSMIT_SPAN_MS,
+                  "the bracket-ack gate would hold the tournament with no timeout");
+    // One snapshot bit per bracket member, including the ring head.
+    static constexpr uint8_t MAX_BRACKET_SIZE = MAX_CHAIN_MEMBERS;
 
 private:
-    struct BracketPending {
-        std::array<uint8_t, 6> peer;
-        uint8_t retries = 0;
-        SimpleTimer timer;
-    };
-
     struct NameEntry {
         std::array<uint8_t, 6> mac;
         std::string name;
     };
 
-    Player* player_;
-    WirelessManager* wirelessManager_;
-    RemoteDeviceCoordinator* rdc_;
-    ChainDuelManager* cdm_;
-    MatchManager* matchManager_ = nullptr;
-    Phase phase_ = Phase::IDLE;
+    Player* player;
+    WirelessManager* wirelessManager;
+    RemoteDeviceCoordinator* rdc;
+    MatchManager* matchManager = nullptr;
+    Phase phase = Phase::IDLE;
 
     void primeMatchManagerForMatch();
+    void resetTournamentState();
 
     uint8_t nextSeqId();
-    void sendToPeers(const std::vector<std::array<uint8_t, 6>>& peers,
-                     const uint8_t* packet, size_t len);
-    void sendReliablyToPeers(std::vector<BracketPending>& pending,
-                             const std::vector<std::array<uint8_t, 6>>& peers,
+    static bool containsMac(const std::vector<std::array<uint8_t, 6>>& set, const uint8_t* mac);
+    /** True when `mac` is the coordinator this device is following. */
+    bool isFromCoordinator(const uint8_t* mac) const;
+    bool isTerminalPhase() const { return phase == Phase::ENDED || phase == Phase::ABORTED; }
+    // Any of the three, because which set knows the ring depends on the phase:
+    // the bracket after reveal, the confirmed set during the proposal, the
+    // physical ring before either exists. A follower's bracket is not a subset
+    // of its confirmed set, so none of the three subsumes the others.
+    bool isRingMember(const uint8_t* mac) const;
+    void broadcastCommand(const uint8_t* packet, size_t len);
+    void broadcastToRing(const std::vector<std::array<uint8_t, 6>>& peers, const uint8_t* packet,
+                         size_t len);
+    /** The peers a ring fan-out is addressed to: `peers` without this device. */
+    std::vector<std::array<uint8_t, 6>>
+    peersExcludingSelf(const std::vector<std::array<uint8_t, 6>>& peers) const;
+    void sendReliablyToPeers(const std::vector<std::array<uint8_t, 6>>& peers, uint8_t seqId,
                              const uint8_t* packet, size_t len);
-    static void eraseFromPending(std::vector<BracketPending>& pending,
-                                 const uint8_t* fromMac);
+    std::vector<std::array<uint8_t, 6>> testRingMembers;
+    bool testRingMembersOverride = false;
+    std::vector<std::array<uint8_t, 6>> confirmedSet;
 
-    std::vector<std::array<uint8_t, 6>> testLoopMembers_;
-    bool testLoopMembersOverride_ = false;
-    std::vector<std::array<uint8_t, 6>> confirmedSet_;
+    // The exact ordered roster associated with proposalId.
+    std::vector<std::array<uint8_t, 6>> ringMembers;
+    DebouncedCondition ringBreakDebounce;
+    SimpleTimer ringClosedRebroadcastTimer;
+    void sendRingClosed();
 
-    std::vector<NameEntry> names_;
+    std::vector<NameEntry> names;
     void recordName(const uint8_t* mac, const char* name);
 
-    std::vector<std::array<uint8_t, 6>> buildLoopMemberSet() const;
+    bool headsRing() const;
+    const uint8_t* ringHead() const;
+    std::vector<std::array<uint8_t, 6>> buildRingMemberSet() const;
     void sendLocalConfirm();
-    bool allMembersConfirmed() const;
-    void advanceToBracketReveal();
+    /** Draw from one confirmed roster, or notify waiting peers if the ring outgrew it. */
+    void tryDrawBracket(const std::vector<std::array<uint8_t, 6>>& members);
+    /** Own the recipients across resetToIdle, which clears all rosters. */
+    void abortTo(const std::vector<std::array<uint8_t, 6>>& roster);
     void generateBracket();
 
-    std::vector<std::array<uint8_t, 6>> bracket_;
-    // Coord-only working set: starts equal to bracket_, replaced by survivors at
-    // each round boundary. bracket_ stays immutable so getBracket() remains
+    std::vector<std::array<uint8_t, 6>> bracket;
+    // Coord-only working set: starts equal to bracket, replaced by survivors at
+    // each round boundary. bracket stays immutable so getBracket() remains
     // stable and non-coord position lookups don't desync.
-    std::vector<std::array<uint8_t, 6>> currentRound_;
+    std::vector<std::array<uint8_t, 6>> currentRound;
 
-    SimpleTimer confirmRebroadcastTimer_;
+    SimpleTimer confirmRebroadcastTimer;
 
-    std::vector<BracketPending> bracketPendingAcks_;
-    uint8_t lastBracketSeqId_ = 0;
-    uint8_t nextShootoutSeqId_ = 1;
-    static constexpr uint8_t kMaxShootoutAckRetries = 3;
+    uint8_t lastBracketSeqId = 0;
+    uint8_t nextShootoutSeqId;
+    std::array<uint8_t, 6> proposalHead{};
+    uint8_t proposalId = 0;
+    // After link loss the old offer can restore the roster, but only a distinct
+    // offer establishes ordering again: a restarted head may count from one.
+    bool proposalOrderInterrupted = false;
+
+    // Retransmits for every command family this manager sends. Owned here, not
+    // shared with the coordinator's: a fan-out armed by this manager must die
+    // with it rather than keep broadcasting for a tournament that is over.
+    // All five families ride one PktType, so the abandon callback reads which
+    // one gave up off the frame's own command byte.
+    Resender resender;
+    void onCommandAbandoned(uint8_t seqId, const uint8_t* targetMac, const uint8_t* packet,
+                            size_t len);
 
     void sendBracketToPeers();
-    // Returns true iff the retry budget is exhausted for this peer and the
-    // caller should abort the tournament after exiting its iteration.
-    bool retryBracketForPeer(BracketPending& p);
-    void abortTournament();
-    std::vector<uint8_t> buildBracketPacket() const;
-    static std::array<uint8_t, 6> lowestMacIn(
-        const std::vector<std::array<uint8_t, 6>>& set);
+    // [cmd, seqId, count, count * 6-byte MAC] — the frame BRACKET and
+    // RING_CLOSED share.
+    std::vector<uint8_t> buildMacListPacket(ShootoutCmd cmd, uint8_t seqId,
+                                            const std::vector<std::array<uint8_t, 6>>& macs) const;
 
-    // Stable post-bracket-formation. Used in place of lowestMacIn(bracket_)
-    // which would otherwise rescan the bracket on every ack path.
-    std::array<uint8_t, 6> coordinatorMac_{};
+    // Author of the current bracket; all-zero while no bracket is held.
+    std::array<uint8_t, 6> coordinatorMac{};
 
-    std::array<uint8_t, 6> opponentMac_{};
+    std::array<uint8_t, 6> opponentMac{};
     void sendShootoutAck(ShootoutCmd cmd, uint8_t seqId, const uint8_t* toMac);
 
-    int currentMatchIndex_ = -1;
-    // bracket_ shrinks on round advancement (coordinator only), so cache the
-    // duelist pair separately to stay valid on non-coordinators too.
-    std::array<uint8_t, 6> currentDuelistA_{};
-    std::array<uint8_t, 6> currentDuelistB_{};
-    uint8_t lastMatchStartSeqId_ = 0;
-    SimpleTimer bracketRevealTimer_;
-    std::vector<BracketPending> matchStartPendingAcks_;
+    // Never repeats within a tournament, so a stale frame for an earlier match
+    // stays recognisable. roundPairIndex is the pair's slot in currentRound.
+    int currentMatchIndex = -1;
+    int roundPairIndex = -1;
+    // currentRound shrinks on round advancement (coordinator only), so cache the
+    // player pair separately to stay valid on non-coordinators too.
+    std::array<uint8_t, 6> currentPlayerA{};
+    std::array<uint8_t, 6> currentPlayerB{};
+    uint8_t lastMatchStartSeqId = 0;
+    SimpleTimer phaseTimer;
+    static constexpr unsigned long MATCH_DEADLINE_MS = 20000;
+    static constexpr int32_t MISSING_TIME = INT32_MIN;
+    int32_t timeA = MISSING_TIME, timeB = MISSING_TIME;
+    bool replaying = false;
+    bool retriedTime = false;
+    void recordLocalOutcome();
+    /**
+     * Advances the bracket. Called only from sync(), on the main loop — a second
+     * caller on the packet path would need its own guard against double-advance.
+     */
     void maybeStartNextMatch();
-    bool inMaybeStartNextMatch_ = false;
-    void sendMatchStartToPeers(int matchIndex);
-    std::vector<uint8_t> buildMatchStartPacket(int matchIndex) const;
+    void sendMatchStartToPeers();
+    std::vector<uint8_t> buildMatchStartPacket() const;
 
-    std::vector<std::array<uint8_t, 6>> eliminated_;
-    bool isActiveDuelist(const uint8_t* mac) const;
-    bool isSameMatch(int matchIndex, const uint8_t* a, const uint8_t* b) const;
-    bool reportedLocalWin_ = false;
-    uint8_t lastMatchResultSeqId_ = 0;
-    // Per-command last-observed seqId for ESP-NOW link-layer dedup.
-    uint8_t lastObservedBracketSeqId_ = 0;
-    uint8_t lastObservedMatchStartSeqId_ = 0;
-    uint8_t lastObservedTournamentEndSeqId_ = 0;
-    SimpleTimer matchStartWatchdog_;
-    void sendMatchResultToPeers(const uint8_t* winner, const uint8_t* loser,
-                              uint8_t matchIndex);
-    std::vector<BracketPending> matchResultPendingAcks_;
-    // Cached so sync() can rebuild the packet for retry. Senders aren't
-    // always the coordinator, so a per-sender cache is required.
-    struct LastMatchResult {
-        std::array<uint8_t, 6> winner{};
-        std::array<uint8_t, 6> loser{};
-        uint8_t matchIndex = 0;
-    };
-    LastMatchResult lastMatchResult_;
-    void applyMatchResult(const uint8_t* winner, const uint8_t* loser);
-    std::vector<uint8_t> buildMatchResultPacket(const uint8_t* winner,
-                                                const uint8_t* loser,
-                                                uint8_t matchIndex) const;
+    static_assert(MAX_BRACKET_SIZE <= 64, "Widen the shootout snapshot");
+    uint64_t eliminated = 0;
+    uint64_t memberBit(const uint8_t* mac) const;
+    int finishedLocalIndex = -1;
+    std::array<uint8_t, 6> tournamentWinner{};
+    uint8_t lastTournamentEndSeqId = 0;
+    // The ABORT or TOURNAMENT_END this device sent to report the tournament
+    // ending, which a teardown spares — see resetTournamentState. Zero until one
+    // is armed, and zero on a device that only ever received the news.
+    uint8_t terminalFanOutSeqId = 0;
 
-    static unsigned long ackTimeoutForRetry(uint8_t retries);
-
-    std::array<uint8_t, 6> tournamentWinner_{};
-    uint8_t lastTournamentEndSeqId_ = 0;
-
-    // Snapshot of player_->isHunter() at tournament entry: primeMatchManagerForMatch
-    // overrides isHunter by MAC ordering, and without restore the override leaks
-    // into the post-tournament duel.
-    std::optional<bool> originalIsHunter_;
     void sendTournamentEndToPeers(const uint8_t* winner);
-    std::vector<BracketPending> tournamentEndPendingAcks_;
-    std::array<uint8_t, 6> findLastRemaining() const;
 };

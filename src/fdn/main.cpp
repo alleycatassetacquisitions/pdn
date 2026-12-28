@@ -76,12 +76,6 @@ FDNConnectWirelessManager* fdnConnectWirelessManager = nullptr;
 HackedPlayersManager*     hackedPlayersManager     = nullptr;
 SymbolWirelessManager*    symbolWirelessManager    = nullptr;
 
-// Apps
-MainMenu*    mainMenu        = nullptr;
-Idle*        idleApp         = nullptr;
-Hacking*     hackingApp      = nullptr;
-SymbolMatch* symbolMatchApp  = nullptr;
-
 static constexpr unsigned long PLAYER_BROADCAST_INTERVAL_MS = 12000;
 
 static void setupEspNow(PeerCommsInterface* peerComms) {
@@ -98,13 +92,6 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
             static_cast<FDNConnectWirelessManager*>(arg)->processPacket(src, data, len);
         },
         fdnConnectWirelessManager);
-
-    peerComms->setPacketHandler(
-        PktType::kSymbolMatchCommand,
-        [](const uint8_t* src, const uint8_t* data, size_t len, void* arg) {
-            static_cast<SymbolWirelessManager*>(arg)->processSymbolMatchCommand(src, data, len);
-        },
-        symbolWirelessManager);
 }
 
 static void setup() {
@@ -172,8 +159,9 @@ static void setup() {
 
     hackedPlayersManager  = new HackedPlayersManager(fdn->getStorage());
 
-    symbolWirelessManager = new SymbolWirelessManager();
-    symbolWirelessManager->initialize(fdn->getWirelessManager(), fdn->getRemoteDeviceCoordinator());
+    symbolWirelessManager =
+    new SymbolWirelessManager(fdn->getWirelessManager(), fdn->getRemoteDeviceCoordinator());
+    fdn->setTickCallback([]() { symbolWirelessManager->sync(); });
 
     setupEspNow(peerCommsDriver);
 
@@ -184,17 +172,12 @@ static void setup() {
     remotePlayerManager->StartBroadcastingPlayerInfo(&fdnPlayer, PLAYER_BROADCAST_INTERVAL_MS);
 
     // Apps
-    idleApp = new Idle(
-        remotePlayerManager, hackedPlayersManager,
-        fdnConnectWirelessManager, fdn->getRemoteDeviceCoordinator());
-
-    mainMenu = new MainMenu(fdn, remotePlayerManager);
-
-    hackingApp = new Hacking(
-        fdnConnectWirelessManager, hackedPlayersManager,
-        fdn->getRemoteDeviceCoordinator());
-
-    symbolMatchApp = new SymbolMatch(fdn, symbolWirelessManager);
+    RemoteDeviceCoordinator* rdc = fdn->getRemoteDeviceCoordinator();
+    auto* idleApp =
+    new IdleApp(remotePlayerManager, hackedPlayersManager, fdnConnectWirelessManager, rdc);
+    auto* mainMenuApp = new MainMenuApp(rdc);
+    auto* hackingApp = new HackingApp(fdnConnectWirelessManager, hackedPlayersManager, rdc);
+    auto* symbolMatchApp = new SymbolMatchApp(rdc, symbolWirelessManager);
 
     // Splash screen
     fdn->getDisplay()
@@ -204,10 +187,10 @@ static void setup() {
     vTaskDelay(pdMS_TO_TICKS(SPLASH_HOLD_MS));
 
     AppConfig apps = {
-        {StateId(SYMBOL_MATCH_APP_ID), symbolMatchApp},
-        {StateId(MAIN_MENU_APP_ID),    mainMenu},
-        {StateId(HACKING_APP_ID),      hackingApp},
-        {StateId(IDLE_APP_ID),         idleApp},
+    {StateId(SYMBOL_MATCH_APP_ID), symbolMatchApp},
+    {StateId(MAIN_MENU_APP_ID), mainMenuApp},
+    {StateId(HACKING_APP_ID), hackingApp},
+    {StateId(IDLE_APP_ID), idleApp},
     };
     fdn->loadAppConfig(apps, StateId(SYMBOL_MATCH_APP_ID));
 }
@@ -219,6 +202,10 @@ void loop() {
         crashLogger->restoreEspNowAfterUploads();
     }
     fdn->loop();
+    // After the device loop, so the one offer per boot runs with exec() having
+    // pumped the radio at least once: the channel pin is retried from there, and a
+    // frame sent before it lands goes out where nobody is listening.
+    if (crashLogger != nullptr) crashLogger->transmitPending();
 }
 
 extern "C" void app_main() {

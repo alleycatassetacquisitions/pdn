@@ -2,9 +2,9 @@
 #include "game/quickdraw-resources.hpp"
 #include "device/device.hpp"
 
-AwakenSequence::AwakenSequence(Player* player)
+AwakenSequence::AwakenSequence(const GameContext& ctx)
     : TypedState<PDN>(AWAKEN_SEQUENCE)
-    , player(player) {}
+    , player(ctx.player) {}
 
 AwakenSequence::~AwakenSequence() { player = nullptr; }
 

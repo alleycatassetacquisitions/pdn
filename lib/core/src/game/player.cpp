@@ -1,8 +1,10 @@
 #include "game/player.hpp"
 
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "device/drivers/logger.hpp"
 #include "wireless/mac-functions.hpp"
@@ -73,9 +75,35 @@ Player::Player(const std::string& id, Allegiance allegiance, bool isHunter)
     , allegiance(allegiance)
     , hunter(isHunter) {}
 
-void Player::toggleHunter() { hunter = !hunter; }
+void Player::toggleHunter() { applyRole(!hunter); }
 
-void Player::setIsHunter(bool isHunter) { hunter = isHunter; }
+void Player::setIsHunter(bool isHunter) { applyRole(isHunter); }
+
+void Player::applyRole(bool isHunter) {
+    if (hunter == isHunter) return;
+    hunter = isHunter;
+    if (roleChangedCallback) roleChangedCallback();
+}
+
+void Player::setOnRoleChanged(RoleChangedCallback callback) {
+    roleChangedCallback = std::move(callback);
+}
+
+PlayerProfile Player::toProfile() const {
+    PlayerProfile profile{};
+    char* end = nullptr;
+    const unsigned long parsed = std::strtoul(id.c_str(), &end, 10);
+    // A non-numeric id ("default", or a name) means registration has not
+    // completed; 0xFFFF is the unregistered player-id sentinel peers expect.
+    profile.userId =
+    (!id.empty() && end != nullptr && *end == '\0') ? static_cast<uint16_t>(parsed) : 0xFFFF;
+    profile.gameRole = hunter ? 1 : 0;
+    profile.allegiance = static_cast<uint8_t>(allegiance);
+    // snprintf both truncates to the fixed wire width and NUL-terminates.
+    std::snprintf(profile.faction, sizeof(profile.faction), "%s", faction.c_str());
+    std::snprintf(profile.name, sizeof(profile.name), "%s", name.c_str());
+    return profile;
+}
 
 void Player::clearUserID() {
     id = "9998";
@@ -241,11 +269,11 @@ void Player::syncLegacyFieldsFromRegistration() {
     }
 
     if (teamNameIsHunter(registrationTeam.name)) {
-        hunter = true;
+        applyRole(true);
     } else if (teamNameIsBounty(registrationTeam.name)) {
-        hunter = false;
+        applyRole(false);
     } else if (hasTeam()) {
-        hunter = true;
+        applyRole(true);
         LOG_W(TAG, "Unknown team name '%s'; defaulting to hunter", registrationTeam.name);
     }
 

@@ -38,6 +38,11 @@ void PlayerFetchApp::populateStateMap() {
     demoStub->addTransition(
     new StateTransition([demoStub]() { return demoStub->transitionToPinEntry(); }, pinEntry));
 
+    // Nothing checks a top-level app's own transition list, so registration's
+    // hand-off to gameplay lives on the state that triggers it.
+    welcome->addAppTransition([welcome]() { return welcome->transitionToAwaken(); },
+                              StateId(HUB_APP_ID));
+
     stateMap.push_back(pinEntry);
     stateMap.push_back(fetchUser);
     stateMap.push_back(chooseTeam);
@@ -53,12 +58,4 @@ void PlayerFetchApp::populateStateMap() {
         [firmwareUpdate]() { return firmwareUpdate->transitionToHost(); }, pinEntry));
         stateMap.push_back(firmwareUpdate);
     }
-}
-
-bool PlayerFetchApp::readyForGameplay() {
-    if (currentState->getStateId() != PlayerFetchStateId::WELCOME) {
-        return false;
-    }
-    PlayerFetchWelcome* welcome = static_cast<PlayerFetchWelcome*>(currentState);
-    return welcome->transitionToAwaken();
 }

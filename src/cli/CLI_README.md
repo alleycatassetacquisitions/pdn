@@ -59,7 +59,7 @@ The selected device displays a detailed panel showing:
 - **State**: Current game state with history
 - **Display**: Simulated 128x64 OLED content (text mode)
 - **LEDs**: Left/Right light strips with RGB values
-- **Serial Ports**: Buffer sizes, connection status, TX/RX history
+- **Serial Jacks**: Buffer sizes, connection status, TX/RX history
 - **ESP-NOW**: Connection state, MAC address, packet history
 - **HTTP**: Mock server status, request history
 - **Errors**: Recent LOG_E messages
@@ -94,9 +94,9 @@ Use `http offline` to simulate network failures.
 
 # In the simulator:
 cable 0 1              # Connect devices - starts handshake
-# Watch devices progress through: Idle → Handshake → ConnectionSuccessful → DuelCountdown → Duel
+# Watch devices progress through: Idle → MatchCountdown → MatchState
 
-# Press buttons during duel
+# Press buttons during match
 press 0 primary        # Hunter presses button
 press 1 primary        # Bounty presses button
 ```

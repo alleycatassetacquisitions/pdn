@@ -1,26 +1,23 @@
 #include "device/drivers/serial-wrapper.hpp"
 #include "device/remote-device-coordinator.hpp"
 #include "game/quickdraw-states.hpp"
-#include "game/quickdraw.hpp"
 #include "game/quickdraw-resources.hpp"
 #include "game/match-manager.hpp"
-#include "game/chain-duel-manager.hpp"
+#include "game/posse-manager.hpp"
 #include "game/shootout-manager.hpp"
 #include "device/device.hpp"
 #include "device/drivers/logger.hpp"
 #include "device/animation/idle-animation.hpp"
 #include "device/animation/vertical-chase-animation.hpp"
-#include "symbol-match/symbol-manager.hpp"
-#include "symbol-match/symbol-match.hpp"
 #include "wireless/mac-functions.hpp"
 #include "state/connect-state.hpp"
 #include <cstring>
 
-Idle::Idle(Player* player, MatchManager* matchManager, RemoteDeviceCoordinator* remoteDeviceCoordinator, ChainDuelManager* chainDuelManager) : ConnectState<PDN>(remoteDeviceCoordinator, IDLE) {
-    this->matchManager = matchManager;
-    this->player = player;
-    this->chainDuelManager = chainDuelManager;
-}
+Idle::Idle(const GameContext& ctx)
+    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, IDLE)
+    , player(ctx.player)
+    , matchManager(ctx.matchManager)
+    , posseManager(ctx.posseManager) {}
 
 Idle::~Idle() {
     player = nullptr;
@@ -28,8 +25,6 @@ Idle::~Idle() {
 }
 
 void Idle::onStateMounted(PDN* pdn) {
-
-    // Switch to ESP-NOW mode for peer-to-peer communication
     pdn->getWirelessManager()->enablePeerCommsMode();
 
     AnimationConfig config;
@@ -75,24 +70,20 @@ void Idle::onStateLoop(PDN* pdn) {
 
     ShootoutManager* shMgr = matchManager->getShootoutManager();
     bool shootoutActive = shMgr && shMgr->active();
-    if (!shootoutActive && isConnected()) {
-        if (chainDuelManager->canInitiateMatch()
-            && getPeerDeviceType(SerialIdentifier::OUTPUT_JACK) == DeviceType::PDN
-            && player->isHunter()) {
-            if (!matchInitialized) {
-                const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
-                if (peerMac != nullptr) {
-                    matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
-                    matchInitialized = true;
-                    matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
-                }
-            }
+    // The opponent profile can arrive before the last cable's HELLO has
+    // propagated around a ring. A lone pair has no upstream path to wait for.
+    const bool candidate = !shootoutActive && isConnected() && posseManager->canInitiateMatch();
+    const bool upstream = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) !=
+                          JackStatus::DISCONNECTED;
+    const bool settled =
+    openChain.heldFor(candidate && upstream, RemoteDeviceCoordinator::RING_EVIDENCE_TIMEOUT_MS);
+    if (candidate && (!upstream || settled) && !matchInitialized) {
+        const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(SerialIdentifier::OUTPUT_JACK);
+        if (peerMac != nullptr) {
+            matchManager->initializeMatch(const_cast<uint8_t*>(peerMac));
+            matchInitialized = true;
+            matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
         }
-    }
-
-    if (!matchInitialized && (getPeerDeviceType(SerialIdentifier::OUTPUT_JACK) == DeviceType::FDN
-    || getPeerDeviceType(SerialIdentifier::INPUT_JACK) == DeviceType::FDN)) {
-        transitionToSymbolState = true;
     }
 
     if(matchInitializationTimer.expired()) {
@@ -102,24 +93,24 @@ void Idle::onStateLoop(PDN* pdn) {
 }
 
 void Idle::onStateDismounted(PDN* pdn) {
+    ShootoutManager* shMgr = matchManager->getShootoutManager();
+    if (!matchManager->isMatchReady() || (shMgr && shMgr->shouldEnterProposal())) {
+        matchManager->clearCurrentMatch();
+    }
     statsIndex = 0;
+    openChain.reset();
     matchInitializationTimer.invalidate();
     matchInitialized = false;
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     pdn->getPrimaryButton()->removeButtonCallbacks();
     pdn->getSecondaryButton()->removeButtonCallbacks();
-    transitionToSymbolState = false;
 }
 
-bool Idle::transitionToDuelCountdown() {
-    return matchManager->isMatchReady();
+bool Idle::transitionToMatchCountdown() {
+    return matchManager->isMatchReady() && !remoteDeviceCoordinator->isInRing();
 }
 
-bool Idle::transitionToSupporterReady() {
-    // A supporter is a device whose opponent-jack peer is same role.
-    // This means the chain extends upstream toward the champion.
-    return chainDuelManager->isSupporter();
-}
+bool Idle::transitionToSupporterReady() { return posseManager->isSupporter(); }
 
 void Idle::renderStats(PDN* pdn) {
     pdn->getDisplay()->invalidateScreen();
@@ -144,7 +135,7 @@ void Idle::renderStats(PDN* pdn) {
         pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)->drawText("Average",70, 20)->drawText("Reaction", 70, 35);
         pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_LARGE)->drawText(std::to_string(player->getAverageReactionTime()).c_str(), 80, 55);
     } else if (statsIndex == 6) {
-        size_t sc = chainDuelManager->getSupporterChainPeers().size();
+        size_t sc = posseManager->getSupporterChainPeers().size();
         pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)->drawText("Posse",70, 20);
         pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_LARGE)->drawText(std::to_string(sc).c_str(), 88, 40);
     } else if (statsIndex == 7) {
@@ -164,5 +155,7 @@ bool Idle::isAuxRequired() {
 }
 
 bool Idle::transitionToSymbol() {
-    return transitionToSymbolState;
+    // An in-flight match init owns the device until its timeout clears, so an
+    // FDN cabled during that window routes to symbol match once it does.
+    return !matchInitialized && getPeerDeviceType(SerialIdentifier::OUTPUT_JACK) == DeviceType::FDN;
 }
