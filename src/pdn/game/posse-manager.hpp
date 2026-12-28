@@ -61,7 +61,7 @@ public:
     void resendConfirm();
 
     /** Learns the countdown round and drops old retries. False suppresses UI dispatch
-     * for an invalid or duplicate countdown, so it cannot arm a second press. */
+     * for an invalid, stale or duplicate countdown, so it cannot arm a second press. */
     bool onChainGameEventReceived(uint8_t eventType, uint64_t roundId);
 
     // Supporter-side: ACK a received WIN/LOSS game event back to the
@@ -147,6 +147,7 @@ private:
 
     uint64_t issuedRoundId = 0;
     uint64_t learnedRoundId = 0;
+    std::optional<uint32_t> retiredRoundSession;
     bool confirmSent = false;
     void forgetSupporterRound();
 

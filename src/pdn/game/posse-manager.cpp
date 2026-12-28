@@ -10,20 +10,22 @@
 #endif
 
 namespace {
-uint64_t newRoundId(uint64_t previous) {
-    uint64_t id;
+// A nonce separates issuer sessions without flash writes. The low 32 bits
+// order countdowns even for a supporter which missed some of the broadcasts.
+uint64_t nextRoundId(uint64_t previous) {
+    if (previous != 0 && static_cast<uint32_t>(previous) != UINT32_MAX) return previous + 1;
+    uint32_t session;
 #ifdef NATIVE_BUILD
     std::random_device random;
 #endif
     do {
 #ifdef NATIVE_BUILD
-        id = static_cast<uint64_t>(random()) << 32;
-        id |= random();
+        session = random();
 #else
-        esp_fill_random(&id, sizeof(id));
+        esp_fill_random(&session, sizeof(session));
 #endif
-    } while (id == 0 || id == previous);
-    return id;
+    } while (session == 0 || session == previous >> 32);
+    return (static_cast<uint64_t>(session) << 32) | 1;
 }
 }  // namespace
 
@@ -155,7 +157,7 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
 
     // Start the round even without peers: a later join must not revive the last roll call.
     if (eventType == ChainGameEventType::COUNTDOWN) {
-        issuedRoundId = newRoundId(issuedRoundId);
+        issuedRoundId = nextRoundId(issuedRoundId);
         clearSupporterConfirms();
     }
     const uint8_t* selfMac = wirelessManager->getMacAddress();
@@ -248,14 +250,28 @@ void PosseManager::resendConfirm() {
 
 void PosseManager::forgetSupporterRound() {
     learnedRoundId = 0;
+    retiredRoundSession.reset();
     confirmSent = false;
     resender.cancelAll(PktType::kChainConfirm);
 }
 
 bool PosseManager::onChainGameEventReceived(uint8_t eventType, uint64_t roundId) {
     if (static_cast<ChainGameEventType>(eventType) != ChainGameEventType::COUNTDOWN) return true;
-    if (roundId == 0 || roundId == learnedRoundId || !isSupporter()) return false;
-    forgetSupporterRound();
+    if (roundId == 0 || !isSupporter()) return false;
+    const uint32_t session = roundId >> 32;
+    if (learnedRoundId != 0) {
+        const uint32_t currentSession = learnedRoundId >> 32;
+        if (currentSession == session) {
+            if (roundId <= learnedRoundId) return false;
+        } else {
+            // A reboot need not break the cable or change the MAC. Accept its
+            // new session, but don't let a frame in flight undo that handover.
+            if (retiredRoundSession == session) return false;
+            retiredRoundSession = currentSession;
+        }
+    }
+    confirmSent = false;
+    resender.cancelAll(PktType::kChainConfirm);
     learnedRoundId = roundId;
     return true;
 }

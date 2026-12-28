@@ -242,7 +242,7 @@ private:
     bool testRingMembersOverride = false;
     std::vector<std::array<uint8_t, 6>> confirmedSet;
 
-    // The exact ordered roster associated with proposalId.
+    // Empty after a withdrawal; proposalId still orders late announcements.
     std::vector<std::array<uint8_t, 6>> ringMembers;
     DebouncedCondition ringBreakDebounce;
     SimpleTimer ringClosedRebroadcastTimer;
@@ -272,7 +272,9 @@ private:
     uint8_t lastBracketSeqId = 0;
     uint8_t nextShootoutSeqId;
     std::array<uint8_t, 6> proposalHead{};
+    // Most recent proposal or withdrawal from proposalHead.
     uint8_t proposalId = 0;
+    bool proposalWithdrawn = false;
     // After link loss the old offer can restore the roster, but only a distinct
     // offer establishes ordering again: a restarted head may count from one.
     bool proposalOrderInterrupted = false;

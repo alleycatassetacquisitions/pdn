@@ -2528,18 +2528,85 @@ TEST_F(ShootoutRosterBoundary, idleMemberAcknowledgesItsHeadWithoutAnAnnouncemen
     }));
     shootout->onAbortReceived(head.data(), 9);
     EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::IDLE);
+    shootout->onRingClosedReceived(head.data(), 8, {self, head});
+    EXPECT_FALSE(shootout->shouldEnterProposal());
+    shootout->onRingClosedReceived(head.data(), 10, {self, head});
+    EXPECT_TRUE(shootout->shouldEnterProposal());
 }
 
 TEST_F(ShootoutRosterBoundary, overflowWithdrawsAnUnmountedProposal) {
     const Mac head{6};
     joinRelayedRing(head.data());
-    shootout->onRingClosedReceived(head.data(), 8, {self, head});
+    const Mac otherMember{7};
+    shootout->onRingClosedReceived(head.data(), 8, {self, otherMember, head});
     ASSERT_TRUE(shootout->shouldEnterProposal());
+    shootout->onAbortReceived(otherMember.data(), 9);
+    EXPECT_TRUE(shootout->shouldEnterProposal());
+    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommandAck, _, _)).Times(3);
     shootout->onAbortReceived(head.data(), 7);
     EXPECT_TRUE(shootout->shouldEnterProposal());
     shootout->onAbortReceived(head.data(), 9);
     EXPECT_FALSE(shootout->shouldEnterProposal());
     EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::IDLE);
+    shootout->onAbortReceived(head.data(), 9);
+    for (uint8_t retired : {7, 8, 9}) {
+        shootout->onRingClosedReceived(head.data(), retired, {self, head});
+        EXPECT_FALSE(shootout->shouldEnterProposal());
+    }
+    shootout->onRingClosedReceived(head.data(), 10, {self, head});
+    EXPECT_TRUE(shootout->shouldEnterProposal());
+}
+
+TEST_F(ShootoutRosterBoundary, mountedProposalOrdersWrappedWithdrawals) {
+    const Mac head{6};
+    joinRelayedRing(head.data());
+    shootout->onRingClosedReceived(head.data(), 255, {self, head});
+    shootout->startProposal();
+    shootout->confirmLocal();
+    shootout->onAbortReceived(head.data(), 254);
+    EXPECT_EQ(shootout->getPhase(), ShootoutManager::Phase::PROPOSAL);
+    EXPECT_TRUE(shootout->hasConfirmed(self.data()));
+    shootout->onAbortReceived(head.data(), 1);
+    ASSERT_EQ(shootout->getPhase(), ShootoutManager::Phase::ABORTED);
+    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kShootoutCommandAck, _, _)).Times(1);
+    shootout->onAbortReceived(head.data(), 1);
+    shootout->resetToIdle();
+    shootout->onRingClosedReceived(head.data(), 255, {self, head});
+    EXPECT_FALSE(shootout->shouldEnterProposal());
+    shootout->onRingClosedReceived(head.data(), 2, {self, head});
+    EXPECT_TRUE(shootout->shouldEnterProposal());
+}
+
+TEST_F(ShootoutRosterBoundary, withdrawalUsesTheNonzeroSequenceRing) {
+    const Mac head{6};
+    joinRelayedRing(head.data());
+    shootout->onAbortReceived(head.data(), 200);
+    shootout->onRingClosedReceived(head.data(), 73, {self, head});  // 128 steps forward
+    EXPECT_FALSE(shootout->shouldEnterProposal());
+    shootout->onRingClosedReceived(head.data(), 72, {self, head});  // 127 steps forward
+    EXPECT_TRUE(shootout->shouldEnterProposal());
+}
+
+TEST_F(ShootoutRosterBoundary, withdrawalBelongsOnlyToItsPhysicalHead) {
+    const Mac oldHead{6}, newHead{7};
+    followRingHead(oldHead);
+    shootout->onAbortReceived(oldHead.data(), 9);
+    memberRdc.headMac = newHead;
+    shootout->onRingClosedReceived(newHead.data(), 8, {self, oldHead, newHead});
+    ASSERT_TRUE(shootout->shouldEnterProposal());
+    shootout->onAbortReceived(oldHead.data(), 10);
+    EXPECT_TRUE(shootout->shouldEnterProposal());
+}
+
+TEST_F(ShootoutRosterBoundary, withdrawalExpiresWhenItsRingOpens) {
+    const Mac head{6};
+    joinRelayedRing(head.data());
+    shootout->onAbortReceived(head.data(), 9);
+    loseTheRing();
+    shootout->sync();
+    joinRelayedRing(head.data());
+    shootout->onRingClosedReceived(head.data(), 8, {self, head});
+    EXPECT_TRUE(shootout->shouldEnterProposal());
 }
 
 class ShootoutRecovery : public ShootoutManagerTests {

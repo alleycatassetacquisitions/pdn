@@ -16,6 +16,13 @@
 namespace {
 constexpr size_t RESULT_BYTES = 3 + 2 * sizeof(int32_t);
 
+// The allocator skips zero, so 255 -> 1 is one step, not two.
+bool isNewerSequence(uint8_t candidate, uint8_t previous) {
+    constexpr int SEQUENCE_COUNT = UINT8_MAX;
+    const int advance = (candidate + SEQUENCE_COUNT - previous) % SEQUENCE_COUNT;
+    return advance > 0 && advance <= SEQUENCE_COUNT / 2;
+}
+
 void deriveShootoutMatchId(int matchIndex, char* out, size_t outSize) {
     // Deterministic ID so both players prime MatchManager with the same
     // value without a SEND_MATCH_ID handshake.
@@ -225,7 +232,6 @@ void ShootoutManager::resetToIdle() {
     LOG_W(TAG, "resetToIdle from phase=%d", static_cast<int>(phase));
     resetTournamentState();
     ringMembers.clear();
-    proposalOrderInterrupted = false;
     ringClosedRebroadcastTimer.invalidate();
 }
 
@@ -294,6 +300,7 @@ void ShootoutManager::onRingClosed() {
     if (members.size() < MIN_PARTICIPANTS || (proposalId && ringMembers == members)) return;
     ringMembers.swap(members);
     proposalId = nextSeqId();
+    proposalWithdrawn = false;
     proposalHead = ringMembers.back();
     proposalOrderInterrupted = false;
     confirmedSet.clear();
@@ -319,13 +326,19 @@ void ShootoutManager::onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
     const bool sameHead = !memcmp(fromMac, proposalHead.data(), 6);
     if (sameHead && id == proposalId) {
         if (!proposalOrderInterrupted || !ringMembers.empty()) return;
+        // An equal offer after a withdrawal is not a replay of an old offer.
+        if (proposalWithdrawn) proposalOrderInterrupted = false;
     } else {
-        const int distance = (id + 255 - proposalId) % 255;
-        if (sameHead && !proposalOrderInterrupted && !ringMembers.empty() && distance > 127) return;
+        // A completed tournament can consume much more than half the sequence
+        // space. Only a live offer or its withdrawal orders the next offer.
+        if (sameHead && !proposalOrderInterrupted && (!ringMembers.empty() || proposalWithdrawn) &&
+            !isNewerSequence(id, proposalId))
+            return;
         proposalOrderInterrupted = false;
     }
     memcpy(proposalHead.data(), fromMac, 6);
     proposalId = id;
+    proposalWithdrawn = false;
     confirmedSet.clear();
     ringMembers = members;
     LOG_W(TAG, "ring closed by %s members=%zu", MacToString(fromMac), members.size());
@@ -572,9 +585,12 @@ void ShootoutManager::sync() {
         abortTournament();
     }
 
-    if (phase == Phase::IDLE && !ringHead()) {
-        ringMembers.clear();
-        proposalOrderInterrupted = true;
+    if ((phase == Phase::IDLE || isTerminalPhase()) && proposalId) {
+        const uint8_t* head = ringHead();
+        if (!head || memcmp(head, proposalHead.data(), 6)) {
+            ringMembers.clear();
+            proposalOrderInterrupted = true;
+        }
     }
     if (phase == Phase::PROPOSAL && !ringMembers.empty() && ringHead()) {
         if (headsRing() && rdc->getRingRosterStatus() == RingRosterStatus::READY &&
@@ -845,23 +861,31 @@ void ShootoutManager::onAbortReceived(const uint8_t* fromMac, uint8_t seqId) {
     // The ack stays behind this filter because a unicast takes one of the radio's
     // 20 peer slots, evicting whatever sat there longest. Initial overflow has
     // no announced roster: the physical ring still identifies its head.
-    const uint8_t* head = phase == Phase::IDLE ? ringHead() : nullptr;
-    const bool fromIdleRingHead = head && fromMac && !memcmp(fromMac, head, 6);
-    if (!fromIdleRingHead && !isRingMember(fromMac)) return;
+    const bool awaitingBracket = phase == Phase::IDLE || phase == Phase::PROPOSAL;
+    // A mounted withdrawal clears the roster, but its head can still retry
+    // while the aborted screen is showing.
+    const uint8_t* head = awaitingBracket || phase == Phase::ABORTED ? ringHead() : nullptr;
+    const bool fromHead = head && fromMac && !memcmp(fromMac, head, 6);
+    if (!fromHead && !isRingMember(fromMac)) return;
     // Addressed to fromMac because any ring member may abort, not just the
     // coordinator.
     if (seqId != 0) sendShootoutAck(ShootoutCmd::ABORT, seqId, fromMac);
     // A member that missed the ending may still send ABORT after the winner appears.
     if (isTerminalPhase()) return;
-    if (phase == Phase::IDLE) {
-        // A head can withdraw its offer before this member mounts it, but
-        // retries of the previous ending may also overlap the next offer.
-        const int distance = (seqId + 255 - proposalId) % 255;
-        if (fromIdleRingHead && !memcmp(head, proposalHead.data(), 6) && seqId && distance > 0 &&
-            distance <= 127)
-            ringMembers.clear();
-        return;
+    if (fromHead && seqId) {
+        // ABORT shares the head's sequence stream with RING_CLOSED. Record
+        // the withdrawal even if the offer it superseded has not arrived.
+        if (!memcmp(head, proposalHead.data(), 6) &&
+            (!ringMembers.empty() || (proposalWithdrawn && !proposalOrderInterrupted)) &&
+            !isNewerSequence(seqId, proposalId))
+            return;
+        memcpy(proposalHead.data(), head, 6);
+        proposalId = seqId;
+        proposalWithdrawn = true;
+        proposalOrderInterrupted = false;
+        ringMembers.clear();
     }
+    if (phase == Phase::IDLE) return;
     resetToIdle();
     phase = Phase::ABORTED;
 }
