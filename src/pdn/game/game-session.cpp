@@ -156,29 +156,25 @@ void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* 
     if (dataLen != sizeof(ChainGameEventPayload)) return;
     if (!posseManager) return;
 
-    const ChainGameEventPayload* payload = reinterpret_cast<const ChainGameEventPayload*>(data);
-    // The frame is broadcast, so every chain in radio range hears it. The
-    // challenger it names is the only thing that says whether it is ours.
-    if (!posseManager->isEventFromOwnChallenger(payload->challengerMac)) return;
+    ChainGameEventPayload payload;
+    memcpy(&payload, data, sizeof(payload));
+    if (!posseManager->isEventFromOwnChallenger(fromMac, payload.challengerMac)) return;
 
-    // Ahead of the state dispatch and independent of it: a COUNTDOWN wipes the
-    // challenger's roll call whether or not this device is watching for it, and a
-    // confirm still held here would then re-register a press for a round the
-    // supporter has not answered.
-    posseManager->onChainGameEventReceived(payload->event_type);
+    // Advance the supporter's round and stop old retries even if the UI is not mounted.
+    if (!posseManager->onChainGameEventReceived(payload.event_type, payload.roundId)) return;
 
     // Out-of-state events dropped silently; challenger's retry machine bounds traffic cost.
     SupporterReady* supporterReady = getMountedSupporterReady();
     if (supporterReady != nullptr) {
-        supporterReady->onChainGameEventReceived(payload->event_type, fromMac);
+        supporterReady->onChainGameEventReceived(payload.event_type, fromMac);
     }
 
     // ACK regardless of whether we were in SupporterReady. Not ACKing after
     // leaving the state would let the challenger keep retrying a WIN/LOSS we
     // already received and can't act on. seqId=0 is the sentinel for
     // fire-and-forget events (COUNTDOWN/DRAW) and must not be ACKed.
-    if (payload->seqId != 0) {
-        posseManager->sendGameEventAck(fromMac, payload->seqId);
+    if (payload.seqId != 0) {
+        posseManager->sendGameEventAck(fromMac, payload.seqId);
     }
 }
 

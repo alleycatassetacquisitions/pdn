@@ -173,6 +173,20 @@ inline void rdcHelloRejectsSelfAndZeroSource(RDCHelloTests* suite) {
               RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
 }
 
+TEST_F(RDCHelloTests, cableBounceDoesNotOpenLinkOrHideNextHello) {
+    const SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK;
+    const std::vector<uint8_t> hello = helloFrame(0xE4);
+    deliverHello(outJack, {hello[0], hello[1]});
+    rdc.sync(&device);
+    ASSERT_EQ(rdc.getHelloLinkState(jack), RemoteDeviceCoordinator::HelloLinkState::IDLE);
+    ASSERT_EQ(rdc.getPeerMac(jack), nullptr);
+
+    fakeClock->advance(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
+    deliverHello(outJack, hello);
+    rdc.sync(&device);
+    EXPECT_EQ(rdc.getHelloLinkState(jack), RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
+}
+
 inline void rdcHelloWatchdogFiresAcrossClockRollover(RDCHelloTests* suite) {
     // Drive to CONNECTED so only sinceHello() (not contextTimeoutMs) can transition to IDLE.
     suite->fakeClock->setTime(std::numeric_limits<unsigned long>::max() - 10);
@@ -1097,7 +1111,7 @@ inline void rdcRingClosesBeforeInputContext(RDCHelloTests* suite) {
 
     suite->deliverHello(suite->inJack, chainHelloFrame(peer, suite->localMac));
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
-    EXPECT_FALSE(suite->rdc.ringRosterReady());
+    EXPECT_EQ(suite->rdc.getRingRosterStatus(), RingRosterStatus::INCOMPLETE);
     suite->rdc.onContextExchangeComplete(SerialIdentifier::INPUT_JACK);
     suite->rdc.sync(&suite->device);
     ASSERT_EQ(suite->rdc.getHelloLinkState(SerialIdentifier::INPUT_JACK),
@@ -1106,7 +1120,7 @@ inline void rdcRingClosesBeforeInputContext(RDCHelloTests* suite) {
 
     suite->deliverHello(suite->inJack,
                         chainHelloFrame(peer, suite->localMac, HELLO_FLAG_RING_CLOSED));
-    EXPECT_TRUE(suite->rdc.ringRosterReady());
+    EXPECT_EQ(suite->rdc.getRingRosterStatus(), RingRosterStatus::READY);
     suite->outJack.clearOutput();
     suite->rdc.emitHello();
     EXPECT_EQ(MacToUInt64(parseEmittedHello(suite->outJack.getOutput()).headMac), 0u);
@@ -1599,7 +1613,9 @@ inline void rdcRosterHoldsFullEventChain(RDCHelloTests* suite) {
     connectJack(suite, suite->inJack, SerialIdentifier::INPUT_JACK,
                 chainHelloFrame(expected.back().data(), suite->localMac, HELLO_FLAG_RING_CLOSED));
     ASSERT_EQ(suite->rdc.getChainRole(), ChainRole::RING);
-    EXPECT_FALSE(suite->rdc.ringRosterReady());
+    suite->deliverHello(suite->inJack, chainHelloFrame(expected.back().data(), suite->localMac,
+                                                       HELLO_FLAG_RING_CLOSED));
+    EXPECT_EQ(suite->rdc.getRingRosterStatus(), RingRosterStatus::OVERSIZED);
 }
 
 // Drop one address, then its acknowledgement. The next HELLO must fill the
@@ -1658,10 +1674,10 @@ inline void rdcRosterFollowsCableChanges(RDCHelloTests* suite) {
     const std::vector<Mac> changed{second, replacement, last};
     ASSERT_EQ(a.rdc.getChainMembers(), changed);
     run({{0, 1}, {1, 4}, {4, 3}, {3, 0}});
-    EXPECT_TRUE(a.rdc.ringRosterReady());
+    EXPECT_EQ(a.rdc.getRingRosterStatus(), RingRosterStatus::READY);
     EXPECT_EQ(a.rdc.getChainMembers(), changed);
     run({{0, 1}, {4, 3}});
-    EXPECT_FALSE(a.rdc.ringRosterReady());
+    EXPECT_EQ(a.rdc.getRingRosterStatus(), RingRosterStatus::INCOMPLETE);
     EXPECT_EQ(a.rdc.getChainMembers(), std::vector<Mac>({second}));
     EXPECT_EQ(e.rdc.getChainMembers(), std::vector<Mac>({last}));
     run({{0, 1}, {1, 4}, {4, 3}});
