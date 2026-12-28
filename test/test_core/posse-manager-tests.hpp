@@ -573,13 +573,28 @@ inline void posseChallengerChangeRequiresFreshCountdownAndPress(PosseManagerTest
     posse.resendConfirm();
     ASSERT_EQ(confirmTargets.size(), 1u);
 
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 31));
+    // The new challenger may be earlier in its sequence than the old one.
+    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 4));
     posse.resendConfirm();
     ASSERT_EQ(confirmTargets.size(), 1u);
     ASSERT_TRUE(posse.sendConfirm());
     ASSERT_EQ(confirmTargets.size(), 2u);
     EXPECT_EQ(memcmp(confirmTargets[0].data(), firstChallenger, 6), 0);
     EXPECT_EQ(memcmp(confirmTargets[1].data(), secondChallenger, 6), 0);
+}
+
+inline void posseRestartedChallengerCanIssueCountdown(PosseManagerTests* suite) {
+    suite->player.setIsHunter(true);
+    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
+    suite->connectOutputJack(true);
+    posse.onRoleAnnounceReceived(suite->opponentMac, suite->opponentMac);
+    const uint8_t countdown = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
+    constexpr uint64_t PREVIOUS = (uint64_t{9} << 32) | 12;
+    constexpr uint64_t RESTARTED = (uint64_t{2} << 32) | 1;
+    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, PREVIOUS));
+    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, RESTARTED));
+    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, PREVIOUS + 1));
+    EXPECT_TRUE(posse.onChainGameEventReceived(countdown, RESTARTED + 1));
 }
 
 // COUNTDOWN wipes the challenger's roll call, so the press that preceded it is
@@ -612,6 +627,8 @@ inline void posseCountdownVoidsStandingConfirm(PosseManagerTests* suite) {
     ASSERT_EQ(confirmsSent, 2);
 
     ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 31));
+    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, 17));
+    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, 23));  // Never received before.
     suite->fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
     posse.sync();
 

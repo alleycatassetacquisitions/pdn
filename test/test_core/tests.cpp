@@ -1938,6 +1938,10 @@ TEST_F(PosseManagerTests, challengerChangeRequiresFreshCountdownAndPress) {
     posseChallengerChangeRequiresFreshCountdownAndPress(this);
 }
 
+TEST_F(PosseManagerTests, restartedChallengerCanIssueCountdown) {
+    posseRestartedChallengerCanIssueCountdown(this);
+}
+
 TEST_F(PosseManagerTests, countdownVoidsStandingConfirm) {
     posseCountdownVoidsStandingConfirm(this);
 }
@@ -2103,6 +2107,45 @@ TEST_F(PosseMultiDeviceFixture, missedCountdownCannotCreditLastRoundsPress) {
     }
     EXPECT_EQ(challenger.getBoostMs(), 0u);
     ASSERT_TRUE(node(2).posse->sendConfirm());
+    deliverAllPackets();
+    EXPECT_EQ(challenger.getBoostMs(), 15u);
+}
+
+TEST_F(PosseMultiDeviceFixture, lateCountdownCannotReplaceCurrentPressOrRetry) {
+    spawnDevices(2);
+    setAllHunters();
+    connectLinearHunterChain();
+    deliverAllPackets();
+    PosseManager& challenger = *node(0).posse;
+    PosseManager& supporter = *node(1).posse;
+
+    challenger.sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
+    ASSERT_FALSE(pending.empty());
+    const PendingPacket unseen = pending.front();
+    ASSERT_EQ(unseen.type, PktType::kChainGameEvent);
+    pending.pop();
+    challenger.sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
+    ASSERT_FALSE(pending.empty());
+    const PendingPacket first = pending.front();
+    ASSERT_EQ(first.type, PktType::kChainGameEvent);
+    deliverAllPackets();
+    ASSERT_TRUE(supporter.sendConfirm());
+    deliverAllPackets();
+    ASSERT_EQ(challenger.getBoostMs(), 15u);
+
+    startPosseRound(0);
+    ASSERT_EQ(challenger.getBoostMs(), 0u);
+    dispatch(first);
+    dispatch(unseen);
+    ASSERT_TRUE(supporter.sendConfirm());
+    // Lose the first send. A replay while this press is standing must neither
+    // cancel its retry nor relabel it as a press in the older round.
+    ASSERT_FALSE(pending.empty());
+    ASSERT_EQ(pending.front().type, PktType::kChainConfirm);
+    pending.pop();
+    dispatch(first);
+    advanceClock(Resender::INITIAL_TIMEOUT_MS + 1);
+    supporter.sync();
     deliverAllPackets();
     EXPECT_EQ(challenger.getBoostMs(), 15u);
 }
