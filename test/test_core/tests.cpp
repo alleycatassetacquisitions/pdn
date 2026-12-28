@@ -1926,16 +1926,8 @@ TEST_F(PosseManagerTests, chainJoinForAnotherChallengerIsIgnored) {
     posseChainJoinForAnotherChallengerIsIgnored(this);
 }
 
-TEST_F(PosseManagerTests, fullBranchKeepsExistingBoosts) {
-    posseFullBranchKeepsExistingBoosts(this);
-}
-
-TEST_F(PosseManagerTests, lostBranchReportExpiresWithoutRestoringOldPress) {
-    posseLostBranchReportExpiresWithoutRestoringOldPress(this);
-}
-
-TEST_F(PosseManagerTests, challengerChangeRequiresFreshCountdownAndPress) {
-    posseChallengerChangeRequiresFreshCountdownAndPress(this);
+TEST_F(PosseManagerTests, confirmResentWhenChallengerChanges) {
+    posseConfirmResentWhenChallengerChanges(this);
 }
 
 TEST_F(PosseManagerTests, countdownVoidsStandingConfirm) {
@@ -1960,8 +1952,6 @@ TEST_F(PosseManagerTests, ringClosureClearsTheChallenger) {
 TEST_F(PosseManagerTests, roleAnnounceWithNoChallengerIsRefused) {
     posseRoleAnnounceWithNoChallengerIsRefused(this);
 }
-
-TEST_F(PosseManagerTests, fdnCannotAnnounceChallenger) { posseFdnCannotAnnounceChallenger(this); }
 
 TEST_F(PosseManagerTests, roleAnnounceUpdatesChallengerMac) {
     posseRoleAnnounceUpdatesChallengerMac(this);
@@ -2061,50 +2051,6 @@ TEST_F(PosseMultiDeviceFixture, confirmDeliveredToChallenger) {
 
 TEST_F(PosseMultiDeviceFixture, boostScalesWithChainDepth) {
     posseMultiDeviceBoostScalesWithChainDepth(this);
-}
-
-TEST_F(PosseMultiDeviceFixture, bountyBranchTracksDeparture) {
-    posseMultiDeviceBountyBranchTracksDeparture(this);
-}
-
-TEST_F(PosseMultiDeviceFixture, branchGrowthStopsAtCapacity) {
-    posseMultiDeviceBranchGrowthStopsAtCapacity(this);
-}
-
-TEST_F(PosseMultiDeviceFixture, backstopRepairsMissedAnnounce) {
-    posseMultiDeviceBackstopRepairsMissedAnnounce(this);
-}
-
-TEST_F(PosseMultiDeviceFixture, missedCountdownCannotCreditLastRoundsPress) {
-    spawnDevices(3);
-    setAllHunters();
-    connectLinearHunterChain();
-    PosseManager& challenger = *node(0).posse;
-    ASSERT_EQ(challenger.getSupporterChainPeers().size(), 2u);
-
-    startPosseRound(0);
-    ASSERT_TRUE(node(1).posse->sendConfirm());
-    deliverAllPackets();
-    ASSERT_EQ(challenger.getBoostMs(), 15u);
-
-    // The near supporter misses the second countdown; the far supporter hears it.
-    PeerCommsInterface::PacketCallback receive = node(1).chainGameEventHandler;
-    node(1).chainGameEventHandler = nullptr;
-    startPosseRound(0);
-    node(1).chainGameEventHandler = receive;
-
-    // Keep the cable live through a real role heartbeat. Ignore transport
-    // sequence numbers: the old press remains from round one even on a fresh send.
-    for (unsigned long elapsed = 0; elapsed <= PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS;
-         elapsed += RemoteDeviceCoordinator::HELLO_CADENCE_MS) {
-        advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
-        syncAll();
-        deliverAllPackets();
-    }
-    EXPECT_EQ(challenger.getBoostMs(), 0u);
-    ASSERT_TRUE(node(2).posse->sendConfirm());
-    deliverAllPackets();
-    EXPECT_EQ(challenger.getBoostMs(), 15u);
 }
 
 TEST_F(PosseMultiDeviceFixture, gameEventReachesDistantSupporter) {

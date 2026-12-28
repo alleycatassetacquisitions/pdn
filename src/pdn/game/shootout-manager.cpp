@@ -38,10 +38,7 @@ ShootoutManager::ShootoutManager(Player* player, WirelessManager* wirelessManage
     if (rdc == nullptr) return;
     // Subscribed here rather than by whoever builds this manager: see
     // PosseManager's constructor for the reasoning.
-    rdc->setOnRingClosed([this]() {
-        ringOverflowReported = false;
-        onRingClosed();
-    });
+    rdc->setOnRingClosed([this]() { onRingClosed(); });
     rdc->setOnMembershipChange([this]() {
         if (headsRing()) onRingClosed();
     });
@@ -261,9 +258,7 @@ void ShootoutManager::startProposal() {
     LOG_W(TAG, "startProposal");
     resetTournamentState();
     phase = Phase::PROPOSAL;
-    if (headsRing() &&
-        (ringMembers.empty() || rdc->getRingRosterStatus() != RingRosterStatus::READY))
-        onRingClosed();
+    if (ringMembers.empty() && headsRing()) onRingClosed();
 }
 
 void ShootoutManager::onRingClosed() {
@@ -271,27 +266,17 @@ void ShootoutManager::onRingClosed() {
         LOG_W(TAG, "onRingClosed ignored; phase=%d", static_cast<int>(phase));
         return;
     }
-    const RingRosterStatus status = rdc ? rdc->getRingRosterStatus() : RingRosterStatus::INCOMPLETE;
-    if (status == RingRosterStatus::INCOMPLETE) {
-        // Retire votes now, but keep the last announced recipients in case
-        // discovery ends in overflow rather than a replacement proposal.
-        proposalId = 0;
+    if (!rdc || !rdc->ringRosterReady()) {
+        ringMembers.clear();
         confirmedSet.clear();
         return;
     }
-    if (status == RingRosterStatus::OVERSIZED) {
-        if (phase == Phase::PROPOSAL) {
-            ringOverflowReported = true;
-            if (ringMembers.empty())
-                abortTo(rdc->getChainMembers());
-            else
-                abortTo(ringMembers);
-        }
+    std::vector<std::array<uint8_t, 6>> members = getRingMembers();
+    if (members.size() > MAX_BRACKET_SIZE) {
+        if (phase == Phase::PROPOSAL) abortTo(ringMembers.empty() ? members : ringMembers);
         return;
     }
-    ringOverflowReported = false;
-    std::vector<std::array<uint8_t, 6>> members = getRingMembers();
-    if (members.size() < MIN_PARTICIPANTS || (proposalId && ringMembers == members)) return;
+    if (members.size() < MIN_PARTICIPANTS || ringMembers == members) return;
     ringMembers.swap(members);
     proposalId = nextSeqId();
     proposalHead = ringMembers.back();
@@ -334,11 +319,7 @@ void ShootoutManager::onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
 bool ShootoutManager::shouldEnterProposal() const {
     // A member may enter only under the head that sent its active roster.
     if (phase != Phase::IDLE) return false;
-    if (headsRing()) {
-        const RingRosterStatus status = rdc->getRingRosterStatus();
-        return status == RingRosterStatus::READY ||
-               (status == RingRosterStatus::OVERSIZED && !ringOverflowReported);
-    }
+    if (headsRing()) return rdc->ringRosterReady();
     const uint8_t* head = ringHead();
     return head && !ringMembers.empty() && !memcmp(ringMembers.back().data(), head, 6);
 }
@@ -354,8 +335,7 @@ void ShootoutManager::sendRingClosed() {
 void ShootoutManager::confirmLocal() {
     // Gate on PROPOSAL: stale ShootoutProposal button callbacks can fire in
     // later phases and re-advance the bracket if not guarded.
-    if (phase != Phase::PROPOSAL ||
-        (headsRing() && rdc->getRingRosterStatus() != RingRosterStatus::READY)) {
+    if (phase != Phase::PROPOSAL || (headsRing() && !rdc->ringRosterReady())) {
         LOG_W(TAG, "confirmLocal ignored; phase=%d", static_cast<int>(phase));
         return;
     }
@@ -376,9 +356,7 @@ void ShootoutManager::confirmLocal() {
 
 void ShootoutManager::onConfirmReceived(const uint8_t* fromMac, uint8_t id, const char* name) {
     if (!id || id != proposalId || ringMembers.empty()) return;
-    if (phase != Phase::PROPOSAL ||
-        (headsRing() && rdc->getRingRosterStatus() != RingRosterStatus::READY))
-        return;
+    if (phase != Phase::PROPOSAL || (headsRing() && !rdc->ringRosterReady())) return;
     // Fast path: already-confirmed peers bypass the ring-membership scan (this
     // is the common case during 1Hz rebroadcasts — the gate only needs to
     // block first-time stray CONFIRMs from outside the ring).
@@ -484,7 +462,7 @@ void ShootoutManager::primeMatchManagerForMatch() {
 }
 
 void ShootoutManager::tryDrawBracket(const std::vector<std::array<uint8_t, 6>>& members) {
-    if (!rdc || rdc->getRingRosterStatus() != RingRosterStatus::READY) return;
+    if (!rdc || !rdc->ringRosterReady()) return;
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (!selfMac || members.size() < MIN_PARTICIPANTS) return;
     for (const auto& member : members)
@@ -577,8 +555,7 @@ void ShootoutManager::sync() {
         proposalOrderInterrupted = true;
     }
     if (phase == Phase::PROPOSAL && !ringMembers.empty() && ringHead()) {
-        if (headsRing() && rdc->getRingRosterStatus() == RingRosterStatus::READY &&
-            ringClosedRebroadcastTimer.expired()) {
+        if (headsRing() && rdc->ringRosterReady() && ringClosedRebroadcastTimer.expired()) {
             sendRingClosed();
         }
         const uint8_t* selfMac = wirelessManager->getMacAddress();
@@ -843,25 +820,16 @@ void ShootoutManager::onTournamentEndReceived(const uint8_t* fromMac,
 void ShootoutManager::onAbortReceived(const uint8_t* fromMac, uint8_t seqId) {
     // One broadcast reaches every device in radio range, other rings included.
     // The ack stays behind this filter because a unicast takes one of the radio's
-    // 20 peer slots, evicting whatever sat there longest. Initial overflow has
-    // no announced roster: the physical ring still identifies its head.
-    const uint8_t* head = phase == Phase::IDLE ? ringHead() : nullptr;
-    const bool fromIdleRingHead = head && fromMac && !memcmp(fromMac, head, 6);
-    if (!fromIdleRingHead && !isRingMember(fromMac)) return;
+    // 20 peer slots, evicting whatever sat there longest. A follower that already
+    // aborted fails it too, its rosters cleared, so the sender spends retries on a
+    // device that has stopped; a still-cabled head keeps answering, its roster
+    // coming live from the RDC.
+    if (!isRingMember(fromMac)) return;
     // Addressed to fromMac because any ring member may abort, not just the
     // coordinator.
     if (seqId != 0) sendShootoutAck(ShootoutCmd::ABORT, seqId, fromMac);
     // A member that missed the ending may still send ABORT after the winner appears.
-    if (isTerminalPhase()) return;
-    if (phase == Phase::IDLE) {
-        // A head can withdraw its offer before this member mounts it, but
-        // retries of the previous ending may also overlap the next offer.
-        const int distance = (seqId + 255 - proposalId) % 255;
-        if (fromIdleRingHead && !memcmp(head, proposalHead.data(), 6) && seqId && distance > 0 &&
-            distance <= 127)
-            ringMembers.clear();
-        return;
-    }
+    if (isTerminalPhase() || phase == Phase::IDLE) return;
     resetToIdle();
     phase = Phase::ABORTED;
 }
