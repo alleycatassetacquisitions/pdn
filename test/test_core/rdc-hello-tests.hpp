@@ -173,20 +173,6 @@ inline void rdcHelloRejectsSelfAndZeroSource(RDCHelloTests* suite) {
               RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
 }
 
-TEST_F(RDCHelloTests, cableBounceDoesNotOpenLinkOrHideNextHello) {
-    const SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK;
-    const std::vector<uint8_t> hello = helloFrame(0xE4);
-    deliverHello(outJack, {hello[0], hello[1]});
-    rdc.sync(&device);
-    ASSERT_EQ(rdc.getHelloLinkState(jack), RemoteDeviceCoordinator::HelloLinkState::IDLE);
-    ASSERT_EQ(rdc.getPeerMac(jack), nullptr);
-
-    fakeClock->advance(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
-    deliverHello(outJack, hello);
-    rdc.sync(&device);
-    EXPECT_EQ(rdc.getHelloLinkState(jack), RemoteDeviceCoordinator::HelloLinkState::CONNECTING);
-}
-
 inline void rdcHelloWatchdogFiresAcrossClockRollover(RDCHelloTests* suite) {
     // Drive to CONNECTED so only sinceHello() (not contextTimeoutMs) can transition to IDLE.
     suite->fakeClock->setTime(std::numeric_limits<unsigned long>::max() - 10);

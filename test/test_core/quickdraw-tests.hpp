@@ -8,7 +8,6 @@
 #include "game/match.hpp"
 #include "game/player.hpp"
 #include "device-mock.hpp"
-#include "shootout-proposal-radio.hpp"
 #include "id-generator.hpp"
 #include "game/game-session.hpp"
 #include "game/quickdraw-states.hpp"
@@ -56,7 +55,7 @@ inline std::array<uint8_t, 6> mountShootoutMatchWithBountySlot(
 
     device.fakeRemoteDeviceCoordinator.ringHeadMac = coordinator;
     shootout.setMatchManager(matchManager);
-    proposal_radio::deliver(shootout, *device.mockPeerComms, 1, {me, spectator, coordinator});
+    shootout.onRingClosedReceived(coordinator.data(), 1, {me, spectator, coordinator});
     shootout.startProposal();
     for (const std::array<uint8_t, 6>& m : {me, coordinator, spectator}) {
         shootout.onConfirmReceived(m.data(), 1);
