@@ -30,7 +30,7 @@ enum class ChainGameEventType : uint8_t {
 // broadcast frame, so the sender's MAC says nothing about which chain the event
 // belongs to; this field is what each supporter filters on.
 struct ChainGameEventPayload {
-    uint8_t event_type;
+    uint8_t eventType;
     uint8_t seqId;
     uint8_t challengerMac[6];
 } __attribute__((packed));
@@ -44,7 +44,9 @@ public:
 
     /** True when this device is the Challenger at the head of its Posse chain. */
     bool isChallenger() const;
+    /** True when the opponent jack leads to a same-role peer outside a ring. */
     bool isSupporter() const;
+    /** True when this hunter has a connected bounty on its opponent jack outside a ring. */
     bool canInitiateMatch() const;
     /**
      * This challenger's supporter chain at any depth: the direct supporter-jack
@@ -53,7 +55,9 @@ public:
      */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
+    /** Broadcasts a challenger event to the chain; only win and loss events are retried. */
     void sendGameEventToSupporters(ChainGameEventType eventType);
+    /** Records the local supporter press and sends it if the challenger is known. */
     void sendConfirm();
 
     /**
@@ -71,13 +75,10 @@ public:
      */
     void onChainGameEventReceived(uint8_t eventType);
 
-    // Supporter-side: ACK a received WIN/LOSS game event back to the
-    // challenger so it stops retransmitting. Called from GameSession's packet
-    // handler when the incoming payload has seqId != 0.
+    /** Acknowledges a numbered win or loss event to its challenger. */
     void sendGameEventAck(const uint8_t* toMac, uint8_t seqId);
 
-    // Challenger-side: called when a supporter's ACK arrives. Clears the
-    // matching pending game event so retransmission stops.
+    /** Stops retries for the supporter that acknowledged this game event. */
     void onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
     /**
@@ -95,10 +96,14 @@ public:
     void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChallengerMac);
     /** Records a supporter press from originatorMac; chain membership is filtered when read. */
     void onConfirmReceived(const uint8_t* originatorMac);
+    /** Updates challenger identity and supporter membership after a topology change. */
     void onChainStateChanged();
 
+    /** Returns the draw-time bonus in milliseconds earned by confirmed supporters. */
     unsigned long getBoostMs() const;
+    /** Counts distinct presses from supporters in this challenger's current chain. */
     size_t getConfirmedSupporterCount() const;
+    /** Clears the challenger's roll call without changing chain membership. */
     void clearSupporterConfirms();
 
     /** Returns the MAC of the Challenger this device follows, or nullptr if none. */
@@ -109,6 +114,7 @@ public:
     /** Sends the cached Challenger MAC to the connected supporter-jack peer. */
     void broadcastRoleAndChallenger();
 
+    /** Processes ring changes, pending retries and periodic role announcements. */
     void sync();
 
     static constexpr unsigned long BOOST_PER_SUPPORTER_MS = 15;
@@ -116,7 +122,8 @@ public:
     static constexpr unsigned long getMaxBoostMs() {
         return MAX_CHAIN_SUPPORTERS * BOOST_PER_SUPPORTER_MS;
     }
-    /** Must exceed the retry span so the backstop does not supersede a live entry and reset its retry window. */
+    /** Must exceed the retry span so the backstop does not supersede a live entry and reset its
+     * retry window. */
     static constexpr unsigned long ROLE_ANNOUNCE_BACKSTOP_MS = Resender::STALE_AFTER_MS;
 
     struct RetryStats {
@@ -126,11 +133,11 @@ public:
         uint32_t ackLatencyMsSum = 0;
         uint32_t ackCount = 0;
     };
-    /** Cumulative resender counts plus delivery latency sampled on kRoleAnnounce (to SEND_SUCCESS) and kChainGameEvent (to Ack). */
+    /** Cumulative resender counts plus delivery latency sampled on kRoleAnnounce (to SEND_SUCCESS)
+     * and kChainGameEvent (to Ack). */
     RetryStats getRetryStats() const {
         const Resender::Stats& carried = resender.getStats();
-        return {carried.sends, carried.retries, carried.abandons,
-                ackLatencyMsSum, ackCount};
+        return {carried.sends, carried.retries, carried.abandons, ackLatencyMsSum, ackCount};
     }
 
 private:
@@ -160,8 +167,8 @@ private:
     // refuse newest: refusing would let anything on the channel — the packet
     // handler cannot prove a sender is a member — wedge the slots shut and
     // silence every real supporter for the round.
-    static void recordMac(MacSlots& slots, std::atomic<size_t>& count,
-                          size_t& writeIndex, const uint8_t* mac);
+    static void recordMac(MacSlots& slots, std::atomic<size_t>& count, size_t& writeIndex,
+                          const uint8_t* mac);
     static bool containsMac(const MacSlots& slots, size_t count, const uint8_t* mac);
 
     size_t lastSupporterChainCount = 0;

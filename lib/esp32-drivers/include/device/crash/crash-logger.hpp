@@ -72,19 +72,18 @@ public:
         // drops the driver's queue — so marking records as they are queued would
         // retire ones that never reached the air.
         espNowDriver->setSendStatusHandler(
-            PktType::kCrashLog,
-            [](const uint8_t*, const uint8_t* data, const size_t length,
-               bool success, void* ctx) {
-                if (!success || ctx == nullptr || length != sizeof(CrashPacket)) return;
-                CrashPacket reported{};
-                memcpy(&reported, data, sizeof(reported));
-                CrashLogger* self = static_cast<CrashLogger*>(ctx);
-                // sentSeq is a high-water mark, so only ever move it forward.
-                if (reported.crashNumber > self->readSentSeq()) {
-                    self->writeSentSeq(reported.crashNumber);
-                }
-            },
-            this);
+        PktType::kCrashLog,
+        [](const uint8_t*, const uint8_t* data, const size_t length, bool success, void* ctx) {
+            if (!success || ctx == nullptr || length != sizeof(CrashPacket)) return;
+            CrashPacket reported{};
+            memcpy(&reported, data, sizeof(reported));
+            CrashLogger* self = static_cast<CrashLogger*>(ctx);
+            // sentSeq is a high-water mark, so only ever move it forward.
+            if (reported.crashNumber > self->readSentSeq()) {
+                self->writeSentSeq(reported.crashNumber);
+            }
+        },
+        this);
     }
 
     /** Call first in setup(): returns the uptime the last boot noted, and clears it. */

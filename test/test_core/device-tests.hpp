@@ -73,18 +73,14 @@ public:
     void populateStateMap() override {
         ForkingState* fork = new ForkingState(0);
         ForkingState* local = new ForkingState(1);
-        fork->addAppTransition([fork]() { return fork->takeAppEdge; },
-                               targetAppId, entryStateId);
-        fork->addTransition(new StateTransition(
-            [fork]() { return fork->takeLocalEdge; }, local));
+        fork->addAppTransition([fork]() { return fork->takeAppEdge; }, targetAppId, entryStateId);
+        fork->addTransition(new StateTransition([fork]() { return fork->takeLocalEdge; }, local));
         stateMap.push_back(fork);
         stateMap.push_back(local);
     }
 
     /** The boot state, so a test can raise its edge conditions. */
-    ForkingState* forkState() {
-        return static_cast<ForkingState*>(getStateMap()[0]);
-    }
+    ForkingState* forkState() { return static_cast<ForkingState*>(getStateMap()[0]); }
 
 private:
     StateId targetAppId;
@@ -145,6 +141,7 @@ public:
         appThree = new MockStateMachine(APP_THREE.id);
     }
 
+    /** Destroys the mock apps before releasing their device. */
     void TearDown() override {
         delete appOne;
         delete appTwo;

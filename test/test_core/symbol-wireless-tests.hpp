@@ -18,25 +18,24 @@ public:
 
         ON_CALL(peerComms, getPeerCommsState())
         .WillByDefault(testing::Return(PeerCommsState::ENABLED));
-        ON_CALL(peerComms, sendData(testing::_, PktType::kSymbolMatchCommand,
-                                    testing::_, testing::_))
-            .WillByDefault(testing::Invoke(
-                [this](const uint8_t* dst, PktType, const uint8_t* data, const size_t len) {
-                    if (len == sizeof(SymbolMatchPacket)) {
-                        SymbolMatchPacket packet{};
-                        memcpy(&packet, data, sizeof(packet));
-                        sent.push_back(packet);
-                        memcpy(lastDestination, dst, 6);
-                    }
-                    return 1;
-                }));
-        ON_CALL(peerComms, setPacketHandler(PktType::kSymbolMatchCommand,
-                                            testing::_, testing::_))
-            .WillByDefault(testing::Invoke(
-                [this](PktType, PeerCommsInterface::PacketCallback callback, void* ctx) {
-                    receiveHandler = callback;
-                    receiveContext = ctx;
-                }));
+        ON_CALL(peerComms,
+                sendData(testing::_, PktType::kSymbolMatchCommand, testing::_, testing::_))
+        .WillByDefault(
+        testing::Invoke([this](const uint8_t* dst, PktType, const uint8_t* data, const size_t len) {
+            if (len == sizeof(SymbolMatchPacket)) {
+                SymbolMatchPacket packet{};
+                memcpy(&packet, data, sizeof(packet));
+                sent.push_back(packet);
+                memcpy(lastDestination, dst, 6);
+            }
+            return 1;
+        }));
+        ON_CALL(peerComms, setPacketHandler(PktType::kSymbolMatchCommand, testing::_, testing::_))
+        .WillByDefault(
+        testing::Invoke([this](PktType, PeerCommsInterface::PacketCallback callback, void* ctx) {
+            receiveHandler = callback;
+            receiveContext = ctx;
+        }));
 
         wirelessManager = new WirelessManager(&peerComms, &httpClient);
         manager = new SymbolWirelessManager(wirelessManager, &rdc);
@@ -53,8 +52,8 @@ public:
     /** Plays one frame back at the manager as the radio would. */
     void deliver(const uint8_t* fromMac, const SymbolMatchPacket& packet) {
         ASSERT_NE(receiveHandler, nullptr);
-        receiveHandler(fromMac, reinterpret_cast<const uint8_t*>(&packet),
-                       sizeof(packet), receiveContext);
+        receiveHandler(fromMac, reinterpret_cast<const uint8_t*>(&packet), sizeof(packet),
+                       receiveContext);
     }
 
     testing::NiceMock<MockPeerComms> peerComms;
@@ -74,8 +73,7 @@ TEST_F(SymbolWirelessTests, sendPacketReachesRadioAsSymbolFrame) {
     const uint8_t peer[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     manager->setMacPeer(peer);
 
-    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_B,
-                        SerialIdentifier::OUTPUT_JACK);
+    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_B, SerialIdentifier::OUTPUT_JACK);
 
     ASSERT_EQ(sent.size(), 1u);
     EXPECT_EQ(sent[0].command, SMCommand::SEND_SYMBOL);
@@ -91,11 +89,11 @@ TEST_F(SymbolWirelessTests, receivedFrameDispatchesToItsJackCallback) {
     int calls = 0;
     SymbolId seen = SymbolId::SYMBOL_A;
     manager->setPacketReceivedCallback(
-        [&](const SymbolMatchCommand& command) {
-            ++calls;
-            seen = command.symbolId;
-        },
-        SerialIdentifier::OUTPUT_JACK);
+    [&](const SymbolMatchCommand& command) {
+        ++calls;
+        seen = command.symbolId;
+    },
+    SerialIdentifier::OUTPUT_JACK);
 
     SymbolMatchPacket packet{};
     packet.seqId = 7;
@@ -113,9 +111,8 @@ TEST_F(SymbolWirelessTests, frameFromAPeerOnNoJackIsDropped) {
     rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, peer);
 
     int calls = 0;
-    manager->setPacketReceivedCallback(
-        [&](const SymbolMatchCommand&) { ++calls; },
-        SerialIdentifier::OUTPUT_JACK);
+    manager->setPacketReceivedCallback([&](const SymbolMatchCommand&) { ++calls; },
+                                       SerialIdentifier::OUTPUT_JACK);
 
     SymbolMatchPacket packet{};
     packet.seqId = 3;
@@ -131,9 +128,8 @@ TEST_F(SymbolWirelessTests, retransmitOfTheSameFrameDispatchesOnce) {
     rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, peer);
 
     int calls = 0;
-    manager->setPacketReceivedCallback(
-        [&](const SymbolMatchCommand&) { ++calls; },
-        SerialIdentifier::OUTPUT_JACK);
+    manager->setPacketReceivedCallback([&](const SymbolMatchCommand&) { ++calls; },
+                                       SerialIdentifier::OUTPUT_JACK);
 
     SymbolMatchPacket packet{};
     packet.seqId = 12;
@@ -150,8 +146,7 @@ TEST_F(SymbolWirelessTests, aNewerCommandSupersedesAnOlderOnesRetries) {
     rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, peer);
     manager->setMacPeer(peer);
 
-    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_A,
-                        SerialIdentifier::OUTPUT_JACK);
+    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_A, SerialIdentifier::OUTPUT_JACK);
     ASSERT_EQ(sent.size(), 1u);
 
     fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
@@ -168,7 +163,7 @@ TEST_F(SymbolWirelessTests, aNewerCommandSupersedesAnOlderOnesRetries) {
     ASSERT_GT(sent.size(), afterRefresh) << "the refresh itself never retransmitted";
     for (size_t i = afterRefresh; i < sent.size(); ++i) {
         EXPECT_NE(sent[i].command, SMCommand::SEND_SYMBOL)
-            << "a superseded SEND_SYMBOL retransmitted after SYMBOLS_REFRESHED";
+        << "a superseded SEND_SYMBOL retransmitted after SYMBOLS_REFRESHED";
     }
 }
 
@@ -177,8 +172,7 @@ TEST_F(SymbolWirelessTests, clearingCallbacksCancelsPendingRetries) {
     rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, peer);
     manager->setMacPeer(peer);
 
-    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_A,
-                        SerialIdentifier::OUTPUT_JACK);
+    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_A, SerialIdentifier::OUTPUT_JACK);
     ASSERT_EQ(sent.size(), 1u);
 
     manager->clearCallback();
@@ -197,8 +191,7 @@ TEST_F(SymbolWirelessTests, inboundRefreshCancelsOnlyWhenCallbackRegisteredForTh
     manager->setPacketReceivedCallback([](const SymbolMatchCommand&) {},
                                        SerialIdentifier::OUTPUT_JACK);
 
-    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_A,
-                        SerialIdentifier::OUTPUT_JACK);
+    manager->sendPacket(SMCommand::SEND_SYMBOL, SymbolId::SYMBOL_A, SerialIdentifier::OUTPUT_JACK);
     ASSERT_EQ(sent.size(), 1u);
 
     SymbolMatchPacket refresh{};

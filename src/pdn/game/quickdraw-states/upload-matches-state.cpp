@@ -8,10 +8,10 @@
 static const char* TAG = "UploadMatchesState";
 
 UploadMatchesState::UploadMatchesState(const GameContext& ctx)
-    : TypedState<PDN>(UPLOAD_MATCHES) {
-    this->player = ctx.player;
-    this->wirelessManager = ctx.wirelessManager;
-    this->matchManager = ctx.matchManager;
+    : TypedState<PDN>(UPLOAD_MATCHES)
+    , player(ctx.player)
+    , wirelessManager(ctx.wirelessManager)
+    , matchManager(ctx.matchManager) {
     LOG_I(TAG, "UploadMatchesState initialized");
 }
 

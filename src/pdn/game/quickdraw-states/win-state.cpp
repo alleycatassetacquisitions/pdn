@@ -10,8 +10,7 @@ Win::Win(const GameContext& ctx)
     : TypedState<PDN>(WIN)
     , player(ctx.player)
     , posseManager(ctx.posseManager)
-    , matchManager(ctx.matchManager) {
-}
+    , matchManager(ctx.matchManager) {}
 
 Win::~Win() {
     player = nullptr;

@@ -57,6 +57,7 @@ public:
     /** Overrides the ring member roster for tests (empty clears). */
     void setRingMembersForTest(const std::vector<std::array<uint8_t, 6>>& members);
 
+    /** Announces a new numbered proposal when the ring head has a changed, eligible roster. */
     void onRingClosed();
     /** Adopt a numbered roster from the current ring head. */
     void onRingClosedReceived(const uint8_t* fromMac, uint8_t id,
@@ -107,6 +108,7 @@ public:
      */
     std::pair<std::array<uint8_t, 6>, std::array<uint8_t, 6>> getCurrentMatchPair() const;
 
+    /** Adopts the ring head's bracket if it includes this device; acknowledges repeats. */
     void onBracketReceived(const uint8_t* fromMac,
                            const std::vector<std::array<uint8_t, 6>>& offeredBracket,
                            uint8_t seqId);
@@ -150,8 +152,7 @@ public:
      * Inbound TOURNAMENT_END, admitted on `fromMac` for the same reason as
      * onMatchStartReceived.
      */
-    void onTournamentEndReceived(const uint8_t* fromMac, const uint8_t* winner,
-                                 uint8_t seqId);
+    void onTournamentEndReceived(const uint8_t* fromMac, const uint8_t* winner, uint8_t seqId);
     /** seqId of the TOURNAMENT_END this device most recently sent. */
     uint8_t getLastTournamentEndSeqId() const { return lastTournamentEndSeqId; }
     /**
@@ -218,26 +219,23 @@ private:
     void resetTournamentState();
 
     uint8_t nextSeqId();
-    static bool containsMac(const std::vector<std::array<uint8_t, 6>>& set,
-                            const uint8_t* mac);
+    static bool containsMac(const std::vector<std::array<uint8_t, 6>>& set, const uint8_t* mac);
     /** True when `mac` is the coordinator this device is following. */
     bool isFromCoordinator(const uint8_t* mac) const;
-    bool isTerminalPhase() const {
-        return phase == Phase::ENDED || phase == Phase::ABORTED;
-    }
+    bool isTerminalPhase() const { return phase == Phase::ENDED || phase == Phase::ABORTED; }
     // Any of the three, because which set knows the ring depends on the phase:
     // the bracket after reveal, the confirmed set during the proposal, the
     // physical ring before either exists. A follower's bracket is not a subset
     // of its confirmed set, so none of the three subsumes the others.
     bool isRingMember(const uint8_t* mac) const;
     void broadcastCommand(const uint8_t* packet, size_t len);
-    void broadcastToRing(const std::vector<std::array<uint8_t, 6>>& peers,
-                         const uint8_t* packet, size_t len);
+    void broadcastToRing(const std::vector<std::array<uint8_t, 6>>& peers, const uint8_t* packet,
+                         size_t len);
     /** The peers a ring fan-out is addressed to: `peers` without this device. */
-    std::vector<std::array<uint8_t, 6>> peersExcludingSelf(
-        const std::vector<std::array<uint8_t, 6>>& peers) const;
-    void sendReliablyToPeers(const std::vector<std::array<uint8_t, 6>>& peers,
-                             uint8_t seqId, const uint8_t* packet, size_t len);
+    std::vector<std::array<uint8_t, 6>>
+    peersExcludingSelf(const std::vector<std::array<uint8_t, 6>>& peers) const;
+    void sendReliablyToPeers(const std::vector<std::array<uint8_t, 6>>& peers, uint8_t seqId,
+                             const uint8_t* packet, size_t len);
     std::vector<std::array<uint8_t, 6>> testRingMembers;
     bool testRingMembersOverride = false;
     std::vector<std::array<uint8_t, 6>> confirmedSet;
@@ -280,15 +278,14 @@ private:
     // All five families ride one PktType, so the abandon callback reads which
     // one gave up off the frame's own command byte.
     Resender resender;
-    void onCommandAbandoned(uint8_t seqId, const uint8_t* targetMac,
-                            const uint8_t* packet, size_t len);
+    void onCommandAbandoned(uint8_t seqId, const uint8_t* targetMac, const uint8_t* packet,
+                            size_t len);
 
     void sendBracketToPeers();
     // [cmd, seqId, count, count * 6-byte MAC] — the frame BRACKET and
     // RING_CLOSED share.
-    std::vector<uint8_t> buildMacListPacket(
-        ShootoutCmd cmd, uint8_t seqId,
-        const std::vector<std::array<uint8_t, 6>>& macs) const;
+    std::vector<uint8_t> buildMacListPacket(ShootoutCmd cmd, uint8_t seqId,
+                                            const std::vector<std::array<uint8_t, 6>>& macs) const;
 
     // Author of the current bracket; all-zero while no bracket is held.
     std::array<uint8_t, 6> coordinatorMac{};

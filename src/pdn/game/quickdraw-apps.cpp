@@ -31,9 +31,8 @@ void HubApp::populateStateMap() {
 
     ShootoutManager* shootoutManager = context.shootoutManager;
 
-    awakenSequence->addTransition(
-        [awakenSequence]() { return awakenSequence->transitionToIdle(); },
-        idle);
+    awakenSequence->addTransition([awakenSequence]() { return awakenSequence->transitionToIdle(); },
+                                  idle);
 
     // Auto-trigger Shootout on ring closure — the coordinator's own RDC event,
     // every other member's RING_CLOSED. Priority over MatchCountdown/
@@ -41,30 +40,24 @@ void HubApp::populateStateMap() {
     // normal match initiation, and the ring intent (tournament) would be silently
     // demoted to a 1v1 match.
     idle->addAppTransition(
-        [shootoutManager]() { return shootoutManager && shootoutManager->shouldEnterProposal(); },
-        StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_PROPOSAL));
+    [shootoutManager]() { return shootoutManager && shootoutManager->shouldEnterProposal(); },
+    StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_PROPOSAL));
 
     idle->addAppTransition([idle]() { return idle->transitionToMatchCountdown(); },
                            StateId(MATCH_APP_ID), StateId(MATCH_COUNTDOWN));
 
-    idle->addTransition(
-        [idle]() { return idle->transitionToSupporterReady(); },
-        supporterReady);
+    idle->addTransition([idle]() { return idle->transitionToSupporterReady(); }, supporterReady);
 
-    idle->addAppTransition(tournamentAbortedCondition(shootoutManager),
-                           StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_ABORTED));
+    idle->addAppTransition(tournamentAbortedCondition(shootoutManager), StateId(SHOOTOUT_APP_ID),
+                           StateId(SHOOTOUT_ABORTED));
 
-    idle->addAppTransition(
-        [idle]() { return idle->transitionToSymbol(); },
-        StateId(SYMBOL_APP_ID), StateId(SYMBOL));
+    idle->addAppTransition([idle]() { return idle->transitionToSymbol(); }, StateId(SYMBOL_APP_ID),
+                           StateId(SYMBOL));
 
-    supporterReady->addTransition(
-        [supporterReady]() { return supporterReady->transitionToIdle(); },
-        idle);
+    supporterReady->addTransition([supporterReady]() { return supporterReady->transitionToIdle(); },
+                                  idle);
 
-    sleep->addTransition(
-        [sleep]() { return sleep->transitionToAwakenSequence(); },
-        awakenSequence);
+    sleep->addTransition([sleep]() { return sleep->transitionToAwakenSequence(); }, awakenSequence);
 
     // First registered is the state a mount with no named entry enters at.
     stateMap.push_back(awakenSequence);
@@ -153,17 +146,13 @@ void MatchApp::populateStateMap() {
     [matchResult]() { return matchResult->transitionToShootoutSpectator(); },
     StateId(SHOOTOUT_APP_ID), StateId(SHOOTOUT_SPECTATOR));
 
-    win->addTransition(
-        [win]() { return win->resetGame(); },
-        uploadMatches);
+    win->addTransition([win]() { return win->resetGame(); }, uploadMatches);
 
-    lose->addTransition(
-        [lose]() { return lose->resetGame(); },
-        uploadMatches);
+    lose->addTransition([lose]() { return lose->resetGame(); }, uploadMatches);
 
     uploadMatches->addAppTransition(
-        [uploadMatches]() { return uploadMatches->transitionToSleep(); },
-        StateId(HUB_APP_ID), StateId(SLEEP));
+    [uploadMatches]() { return uploadMatches->transitionToSleep(); }, StateId(HUB_APP_ID),
+    StateId(SLEEP));
 
     stateMap.push_back(matchCountdown);
     stateMap.push_back(matchState);
@@ -189,9 +178,8 @@ void ShootoutApp::populateStateMap() {
 
     std::function<bool()> phaseIsAborted = tournamentAbortedCondition(context.shootoutManager);
 
-    proposal->addTransition(
-        [proposal]() { return proposal->transitionToBracketReveal(); },
-        bracketReveal);
+    proposal->addTransition([proposal]() { return proposal->transitionToBracketReveal(); },
+                            bracketReveal);
     proposal->addTransition(phaseIsAborted, aborted);
 
     ShootoutManager* manager = context.shootoutManager;
@@ -226,12 +214,11 @@ void ShootoutApp::populateStateMap() {
     // same loop tick as unplug, triggering a phantom Proposal with no peers
     // left to confirm.
     finalStandings->addAppTransition(
-        [finalStandings]() { return finalStandings->transitionToSleep(); },
-        StateId(HUB_APP_ID), StateId(SLEEP));
+    [finalStandings]() { return finalStandings->transitionToSleep(); }, StateId(HUB_APP_ID),
+    StateId(SLEEP));
 
-    aborted->addAppTransition(
-        [aborted]() { return aborted->transitionToIdle(); },
-        StateId(HUB_APP_ID), StateId(IDLE));
+    aborted->addAppTransition([aborted]() { return aborted->transitionToIdle(); },
+                              StateId(HUB_APP_ID), StateId(IDLE));
 
     stateMap.push_back(proposal);
     stateMap.push_back(bracketReveal);
@@ -249,21 +236,17 @@ void SymbolApp::populateStateMap() {
     SymbolState* symbol = new SymbolState(context);
     SymbolMatched* symbolMatched = new SymbolMatched(context);
 
-    symbol->addAppTransition(
-        [symbol]() { return symbol->transitionToIdle(); },
-        StateId(HUB_APP_ID), StateId(IDLE));
+    symbol->addAppTransition([symbol]() { return symbol->transitionToIdle(); }, StateId(HUB_APP_ID),
+                             StateId(IDLE));
 
-    symbol->addTransition(
-        [symbol]() { return symbol->transitionToSymbolMatched(); },
-        symbolMatched);
+    symbol->addTransition([symbol]() { return symbol->transitionToSymbolMatched(); },
+                          symbolMatched);
 
-    symbolMatched->addTransition(
-        [symbolMatched]() { return symbolMatched->transitionToSymbol(); },
-        symbol);
+    symbolMatched->addTransition([symbolMatched]() { return symbolMatched->transitionToSymbol(); },
+                                 symbol);
 
-    symbolMatched->addAppTransition(
-        [symbolMatched]() { return symbolMatched->transitionToIdle(); },
-        StateId(HUB_APP_ID), StateId(IDLE));
+    symbolMatched->addAppTransition([symbolMatched]() { return symbolMatched->transitionToIdle(); },
+                                    StateId(HUB_APP_ID), StateId(IDLE));
 
     stateMap.push_back(symbol);
     stateMap.push_back(symbolMatched);

@@ -17,7 +17,7 @@ enum class PktType : uint8_t {
     kShootoutCommandAck = 12,
     kSymbolMatchCommand = 13,
     kFdnConnect = 14,
-    kPdnConnectionContext = 15,
+    PDN_CONNECTION_CONTEXT = 15,
     // NOLINTNEXTLINE(readability-identifier-naming)
     kFirmwareUpdate = 16,
     // IDs 17–19 are reserved for retired roster messages.
@@ -99,8 +99,7 @@ struct ChainJoinPayload {
     uint8_t seqId;
 } __attribute__((packed));
 
-struct RoleAnnouncePayload
-{
+struct RoleAnnouncePayload {
     uint8_t challengerMac[6];
     uint8_t seqId;
 } __attribute__((packed));

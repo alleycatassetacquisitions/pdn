@@ -21,12 +21,12 @@
 // them — private flags on the state that owns the edge, set by the machine's event
 // inputs and read by the transition predicates.
 
-enum HelloLinkStateId {
-    HELLO_LINK_MACHINE = 89,
-    HELLO_LINK_IDLE = 90,
-    HELLO_LINK_CONNECTING = 91,
-    HELLO_LINK_CONNECTED = 92,
-};
+namespace HelloLinkStateId {
+constexpr int HELLO_LINK_MACHINE = 89;
+constexpr int HELLO_LINK_IDLE = 90;
+constexpr int HELLO_LINK_CONNECTING = 91;
+constexpr int HELLO_LINK_CONNECTED = 92;
+}  // namespace HelloLinkStateId
 
 struct HelloLinkContext {
     SerialIdentifier jack{};
@@ -54,7 +54,7 @@ class HelloIdleState : public TypedState<Device> {
 public:
     /** Binds the shared per-jack context; the machine owns the state. */
     explicit HelloIdleState(HelloLinkContext* context)
-        : TypedState<Device>(HELLO_LINK_IDLE)
+        : TypedState<Device>(HelloLinkStateId::HELLO_LINK_IDLE)
         , context(context) {}
 
     /**
@@ -88,7 +88,8 @@ public:
         armedType = type;
         transitionToConnectingState = true;
     }
-    bool transitionToConnecting() { return transitionToConnectingState; }
+    /** Returns whether a HELLO has armed a peer for the next connection attempt. */
+    bool transitionToConnecting() const { return transitionToConnectingState; }
 
 private:
     HelloLinkContext* context = nullptr;
@@ -99,9 +100,12 @@ private:
 
 class HelloConnectingState : public TypedState<Device> {
 public:
+    /** Binds the context exchange to the shared state of one jack. */
     explicit HelloConnectingState(HelloLinkContext* context)
-        : TypedState<Device>(HELLO_LINK_CONNECTING), context(context) {}
+        : TypedState<Device>(HelloLinkStateId::HELLO_LINK_CONNECTING)
+        , context(context) {}
 
+    /** Starts the exchange timeout and requests context from the peer. */
     void onStateMounted(Device*) override {
         connectingSinceMs = context->nowMs();
         transitionToConnectedState = false;
@@ -111,11 +115,12 @@ public:
         if (context->onContextRequest) context->onContextRequest(context->jack);
     }
 
+    /** Marks the peer context as ready for the next transition. */
     void markContextComplete() { transitionToConnectedState = true; }
-    bool transitionToConnected() { return transitionToConnectedState; }
+    /** Returns whether the peer context exchange has completed. */
+    bool transitionToConnected() const { return transitionToConnectedState; }
 
-    // No HELLO within the silent-link window, or a context exchange that never
-    // completes, drops the link back to Idle.
+    /** Returns whether HELLO silence or an overdue context exchange requires teardown. */
     bool transitionToIdle() {
         return context->sinceHello() > context->silentLinkMs ||
                context->nowMs() - connectingSinceMs > context->contextTimeoutMs;
@@ -129,19 +134,22 @@ private:
 
 class HelloConnectedState : public TypedState<Device> {
 public:
+    /** Binds the established link to the shared state of one jack. */
     explicit HelloConnectedState(HelloLinkContext* context)
-        : TypedState<Device>(HELLO_LINK_CONNECTED), context(context) {}
+        : TypedState<Device>(HelloLinkStateId::HELLO_LINK_CONNECTED)
+        , context(context) {}
 
+    /** Notifies the jack observer that the link is up. */
     void onStateMounted(Device*) override {
         if (context->onJackChange) context->onJackChange(context->jack, true);
     }
 
-    // Leaving Connected means the link died: fire the disconnect. Teardown itself
-    // (onLinkDown) lives in HelloIdleState — every link-death path enters Idle.
+    /** Notifies the jack observer of disconnection before Idle performs link cleanup. */
     void onStateDismounted(Device*) override {
         if (context->onJackChange) context->onJackChange(context->jack, false);
     }
 
+    /** Returns whether the peer has been silent longer than the link watchdog allows. */
     bool transitionToIdle() { return context->sinceHello() > context->silentLinkMs; }
 
 private:
@@ -150,36 +158,39 @@ private:
 
 class HelloLinkMachine : public StateMachine {
 public:
+    /** Creates a link machine with its own jack context and callbacks. */
     explicit HelloLinkMachine(HelloLinkContext context)
-        : StateMachine(HELLO_LINK_MACHINE), context(std::move(context)) {}
+        : StateMachine(HelloLinkStateId::HELLO_LINK_MACHINE)
+        , context(std::move(context)) {}
 
+    /** Registers the three link states and their connection and timeout transitions. */
     void populateStateMap() override {
         auto* idle = new HelloIdleState(&context);
         auto* connecting = new HelloConnectingState(&context);
         auto* connected = new HelloConnectedState(&context);
 
-        idle->addTransition(new StateTransition(
-            [idle] { return idle->transitionToConnecting(); }, connecting));
+        idle->addTransition(
+        new StateTransition([idle] { return idle->transitionToConnecting(); }, connecting));
         connecting->addTransition(new StateTransition(
-            [connecting] { return connecting->transitionToConnected(); }, connected));
-        connecting->addTransition(new StateTransition(
-            [connecting] { return connecting->transitionToIdle(); }, idle));
-        connected->addTransition(new StateTransition(
-            [connected] { return connected->transitionToIdle(); }, idle));
+        [connecting] { return connecting->transitionToConnected(); }, connected));
+        connecting->addTransition(
+        new StateTransition([connecting] { return connecting->transitionToIdle(); }, idle));
+        connected->addTransition(
+        new StateTransition([connected] { return connected->transitionToIdle(); }, idle));
 
         stateMap.push_back(idle);  // index 0 = initial state
         stateMap.push_back(connecting);
         stateMap.push_back(connected);
     }
 
-    // A HELLO stamps liveness on every state; it only opens a new link while Idle.
-    // The self-echo / all-zero reject happens upstream in the RDC (it owns selfMac).
+    /** Refreshes peer liveness and starts a new exchange when the peer changes or the jack is idle.
+     */
     void onHelloReceived(const HelloPayload& hello) {
         // A live link hearing a different source MAC means the peer was swapped
         // before the silent-link watchdog fired. Tear down to Idle first — its
         // mount fires onLinkDown — so the old link's parser and chain state are
         // gone before this same HELLO opens the fresh link below.
-        if (currentState && currentState->getStateId() != HELLO_LINK_IDLE &&
+        if (currentState && currentState->getStateId() != HelloLinkStateId::HELLO_LINK_IDLE &&
             memcmp(context.peerMac.data(), hello.source, 6) != 0) {
             skipToState(nullptr, 0);
         }
@@ -187,22 +198,22 @@ public:
         // A live link past the guard above already tracks this source, so the peer
         // identity only ever changes here: Idle takes it and publishes it as it
         // dismounts into Connecting.
-        if (currentState && currentState->getStateId() == HELLO_LINK_IDLE) {
+        if (currentState && currentState->getStateId() == HelloLinkStateId::HELLO_LINK_IDLE) {
             static_cast<HelloIdleState*>(currentState)
             ->arm(hello.source, static_cast<DeviceType>(hello.deviceType));
         }
     }
 
-    // Driven when the context exchange completes; only meaningful while
-    // Connecting (mirrors the enum's state guard).
+    /** Marks the exchange complete only while this jack is connecting. */
     void onContextExchangeComplete() {
-        if (currentState && currentState->getStateId() == HELLO_LINK_CONNECTING) {
+        if (currentState && currentState->getStateId() == HelloLinkStateId::HELLO_LINK_CONNECTING) {
             static_cast<HelloConnectingState*>(currentState)->markContextComplete();
         }
     }
 
+    /** Returns the active state ID, or the Idle ID before the first mount. */
     int currentStateId() const {
-        return currentState ? currentState->getStateId() : HELLO_LINK_IDLE;
+        return currentState ? currentState->getStateId() : HelloLinkStateId::HELLO_LINK_IDLE;
     }
 
     /**
@@ -211,7 +222,8 @@ public:
      * reports Connecting there, so callers use this to spot the duplicate.
      */
     bool didMarkContextComplete() const {
-        return currentState && currentState->getStateId() == HELLO_LINK_CONNECTING &&
+        return currentState &&
+               currentState->getStateId() == HelloLinkStateId::HELLO_LINK_CONNECTING &&
                static_cast<HelloConnectingState*>(currentState)->transitionToConnected();
     }
 

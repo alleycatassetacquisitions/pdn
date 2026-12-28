@@ -218,20 +218,16 @@ public:
         instance.playerProvider->setRegistrationPin(instance.deviceId.c_str());
 
         instance.symbolWirelessManager = new SymbolWirelessManager(
-            instance.pdn->getWirelessManager(),
-            instance.pdn->getRemoteDeviceCoordinator());
+        instance.pdn->getWirelessManager(), instance.pdn->getRemoteDeviceCoordinator());
 
         // Create the shared managers and the apps that read them
-        instance.gameSession = new GameSession(
-            instance.player,
-            instance.pdn,
-            instance.symbolWirelessManager);
+        instance.gameSession =
+        new GameSession(instance.player, instance.pdn, instance.symbolWirelessManager);
 
         GameContext gameContext = instance.gameSession->getContext();
-        instance.playerFetchApp = new PlayerFetchApp(
-            instance.pdn->getWirelessManager(),
-            instance.pdn->getFirmwareUpdateManager(),
-            instance.playerProvider);
+        instance.playerFetchApp =
+        new PlayerFetchApp(instance.pdn->getWirelessManager(),
+                           instance.pdn->getFirmwareUpdateManager(), instance.playerProvider);
         instance.hubApp = new HubApp(gameContext);
         instance.matchApp = new MatchApp(gameContext);
         instance.shootoutApp = new ShootoutApp(gameContext);

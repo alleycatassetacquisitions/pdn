@@ -28,8 +28,7 @@ public:
     // stale state. KEEP_DISTINCT: the payload is one item of a stream (a bracket
     // slot, one of several command families sharing a PktType), so each send
     // keeps its own retry slot and a dropped one still retransmits.
-    enum class SendMode { SUPERSEDE_PER_TARGET,
-                          KEEP_DISTINCT };
+    enum class SendMode { SUPERSEDE_PER_TARGET, KEEP_DISTINCT };
 
     /**
      * First retransmit backoff; doubles each round for three retransmits within
@@ -55,9 +54,7 @@ public:
     static constexpr unsigned long STALE_AFTER_MS = RETRANSMIT_SPAN_MS + 500;
 
     /** Exponential backoff for the given round: 100, 200, 400 ... */
-    static constexpr unsigned long backoffMs(uint8_t round) {
-        return INITIAL_TIMEOUT_MS << round;
-    }
+    static constexpr unsigned long backoffMs(uint8_t round) { return INITIAL_TIMEOUT_MS << round; }
 
     /**
      * Fires once per recipient that is given up on. Invoked from sync() AFTER
@@ -67,9 +64,9 @@ public:
      * up on, so a caller multiplexing several command families onto one PktType
      * can read which one it was straight off the bytes.
      */
-    using AbandonCallback = std::function<void(PktType type, uint8_t seqId,
-                                               const uint8_t* targetMac,
-                                               const uint8_t* payload, size_t payloadLen)>;
+    using AbandonCallback =
+    std::function<void(PktType type, uint8_t seqId, const uint8_t* targetMac,
+                       const uint8_t* payload, size_t payloadLen)>;
 
     /** wirelessManager may be nullptr in unit tests; transmit() then no-ops. */
     explicit Resender(WirelessManager* wirelessManager)
@@ -78,9 +75,7 @@ public:
     ~Resender() = default;
 
     /** Registers the once-per-abandoned-recipient callback (see AbandonCallback). */
-    void setAbandonCallback(AbandonCallback cb) {
-        abandonCallback = std::move(cb);
-    }
+    void setAbandonCallback(AbandonCallback cb) { abandonCallback = std::move(cb); }
 
     /**
      * Cumulative counters for everything this Resender carries. Sends and
@@ -94,6 +89,7 @@ public:
         uint32_t retries = 0;
         uint32_t abandons = 0;
     };
+    /** Returns cumulative resend counters without resetting them. */
     const Stats& getStats() const { return stats; }
 
     /**
@@ -101,9 +97,8 @@ public:
      * the only recipient expected to answer. payload bytes are copied exactly as
      * given — every sender writes `seqId` into them before calling.
      */
-    void send(const uint8_t* target, PktType type, uint8_t seqId,
-              const uint8_t* payload, size_t len,
-              SendMode mode = SendMode::SUPERSEDE_PER_TARGET);
+    void send(const uint8_t* target, PktType type, uint8_t seqId, const uint8_t* payload,
+              size_t len, SendMode mode = SendMode::SUPERSEDE_PER_TARGET);
 
     /**
      * Reliable fan-out: ONE frame addressed to the broadcast MAC, with every
@@ -125,9 +120,8 @@ public:
      * caller that wants the previous fan-out gone wants all of it gone, which is
      * cancelAll.
      */
-    void sendBroadcast(const std::vector<std::array<uint8_t, 6>>& recipients,
-                       PktType type, uint8_t seqId,
-                       const uint8_t* payload, size_t len);
+    void sendBroadcast(const std::vector<std::array<uint8_t, 6>>& recipients, PktType type,
+                       uint8_t seqId, const uint8_t* payload, size_t len);
 
     /**
      * Clears this recipient's obligation for the frame sent under `seqId`.
@@ -232,15 +226,14 @@ private:
     };
 
     void addGroup(PktType type, uint8_t seqId, const std::array<uint8_t, 6>& destination,
-                  const std::vector<std::array<uint8_t, 6>>& recipients,
-                  const uint8_t* payload, size_t len, SendMode mode);
+                  const std::vector<std::array<uint8_t, 6>>& recipients, const uint8_t* payload,
+                  size_t len, SendMode mode);
 
     // Drop these recipients from every prior group on this channel, and drop any
     // group left with none. Reached from a SUPERSEDE_PER_TARGET send and from
     // cancel() — and cancel() reaches fan-out groups too, dropping one member
     // out of a live broadcast.
-    void supersedeRecipients(PktType type,
-                             const std::vector<std::array<uint8_t, 6>>& recipients);
+    void supersedeRecipients(PktType type, const std::vector<std::array<uint8_t, 6>>& recipients);
 
     // False when the local send path would not take the frame. Only the counters
     // and the log read this: it is not evidence the frame reached the air either

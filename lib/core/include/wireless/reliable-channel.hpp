@@ -41,9 +41,7 @@ public:
      * wirelessManager may be nullptr in probe-style unit tests; every use is
      * null-tolerant.
      */
-    ReliableChannelBase(WirelessManager* wirelessManager,
-                        Resender* resender,
-                        PktType type,
+    ReliableChannelBase(WirelessManager* wirelessManager, Resender* resender, PktType type,
                         OnAbandon onAbandon,
                         Resender::SendMode sendMode = Resender::SendMode::SUPERSEDE_PER_TARGET);
     /**
@@ -75,8 +73,8 @@ public:
      * subclass reads the stamped seqId back from `data` and, on success,
      * clears the pending entry.
      */
-    virtual void onSendResult(const uint8_t* toMac, const uint8_t* data,
-                              size_t len, bool success) = 0;
+    virtual void onSendResult(const uint8_t* toMac, const uint8_t* data, size_t len,
+                              bool success) = 0;
 
     /**
      * sizeof the payload struct this channel is typed on. The transport uses
@@ -122,20 +120,16 @@ private:
     std::vector<RxSeqRecord> rxSeq;
 };
 
-template <class P>
-class ReliableChannel : public ReliableChannelBase {
+template <class P> class ReliableChannel : public ReliableChannelBase {
 public:
     using OnReceive = std::function<void(const uint8_t* fromMac, const P&)>;
     using OnDelivered = std::function<void(uint8_t seqId, const uint8_t* toMac)>;
 
     /** See ReliableChannelBase; the payload struct P is the wire format. */
-    ReliableChannel(WirelessManager* wirelessManager,
-                    Resender* resender,
-                    PktType type,
+    ReliableChannel(WirelessManager* wirelessManager, Resender* resender, PktType type,
                     OnAbandon onAbandon,
                     Resender::SendMode sendMode = Resender::SendMode::SUPERSEDE_PER_TARGET)
-        : ReliableChannelBase(wirelessManager, resender, type,
-                              std::move(onAbandon), sendMode) {}
+        : ReliableChannelBase(wirelessManager, resender, type, std::move(onAbandon), sendMode) {}
 
     /**
      * Reliable send: allocates a fresh nonzero seqId, writes it into `p`, hands
@@ -144,8 +138,8 @@ public:
      */
     uint8_t sendReliable(const uint8_t* mac, P& p) {
         p.seqId = nextSeqId();
-        resender->send(mac, packetType, p.seqId,
-                       reinterpret_cast<const uint8_t*>(&p), sizeof(P), sendMode);
+        resender->send(mac, packetType, p.seqId, reinterpret_cast<const uint8_t*>(&p), sizeof(P),
+                       sendMode);
         return p.seqId;
     }
 

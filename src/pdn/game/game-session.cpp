@@ -6,21 +6,20 @@
 #include <cstring>
 
 const std::array<GameSession::PacketRoute, 4>& GameSession::packetRoutes() {
-    // Channel-owned PktTypes are omitted; registering them here after manager construction would clobber their channels.
+    // Channel-owned PktTypes are omitted; registering them here after manager construction would
+    // clobber their channels.
     static const std::array<PacketRoute, 4> ROUTES = {{
-        {PktType::kChainGameEvent, dispatchTo<&GameSession::onChainGameEventPacket>},
-        {PktType::kChainGameEventAck, dispatchTo<&GameSession::onChainGameEventAckPacket>},
-        {PktType::kShootoutCommand, dispatchTo<&GameSession::onShootoutCommandPacket>},
-        {PktType::kShootoutCommandAck, dispatchTo<&GameSession::onShootoutCommandAckPacket>},
+    {PktType::kChainGameEvent, dispatchTo<&GameSession::onChainGameEventPacket>},
+    {PktType::kChainGameEventAck, dispatchTo<&GameSession::onChainGameEventAckPacket>},
+    {PktType::kShootoutCommand, dispatchTo<&GameSession::onShootoutCommandPacket>},
+    {PktType::kShootoutCommandAck, dispatchTo<&GameSession::onShootoutCommandAckPacket>},
     }};
     return ROUTES;
 }
 
 // The initializer list is in declaration order, which is also dependency order:
 // both managers read the two device-owned managers pulled off the PDN above them.
-GameSession::GameSession(Player* player,
-                         Device* pdn,
-                         SymbolWirelessManager* symbolWirelessManager)
+GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* symbolWirelessManager)
     : player(player)
     , pdn(pdn)
     , wirelessManager(pdn->getWirelessManager())
@@ -33,9 +32,8 @@ GameSession::GameSession(Player* player,
     matchManager->setShootoutManager(shootoutManager);
 
     matchManager->initialize(player, pdn->getStorage());
-    matchManager->setBoostProvider([this]() -> unsigned long {
-        return posseManager ? posseManager->getBoostMs() : 0;
-    });
+    matchManager->setBoostProvider(
+    [this]() -> unsigned long { return posseManager ? posseManager->getBoostMs() : 0; });
     matchManager->setRemoteDeviceCoordinator(remoteDeviceCoordinator);
 
     for (const PacketRoute& route : packetRoutes()) {
@@ -43,9 +41,8 @@ GameSession::GameSession(Player* player,
     }
 
     // The Player is the authority on this device's identity; RDC only carries it.
-    remoteDeviceCoordinator->setSelfProfileProvider([this]() -> PlayerProfile {
-        return this->player->toProfile();
-    });
+    remoteDeviceCoordinator->setSelfProfileProvider(
+    [this]() -> PlayerProfile { return this->player->toProfile(); });
 
     // Registration flips hunter/bounty long after the jacks came up, and the
     // context exchange only runs on connect, so the flip has to push itself.
@@ -146,13 +143,14 @@ void GameSession::logRetryStats() {
     }
     if (shootoutManager != nullptr) {
         const Resender::Stats& s = shootoutManager->getRetryStats();
-        LOG_W("STATS", "SHT s=%u r=%u ab=%u",
-              (unsigned)s.sends, (unsigned)s.retries, (unsigned)s.abandons);
+        LOG_W("STATS", "SHT s=%u r=%u ab=%u", (unsigned)s.sends, (unsigned)s.retries,
+              (unsigned)s.abandons);
     }
     statsLogTimer.setTimer(STATS_LOG_INTERVAL_MS);
 }
 
-void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen) {
+void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* data,
+                                         size_t dataLen) {
     if (dataLen != sizeof(ChainGameEventPayload)) return;
     if (!posseManager) return;
 
@@ -165,12 +163,12 @@ void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* 
     // challenger's roll call whether or not this device is watching for it, and a
     // confirm still held here would then re-register a press for a round the
     // supporter has not answered.
-    posseManager->onChainGameEventReceived(payload->event_type);
+    posseManager->onChainGameEventReceived(payload->eventType);
 
     // Out-of-state events dropped silently; challenger's retry machine bounds traffic cost.
     SupporterReady* supporterReady = getMountedSupporterReady();
     if (supporterReady != nullptr) {
-        supporterReady->onChainGameEventReceived(payload->event_type, fromMac);
+        supporterReady->onChainGameEventReceived(payload->eventType, fromMac);
     }
 
     // ACK regardless of whether we were in SupporterReady. Not ACKing after
@@ -182,9 +180,11 @@ void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* 
     }
 }
 
-void GameSession::onChainGameEventAckPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen) {
+void GameSession::onChainGameEventAckPacket(const uint8_t* fromMac, const uint8_t* data,
+                                            size_t dataLen) {
     if (dataLen != sizeof(ChainGameEventAckPayload) || !posseManager) return;
-    const ChainGameEventAckPayload* payload = reinterpret_cast<const ChainGameEventAckPayload*>(data);
+    const ChainGameEventAckPayload* payload =
+    reinterpret_cast<const ChainGameEventAckPayload*>(data);
     posseManager->onChainGameEventAckReceived(fromMac, payload->seqId);
 }
 
@@ -206,7 +206,8 @@ bool decodeMacList(const uint8_t* payload, size_t payloadLen,
 }
 }  // namespace
 
-void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen) {
+void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t* data,
+                                          size_t dataLen) {
     if (!shootoutManager || dataLen < 2) return;
     if (data[0] > static_cast<uint8_t>(ShootoutCmd::RING_CLOSED)) return;
     ShootoutCmd cmd = static_cast<ShootoutCmd>(data[0]);
@@ -217,8 +218,8 @@ void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t*
         case ShootoutCmd::CONFIRM: {
             if (payloadLen < 6 || memcmp(payload, fromMac, 6)) break;
             const char* name = (payloadLen >= 6 + ShootoutManager::kNameLength)
-                                   ? reinterpret_cast<const char*>(payload + 6)
-                                   : nullptr;
+                               ? reinterpret_cast<const char*>(payload + 6)
+                               : nullptr;
             shootoutManager->onConfirmReceived(fromMac, seqId, name);
             break;
         }
@@ -241,16 +242,14 @@ void GameSession::onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t*
             shootoutManager->onMatchResultFrame(fromMac, payload, payloadLen, seqId);
             break;
         case ShootoutCmd::TOURNAMENT_END:
-            if (payloadLen >= 6)
-                shootoutManager->onTournamentEndReceived(fromMac, payload, seqId);
+            if (payloadLen >= 6) shootoutManager->onTournamentEndReceived(fromMac, payload, seqId);
             break;
-        case ShootoutCmd::ABORT:
-            shootoutManager->onAbortReceived(fromMac, seqId);
-            break;
+        case ShootoutCmd::ABORT: shootoutManager->onAbortReceived(fromMac, seqId); break;
     }
 }
 
-void GameSession::onShootoutCommandAckPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen) {
+void GameSession::onShootoutCommandAckPacket(const uint8_t* fromMac, const uint8_t* data,
+                                             size_t dataLen) {
     if (!shootoutManager || dataLen < 2) return;
     if (data[0] > static_cast<uint8_t>(ShootoutCmd::ABORT)) return;
     shootoutManager->onCommandAckReceived(fromMac, data[1]);

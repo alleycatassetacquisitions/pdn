@@ -18,9 +18,7 @@ SymbolWirelessManager::SymbolWirelessManager(WirelessManager* wirelessManager,
     });
 }
 
-void SymbolWirelessManager::sync() {
-    resender.sync();
-}
+void SymbolWirelessManager::sync() { resender.sync(); }
 
 void SymbolWirelessManager::setMacPeer(const uint8_t* macAddress) {
     memcpy(macPeer, macAddress, 6);
@@ -37,12 +35,10 @@ void SymbolWirelessManager::sendPacket(int command, SymbolId symbolId, SerialIde
     channel.sendReliable(macPeer, packet);
 }
 
-void SymbolWirelessManager::onSymbolPacket(const uint8_t* macAddress, const SymbolMatchPacket& packet) {
-    LOG_W(SWM_TAG,
-          "RX symbol command %d from %s (symbolId=%d)",
-          packet.command,
-          MacToString(macAddress),
-          static_cast<int>(packet.symbolId));
+void SymbolWirelessManager::onSymbolPacket(const uint8_t* macAddress,
+                                           const SymbolMatchPacket& packet) {
+    LOG_W(SWM_TAG, "RX symbol command %d from %s (symbolId=%d)", packet.command,
+          MacToString(macAddress), static_cast<int>(packet.symbolId));
 
     if (remoteDeviceCoordinator == nullptr) {
         LOG_E(SWM_TAG, "RemoteDeviceCoordinator unavailable, dropping symbol packet");

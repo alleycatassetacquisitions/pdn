@@ -56,7 +56,8 @@ RemoteDeviceCoordinator::~RemoteDeviceCoordinator() {
     delete transport;
 }
 
-void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* serial, Device* device) {
+void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* serial,
+                                         Device* device) {
     serialManager = serial;
     wirelessManager = radio;
     if (device != nullptr) {
@@ -71,26 +72,22 @@ void RemoteDeviceCoordinator::initialize(WirelessManager* radio, SerialManager* 
     // it only if that kind is the one its cable HELLO declared. RDC forwards the
     // profile bytes opaquely, reading only FdnProfile::utcUnixMs for the clock.
     transport = new ReliableTransport(wirelessManager);
-    pdnContextChannel = transport->channel<PdnConnectionContext>(
-        PktType::kPdnConnectionContext);
+    pdnContextChannel = transport->channel<PdnConnectionContext>(PktType::PDN_CONNECTION_CONTEXT);
     if (pdnContextChannel != nullptr) {
         pdnContextChannel->onReceive(
-            [this](const uint8_t* fromMac, const PdnConnectionContext& ctx) {
-                onContextReceived(fromMac, DeviceType::PDN, ctx.chainRole, ctx.player.userId,
-                                  reinterpret_cast<const uint8_t*>(&ctx.player),
-                                  sizeof(ctx.player));
-            });
+        [this](const uint8_t* fromMac, const PdnConnectionContext& ctx) {
+            onContextReceived(fromMac, DeviceType::PDN, ctx.chainRole, ctx.player.userId,
+                              reinterpret_cast<const uint8_t*>(&ctx.player), sizeof(ctx.player));
+        });
     }
-    fdnContextChannel = transport->channel<FdnConnectionContext>(
-        PktType::kFdnConnectionContext);
+    fdnContextChannel = transport->channel<FdnConnectionContext>(PktType::kFdnConnectionContext);
     if (fdnContextChannel != nullptr) {
         fdnContextChannel->onReceive(
-            [this](const uint8_t* fromMac, const FdnConnectionContext& ctx) {
-                // An FDN carries no player id, so its jack reports none.
-                onContextReceived(fromMac, DeviceType::FDN, ctx.chainRole, PEER_USER_ID_NONE,
-                                  reinterpret_cast<const uint8_t*>(&ctx.fdn),
-                                  sizeof(ctx.fdn));
-            });
+        [this](const uint8_t* fromMac, const FdnConnectionContext& ctx) {
+            // An FDN carries no player id, so its jack reports none.
+            onContextReceived(fromMac, DeviceType::FDN, ctx.chainRole, PEER_USER_ID_NONE,
+                              reinterpret_cast<const uint8_t*>(&ctx.fdn), sizeof(ctx.fdn));
+        });
     }
 
     // Last: the jacks start carrying HELLO only once every channel a link event
@@ -129,8 +126,8 @@ JackStatus RemoteDeviceCoordinator::getJackStatus(SerialIdentifier jack) {
     const HelloLinkMachine* machine = helloByJack[jackIndex(jack)].machine;
     if (machine == nullptr) return JackStatus::DISCONNECTED;
     switch (machine->currentStateId()) {
-        case HELLO_LINK_CONNECTED: return JackStatus::CONNECTED;
-        case HELLO_LINK_CONNECTING: return JackStatus::CONNECTING;
+        case HelloLinkStateId::HELLO_LINK_CONNECTED: return JackStatus::CONNECTED;
+        case HelloLinkStateId::HELLO_LINK_CONNECTING: return JackStatus::CONNECTING;
         default: return JackStatus::DISCONNECTED;
     }
 }
@@ -151,7 +148,7 @@ const uint8_t* RemoteDeviceCoordinator::getPeerMac(SerialIdentifier jack) const 
     // An Idle jack has no peer. It can already hold the MAC that arms next
     // tick's commit to Connecting, and serving that would contradict the same
     // jack reporting DISCONNECTED.
-    if (machine == nullptr || machine->currentStateId() == HELLO_LINK_IDLE) {
+    if (machine == nullptr || machine->currentStateId() == HelloLinkStateId::HELLO_LINK_IDLE) {
         return nullptr;
     }
     return machine->peer().data();
@@ -202,18 +199,15 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
         if (hw == nullptr) continue;
         JackHelloLink& link = helloByJack[jackIndex(jack)];
         link.parser.setHelloFrameHandler(
-            [this, jack](const HelloPayload& hello) { onHelloReceived(jack, hello); });
+        [this, jack](const HelloPayload& hello) { onHelloReceived(jack, hello); });
         // exec() runs on the main loop, so the parser is fed single-threaded.
-        hw->setByteCallback([this, jack](uint8_t b) {
-            helloByJack[jackIndex(jack)].parser.feed(&b, 1);
-        });
+        hw->setByteCallback(
+        [this, jack](uint8_t b) { helloByJack[jackIndex(jack)].parser.feed(&b, 1); });
 
         HelloLinkContext context;
         context.jack = jack;
         context.nowMs = [] { return RemoteDeviceCoordinator::nowMs(); };
-        context.onContextRequest = [this](SerialIdentifier j) {
-            initiateContextExchange(j);
-        };
+        context.onContextRequest = [this](SerialIdentifier j) { initiateContextExchange(j); };
         context.onJackChange = [this](SerialIdentifier j, bool connected) {
             // The upstream link reaching Connected is the moment its advertised
             // head becomes adoptable, and the game layer must see the resulting
@@ -269,8 +263,8 @@ void RemoteDeviceCoordinator::enableHelloConnectivity() {
 
 #ifndef NATIVE_BUILD
     if (!externalConnectivityTask && connectivityTaskHandle == nullptr) {
-        xTaskCreate(connectivityTaskEntry, "rdc-hello", kConnectivityTaskStack, this,
-                    kConnectivityTaskPriority, &connectivityTaskHandle);
+        xTaskCreate(connectivityTaskEntry, "rdc-hello", CONNECTIVITY_TASK_STACK, this,
+                    CONNECTIVITY_TASK_PRIORITY, &connectivityTaskHandle);
     }
 #endif
 }
@@ -379,7 +373,8 @@ void RemoteDeviceCoordinator::resendContext() {
     size_t sentCount = 0;
     for (SerialIdentifier jack : HELLO_JACKS) {
         JackHelloLink& link = helloByJack[jackIndex(jack)];
-        if (link.machine == nullptr || link.machine->currentStateId() != HELLO_LINK_CONNECTED)
+        if (link.machine == nullptr ||
+            link.machine->currentStateId() != HelloLinkStateId::HELLO_LINK_CONNECTED)
             continue;
         link.contextResendThrottleTimer.setTimer(CONTEXT_EXCHANGE_TIMEOUT_MS);
         const uint8_t* mac = link.machine->peer().data();
@@ -415,10 +410,10 @@ void RemoteDeviceCoordinator::onContextReceived(const uint8_t* fromMac, DeviceTy
         if (link.machine == nullptr) continue;
         if (!link.machine->matchesPeer(fromMac, peerType)) continue;
         const int state = link.machine->currentStateId();
-        if (state == HELLO_LINK_CONNECTING) {
+        if (state == HelloLinkStateId::HELLO_LINK_CONNECTING) {
             completeJackContext(jack, peerType, chainRole, peerUserId, profile, len);
             appliedToConnectingJack = true;
-        } else if (state == HELLO_LINK_CONNECTED) {
+        } else if (state == HelloLinkStateId::HELLO_LINK_CONNECTED) {
             recordJackContext(jack, peerType, chainRole, peerUserId, profile, len);
             if (firstConnectedLink == nullptr) firstConnectedLink = &link;
         }
@@ -434,7 +429,8 @@ void RemoteDeviceCoordinator::onContextReceived(const uint8_t* fromMac, DeviceTy
     ContextReceivedCallback handler = contextReceivedCallback;
     for (SerialIdentifier jack : HELLO_JACKS) {
         JackHelloLink& link = helloByJack[jackIndex(jack)];
-        if (link.machine == nullptr || link.machine->currentStateId() != HELLO_LINK_CONNECTED)
+        if (link.machine == nullptr ||
+            link.machine->currentStateId() != HelloLinkStateId::HELLO_LINK_CONNECTED)
             continue;
         if (!link.machine->matchesPeer(fromMac, peerType)) continue;
         if (resend) link.contextResendThrottleTimer.setTimer(CONTEXT_EXCHANGE_TIMEOUT_MS);
@@ -550,9 +546,9 @@ RemoteDeviceCoordinator::getHelloLinkState(SerialIdentifier jack) const {
     const HelloLinkMachine* machine = helloByJack[jackIndex(jack)].machine;
     if (machine == nullptr) return HelloLinkState::IDLE;
     switch (machine->currentStateId()) {
-        case HELLO_LINK_CONNECTED:  return HelloLinkState::CONNECTED;
-        case HELLO_LINK_CONNECTING: return HelloLinkState::CONNECTING;
-        default:                    return HelloLinkState::IDLE;
+        case HelloLinkStateId::HELLO_LINK_CONNECTED: return HelloLinkState::CONNECTED;
+        case HelloLinkStateId::HELLO_LINK_CONNECTING: return HelloLinkState::CONNECTING;
+        default: return HelloLinkState::IDLE;
     }
 }
 
@@ -627,10 +623,9 @@ void RemoteDeviceCoordinator::applyUpstreamHead(const HelloPayload& hello) {
     // an election — the head's MAC flows down the chain unchallenged; MACs are
     // compared only to break the latched-head conflict below.
     const uint8_t* peerEffectiveHead =
-        MacToUInt64(hello.headMac) != 0 ? hello.headMac : hello.source;
+    MacToUInt64(hello.headMac) != 0 ? hello.headMac : hello.source;
 
-    const bool peerHeadIsSelf =
-        memcmp(peerEffectiveHead, selfMac.data(), 6) == 0;
+    const bool peerHeadIsSelf = memcmp(peerEffectiveHead, selfMac.data(), 6) == 0;
 
     // A latched ring hears its own seeded head return on INPUT every cycle; that
     // return IS the evidence the ring still closes through us, so stamp it.

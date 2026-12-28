@@ -20,7 +20,7 @@
 #include <cstring>
 #include <cstdarg>
 #include <chrono>
-#include <functional>
+#include <utility>
 #include <string>
 #include <random>
 
@@ -67,18 +67,18 @@ class StubPeerComms : public PeerCommsInterface {
 public:
     int sendData(const uint8_t*, PktType,
                  const uint8_t*, const size_t) override { return 1; }
-    void setPacketHandler(PktType, PacketCallback cb, void* ctx) override {
-        handlerCb_ = cb;
-        handlerCtx_ = ctx;
+    void setPacketHandler(PktType, PacketCallback callback, void* context) override {
+        packetHandler = std::move(callback);
+        handlerContext = context;
     }
     void clearPacketHandler(PktType) override {
-        handlerCb_ = nullptr;
-        handlerCtx_ = nullptr;
+        packetHandler = nullptr;
+        handlerContext = nullptr;
     }
 
     void deliver(PktType, const uint8_t* src, const uint8_t* data, size_t len) {
-        if (handlerCb_ != nullptr) {
-            handlerCb_(src, data, len, handlerCtx_);
+        if (packetHandler != nullptr) {
+            packetHandler(src, data, len, handlerContext);
         }
     }
     const uint8_t* getGlobalBroadcastAddress() override { return broadcast_; }
@@ -89,8 +89,8 @@ public:
     void disable() override {}
 
 private:
-    PacketCallback handlerCb_ = nullptr;
-    void* handlerCtx_ = nullptr;
+    PacketCallback packetHandler = nullptr;
+    void* handlerContext = nullptr;
     uint8_t mac_[6] = {0};
     uint8_t broadcast_[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 };
@@ -221,8 +221,7 @@ int main(int argc, char** argv) {
 
         // Bypass listenForMatchEvents(SEND_MATCH_ID), which requires a non-null RDC.
         const char* matchId = hunter.matchMgr->getCurrentMatch()->getMatchId();
-        bounty.matchMgr->receiveMatch(matchId, "hunt", true,
-                                      const_cast<uint8_t*>(kHunterMac));
+        bounty.matchMgr->receiveMatch(matchId, "hunt", true, const_cast<uint8_t*>(kHunterMac));
 
         MatchCommand ackCmd(kBountyMac, MatchCmd::MATCH_ID_ACK, matchId, "boun", 0, false);
         hunter.matchMgr->listenForMatchEvents(ackCmd);

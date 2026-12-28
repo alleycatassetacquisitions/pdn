@@ -3,7 +3,7 @@
 
 ShootoutAborted::ShootoutAborted(const GameContext& ctx)
     : TypedState<PDN>(SHOOTOUT_ABORTED)
-    , shootout_(ctx.shootoutManager) {}
+    , shootoutManager(ctx.shootoutManager) {}
 
 void ShootoutAborted::onStateMounted(PDN* pdn) {
     pdn->getLightManager()->stopAnimation();
@@ -21,7 +21,7 @@ void ShootoutAborted::onStateLoop(PDN* pdn) {
 }
 
 void ShootoutAborted::onStateDismounted(PDN* pdn) {
-    if (shootout_) shootout_->resetToIdle();
+    if (shootoutManager) shootoutManager->resetToIdle();
     displayTimer_.invalidate();
     shouldGoToIdle_ = false;
 }

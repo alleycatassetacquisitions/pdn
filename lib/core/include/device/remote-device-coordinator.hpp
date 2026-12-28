@@ -141,9 +141,7 @@ public:
      * chain-state teardown, so handlers must not read chain state there —
      * consistent chain facts arrive via setOnChainRoleChange.
      */
-    void setOnJackChange(JackChangeCallback callback) {
-        jackChangeCallback = std::move(callback);
-    }
+    void setOnJackChange(JackChangeCallback callback) { jackChangeCallback = std::move(callback); }
 
     // ---- Per-jack HELLO connectivity ----
     // HELLO is the only thing serial carries: discovery, liveness and hop-by-hop
@@ -152,9 +150,9 @@ public:
 
     // The jacks that can carry a HELLO link, in the order sync() drives them.
     static constexpr std::array<SerialIdentifier, 3> HELLO_JACKS = {
-        SerialIdentifier::OUTPUT_JACK,
-        SerialIdentifier::INPUT_JACK,
-        SerialIdentifier::INPUT_JACK_SECONDARY,
+    SerialIdentifier::OUTPUT_JACK,
+    SerialIdentifier::INPUT_JACK,
+    SerialIdentifier::INPUT_JACK_SECONDARY,
     };
 
     static constexpr unsigned long HELLO_CADENCE_MS = 20;
@@ -170,14 +168,11 @@ public:
     // sized off MAX_CHAIN_MEMBERS, a roster-array cap set past any real chain.
     static constexpr unsigned long RING_EVIDENCE_TIMEOUT_MS = 500;
 
-    enum class HelloLinkState { IDLE,
-                                CONNECTING,
-                                CONNECTED };
+    enum class HelloLinkState { IDLE, CONNECTING, CONNECTED };
 
     // Sized to the larger of the two context profiles so a stored profile is never
     // truncated; both are packed wire structs, so sizeof is the wire length.
-    static constexpr size_t MAX_PEER_PROFILE_BYTES =
-        std::max(sizeof(PlayerProfile), sizeof(FdnProfile));
+    static constexpr size_t PROFILE_CAPACITY = std::max(sizeof(PlayerProfile), sizeof(FdnProfile));
 
     /**
      * Hands a received peer context to the game layer opaquely: the jack it
@@ -185,9 +180,8 @@ public:
      * (PlayerProfile for PDN, FdnProfile for FDN). RDC reads only
      * FdnProfile::utcUnixMs, for clock sync; otherwise opaque.
      */
-    using ContextReceivedCallback =
-        std::function<void(SerialIdentifier jack, DeviceType peerType,
-                           const uint8_t* profile, size_t len)>;
+    using ContextReceivedCallback = std::function<void(SerialIdentifier jack, DeviceType peerType,
+                                                       const uint8_t* profile, size_t len)>;
     /** Registers the opaque peer-context consumer. */
     void setOnContextReceived(ContextReceivedCallback callback) {
         contextReceivedCallback = std::move(callback);
@@ -282,9 +276,7 @@ public:
     }
 
     /** Registers the head-only ring-closure observer. */
-    void setOnRingClosed(RingClosedCallback callback) {
-        ringClosedCallback = std::move(callback);
-    }
+    void setOnRingClosed(RingClosedCallback callback) { ringClosedCallback = std::move(callback); }
 
     /**
      * Registers an observer for any jack connect/disconnect. Coarser than
@@ -311,11 +303,11 @@ private:
 
     // ---- HELLO connectivity internals ----
     struct JackHelloLink {
-        SerialFrameParser parser;  // non-copyable; default-constructed in place
+        SerialFrameParser parser;             // non-copyable; default-constructed in place
         HelloLinkMachine* machine = nullptr;  // per-jack link SM; owned, deleted in dtor
         // Recorded from the peer's received context; consumed by the chain SM.
         uint8_t peerChainRole = 0;
-        std::array<uint8_t, MAX_PEER_PROFILE_BYTES> peerProfile{};
+        std::array<uint8_t, PROFILE_CAPACITY> peerProfile{};
         size_t peerProfileLen = 0;
         // The only profile field lifted onto the jack surface; the profile itself
         // stays opaque and reaches the game layer as raw bytes.
@@ -352,10 +344,11 @@ private:
         DeviceType peerType = DeviceType::UNKNOWN;
         uint8_t chainRole = 0;
         uint16_t peerUserId = PEER_USER_ID_NONE;
-        std::array<uint8_t, MAX_PEER_PROFILE_BYTES> profile{};
+        std::array<uint8_t, PROFILE_CAPACITY> profile{};
         size_t len = 0;
         unsigned long arrivedAtMs = 0;
         bool valid = false;
+        /** Returns whether the buffered context has exceeded its lifetime at the given time. */
         bool isExpiredAt(unsigned long now) const {
             return now - arrivedAtMs > CONTEXT_BUFFER_TTL_MS;
         }
@@ -391,8 +384,8 @@ private:
     // vTaskDelete that could truncate an in-flight emit or strand the UART lock.
     std::atomic<bool> connectivityTaskStopRequested{false};
     std::atomic<bool> connectivityTaskExited{false};
-    static constexpr uint32_t kConnectivityTaskStack = 4096;
-    static constexpr unsigned kConnectivityTaskPriority = 1;
+    static constexpr uint32_t CONNECTIVITY_TASK_STACK = 4096;
+    static constexpr unsigned CONNECTIVITY_TASK_PRIORITY = 1;
 #endif
 
     /**

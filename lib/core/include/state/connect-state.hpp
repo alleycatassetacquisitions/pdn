@@ -18,7 +18,7 @@
 struct ConnectionContext {
     DeviceType peerType = DeviceType::UNKNOWN;
     uint8_t chainRole = 0;
-    std::array<uint8_t, RemoteDeviceCoordinator::MAX_PEER_PROFILE_BYTES> profile{};
+    std::array<uint8_t, RemoteDeviceCoordinator::PROFILE_CAPACITY> profile{};
     size_t profileLen = 0;
 };
 
@@ -43,8 +43,7 @@ struct JackConnectionState {
  * — the coordinator arbitrates nothing — so the two clear paths below are only safe
  * under that same dismount-before-mount ordering.
  */
-template <typename DeviceT>
-class ConnectState : public TypedState<DeviceT> {
+template <typename DeviceT> class ConnectState : public TypedState<DeviceT> {
 public:
     /** Binds the state to the coordinator whose jack statuses it watches. */
     ConnectState(RemoteDeviceCoordinator* remoteDeviceCoordinator, int stateId)
@@ -60,7 +59,7 @@ public:
     }
 
     using JackStateHandler =
-        std::function<void(SerialIdentifier jack, const JackConnectionState& state)>;
+    std::function<void(SerialIdentifier jack, const JackConnectionState& state)>;
 
     /**
      * Registers the handler for every jack edge during this state's tenure: a
@@ -81,9 +80,7 @@ public:
      * The context is read at dispatch time rather than captured when it arrived,
      * so a state mounted long after the peer connected still gets it.
      */
-    void setOnJackState(JackStateHandler handler) {
-        jackStateHandler = std::move(handler);
-    }
+    void setOnJackState(JackStateHandler handler) { jackStateHandler = std::move(handler); }
 
     /** The direct peer's hardware kind on the given jack. */
     DeviceType getPeerDeviceType(SerialIdentifier jack) const {
@@ -109,9 +106,7 @@ public:
      * Restart the disconnect window: the next isPersistentlyDisconnected()
      * requires a fresh full debounce regardless of any run already in flight.
      */
-    void resetDisconnectDebounce() {
-        disconnectDebounce.reset();
-    }
+    void resetDisconnectDebounce() { disconnectDebounce.reset(); }
 
 protected:
     RemoteDeviceCoordinator* remoteDeviceCoordinator;
@@ -138,9 +133,7 @@ private:
 
     void subscribe() {
         remoteDeviceCoordinator->setOnJackChange(
-            [this](SerialIdentifier jack, bool connected) {
-                dispatchJackState(jack, connected);
-            });
+        [this](SerialIdentifier jack, bool connected) { dispatchJackState(jack, connected); });
         subscribed = true;
     }
 

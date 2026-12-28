@@ -62,10 +62,10 @@ public:
     bool clear(const std::string& ns) override {
         requireRegisteredNamespace(ns);
         const std::string prefix = ns + "/";
-        for (auto it = stringStorage.begin(); it != stringStorage.end(); ) {
+        for (auto it = stringStorage.begin(); it != stringStorage.end();) {
             it = it->first.rfind(prefix, 0) == 0 ? stringStorage.erase(it) : ++it;
         }
-        for (auto it = ucharStorage.begin(); it != ucharStorage.end(); ) {
+        for (auto it = ucharStorage.begin(); it != ucharStorage.end();) {
             it = it->first.rfind(prefix, 0) == 0 ? ucharStorage.erase(it) : ++it;
         }
         return true;
@@ -95,7 +95,7 @@ private:
 
     void requireRegisteredNamespace(const std::string& ns) const {
         if (registeredNamespaces.find(ns) == registeredNamespaces.end()) {
-            throw UnknownStorageNamespaceException(ns);  // catastrophic: caller used an unregistered namespace
+            throw UnknownStorageNamespaceException(ns);  // catastrophic: unregistered namespace
         }
     }
 

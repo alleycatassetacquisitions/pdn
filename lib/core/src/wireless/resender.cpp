@@ -9,17 +9,16 @@ namespace {
 constexpr const char* RSND_TAG = "RSND";
 }
 
-void Resender::send(const uint8_t* target, PktType type, uint8_t seqId,
-                    const uint8_t* payload, size_t len, SendMode mode) {
+void Resender::send(const uint8_t* target, PktType type, uint8_t seqId, const uint8_t* payload,
+                    size_t len, SendMode mode) {
     if (target == nullptr) return;
     std::array<uint8_t, 6> mac;
     memcpy(mac.data(), target, 6);
     addGroup(type, seqId, mac, {mac}, payload, len, mode);
 }
 
-void Resender::sendBroadcast(const std::vector<std::array<uint8_t, 6>>& recipients,
-                             PktType type, uint8_t seqId,
-                             const uint8_t* payload, size_t len) {
+void Resender::sendBroadcast(const std::vector<std::array<uint8_t, 6>>& recipients, PktType type,
+                             uint8_t seqId, const uint8_t* payload, size_t len) {
     if (recipients.empty()) return;
     // The all-ones address is the ESP-NOW broadcast MAC. Held as a literal rather
     // than read from the radio so a fan-out is representable before the driver is
@@ -29,8 +28,7 @@ void Resender::sendBroadcast(const std::vector<std::array<uint8_t, 6>>& recipien
     addGroup(type, seqId, broadcast, recipients, payload, len, SendMode::KEEP_DISTINCT);
 }
 
-void Resender::addGroup(PktType type, uint8_t seqId,
-                        const std::array<uint8_t, 6>& destination,
+void Resender::addGroup(PktType type, uint8_t seqId, const std::array<uint8_t, 6>& destination,
                         const std::vector<std::array<uint8_t, 6>>& recipients,
                         const uint8_t* payload, size_t len, SendMode mode) {
     if (mode == SendMode::SUPERSEDE_PER_TARGET) {
@@ -77,7 +75,7 @@ void Resender::supersedeRecipients(PktType type,
         for (std::vector<std::array<uint8_t, 6>>::iterator r = g->recipients.begin();
              r != g->recipients.end();) {
             const bool superseded =
-                std::find(recipients.begin(), recipients.end(), *r) != recipients.end();
+            std::find(recipients.begin(), recipients.end(), *r) != recipients.end();
             r = superseded ? g->recipients.erase(r) : r + 1;
         }
         g = g->recipients.empty() ? groups.erase(g) : g + 1;
@@ -144,8 +142,8 @@ void Resender::sync() {
         // the frame unbounded while every reader of RETRANSMIT_SPAN_MS assumes it.
         if (g.deadlineTimer.expired()) {
             for (const std::array<uint8_t, 6>& target : g.recipients) {
-                LOG_E(RSND_TAG, "abandon type=%u seq=%u to=%02X%02X",
-                      (unsigned)g.type, g.seqId, target[4], target[5]);
+                LOG_E(RSND_TAG, "abandon type=%u seq=%u to=%02X%02X", (unsigned)g.type, g.seqId,
+                      target[4], target[5]);
                 abandoned.push_back({g.type, g.seqId, target, g.payload});
                 stats.abandons++;
             }
@@ -161,8 +159,8 @@ void Resender::sync() {
                 stats.retries++;
                 // One line per round, not per recipient: a fan-out can carry dozens
                 // and LOG_W is live in the release build.
-                LOG_W(RSND_TAG, "retransmit type=%u seq=%u recipients=%u",
-                      (unsigned)g.type, g.seqId, (unsigned)g.recipients.size());
+                LOG_W(RSND_TAG, "retransmit type=%u seq=%u recipients=%u", (unsigned)g.type,
+                      g.seqId, (unsigned)g.recipients.size());
             }
         }
         ++gi;
@@ -170,8 +168,7 @@ void Resender::sync() {
 
     if (abandonCallback) {
         for (const AbandonedEntry& a : abandoned) {
-            abandonCallback(a.type, a.seqId, a.target.data(),
-                            a.payload.data(), a.payload.size());
+            abandonCallback(a.type, a.seqId, a.target.data(), a.payload.data(), a.payload.size());
         }
     }
 }
@@ -183,6 +180,6 @@ bool Resender::transmit(const Group& g) {
     // A negative return means the local send path would not take the frame at all
     // (a payload over the packet size, a failed allocation, a radio held out of
     // ESP-NOW mode).
-    return wirelessManager->sendEspNowData(g.destination.data(), g.type,
-                                           g.payload.data(), g.payload.size()) >= 0;
+    return wirelessManager->sendEspNowData(g.destination.data(), g.type, g.payload.data(),
+                                           g.payload.size()) >= 0;
 }

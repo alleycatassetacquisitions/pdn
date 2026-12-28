@@ -83,15 +83,14 @@ SymbolApp* symbolApp = nullptr;
 SymbolWirelessManager* symbolWirelessManager = nullptr;
 RemoteDebugManager* remoteDebugManager = nullptr;
 
-void setupEspNow(RemoteDebugManager* remoteDebugManager,
-                 PeerCommsInterface* peerCommsDriver) {
+void setupEspNow(RemoteDebugManager* remoteDebugManager, PeerCommsInterface* peerCommsDriver) {
     // Register packet handlers
     peerCommsDriver->setPacketHandler(
-        PktType::kDebugPacket,
-        [](const uint8_t* srcAddr, const uint8_t* data, const size_t len, void* userArg) {
-            ((RemoteDebugManager*)userArg)->ProcessDebugPacket(srcAddr, data, len);
-        },
-        remoteDebugManager);
+    PktType::kDebugPacket,
+    [](const uint8_t* srcAddr, const uint8_t* data, const size_t len, void* userArg) {
+        ((RemoteDebugManager*)userArg)->ProcessDebugPacket(srcAddr, data, len);
+    },
+    remoteDebugManager);
 }
 
 static void setup() {
@@ -160,8 +159,8 @@ static void setup() {
     pdn->begin();
     // Create wireless managers
     LOG_I("SETUP", "Creating SymbolWirelessManager...");
-    symbolWirelessManager = new SymbolWirelessManager(pdn->getWirelessManager(),
-                                                      pdn->getRemoteDeviceCoordinator());
+    symbolWirelessManager =
+    new SymbolWirelessManager(pdn->getWirelessManager(), pdn->getRemoteDeviceCoordinator());
     LOG_I("SETUP", "Creating RemoteDebugManager...");
     remoteDebugManager = new RemoteDebugManager(peerCommsDriver);
     
@@ -178,8 +177,8 @@ static void setup() {
     gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
 
     GameContext gameContext = gameSession->getContext();
-    playerFetchApp = new PlayerFetchApp(pdn->getWirelessManager(),
-                                        pdn->getFirmwareUpdateManager(), playerProvider);
+    playerFetchApp =
+    new PlayerFetchApp(pdn->getWirelessManager(), pdn->getFirmwareUpdateManager(), playerProvider);
     hubApp = new HubApp(gameContext);
     matchApp = new MatchApp(gameContext);
     shootoutApp = new ShootoutApp(gameContext);

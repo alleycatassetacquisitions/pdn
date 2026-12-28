@@ -89,10 +89,8 @@ public:
     void processPacket(const MatchPacket& packet, const uint8_t macAddr[6] = nullptr) {
         uint8_t defaultMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
         const uint8_t* mac = macAddr ? macAddr : defaultMac;
-        wirelessManager->deliverBytesTo(
-            mac,
-            reinterpret_cast<const uint8_t*>(&packet),
-            sizeof(packet));
+        wirelessManager->deliverBytesTo(mac, reinterpret_cast<const uint8_t*>(&packet),
+                                        sizeof(packet));
     }
 
     // All members are public for access from standalone test functions
@@ -128,7 +126,8 @@ private:
         matchManager->initialize(player, &storage);
         matchManager->setRemoteDeviceCoordinator(&fakeRdc);
 
-        // Must match processPacket's defaultMac so isFromActiveMatchOpponent accepts delivered frames.
+        // Must match processPacket's defaultMac so isFromActiveMatchOpponent accepts delivered
+        // frames.
         uint8_t opponentMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
         matchManager->initializeMatch(opponentMac);
         matchManager->setMatchLocalStartTime(DEFAULT_START_TIME);
@@ -181,16 +180,16 @@ public:
         ON_CALL(bountyPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
     }
 
+    /** Delivers the latest hunter frame to the bounty radio. */
     void hunterSendsToBounty() {
         uint8_t macAddr[6] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
-        bountyWirelessManager->deliverFrameFrom(
-            macAddr, hunterWirelessManager->lastFrame());
+        bountyWirelessManager->deliverFrameFrom(macAddr, hunterWirelessManager->lastFrame());
     }
 
+    /** Delivers the latest bounty frame to the hunter radio. */
     void bountySendsToHunter() {
         uint8_t macAddr[6] = {0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB};
-        hunterWirelessManager->deliverFrameFrom(
-            macAddr, bountyWirelessManager->lastFrame());
+        hunterWirelessManager->deliverFrameFrom(macAddr, bountyWirelessManager->lastFrame());
     }
 
     // All members are public for access from standalone test functions
@@ -305,14 +304,14 @@ inline void packetParsingSuppressesRetransmit(PacketParsingTests* suite) {
     uint8_t macAddr[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
 
     EXPECT_FALSE(suite->matchManager->getHasReceivedDrawResult());
-    suite->wirelessManager->deliverBytesTo(
-        macAddr, reinterpret_cast<const uint8_t*>(&packet), sizeof(packet));
+    suite->wirelessManager->deliverBytesTo(macAddr, reinterpret_cast<const uint8_t*>(&packet),
+                                           sizeof(packet));
     EXPECT_TRUE(suite->matchManager->getHasReceivedDrawResult());
     EXPECT_EQ(suite->matchManager->getCurrentMatch()->getBountyDrawTime(), 180);
 
     suite->matchManager->getCurrentMatch()->setBountyDrawTime(0);
-    suite->wirelessManager->deliverBytesTo(
-        macAddr, reinterpret_cast<const uint8_t*>(&packet), sizeof(packet));
+    suite->wirelessManager->deliverBytesTo(macAddr, reinterpret_cast<const uint8_t*>(&packet),
+                                           sizeof(packet));
     EXPECT_EQ(suite->matchManager->getCurrentMatch()->getBountyDrawTime(), 0);
 }
 
@@ -321,8 +320,8 @@ inline void packetParsingRejectsMalformedPacket(PacketParsingTests* suite) {
     packet.seqId = 4;
     uint8_t macAddr[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
 
-    suite->wirelessManager->deliverBytesTo(
-        macAddr, reinterpret_cast<const uint8_t*>(&packet), sizeof(packet) - 1);
+    suite->wirelessManager->deliverBytesTo(macAddr, reinterpret_cast<const uint8_t*>(&packet),
+                                           sizeof(packet) - 1);
 
     EXPECT_FALSE(suite->matchManager->getHasReceivedDrawResult());
 }
@@ -429,7 +428,8 @@ class StateFlowIntegrationTests : public SingleDeviceTestFixture {
 public:
     void SetUp() override {
         SingleDeviceTestFixture::SetUp();
-        posseManager = new PosseManager(player, deviceWirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, deviceWirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         ctx.player = player;
         ctx.matchManager = matchManager;

@@ -40,9 +40,8 @@ void PlayerFetchApp::populateStateMap() {
 
     // Nothing checks a top-level app's own transition list, so registration's
     // hand-off to gameplay lives on the state that triggers it.
-    welcome->addAppTransition(
-        [welcome]() { return welcome->transitionToAwaken(); },
-        StateId(HUB_APP_ID));
+    welcome->addAppTransition([welcome]() { return welcome->transitionToAwaken(); },
+                              StateId(HUB_APP_ID));
 
     stateMap.push_back(pinEntry);
     stateMap.push_back(fetchUser);

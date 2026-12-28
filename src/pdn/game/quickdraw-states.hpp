@@ -66,6 +66,7 @@ enum QuickdrawStateId {
 
 class Sleep : public TypedState<PDN> {
 public:
+    /** Creates the dormant state that precedes the wake sequence. */
     explicit Sleep(const GameContext& ctx);
     ~Sleep();
 
@@ -83,6 +84,7 @@ private:
 
 class AwakenSequence : public TypedState<PDN> {
 public:
+    /** Creates the wake sequence that leads into idle play. */
     explicit AwakenSequence(const GameContext& ctx);
     ~AwakenSequence() override;
     void onStateMounted(PDN* pdn) override;
@@ -101,6 +103,7 @@ private:
 
 class Idle : public ConnectState<PDN> {
 public:
+    /** Creates the state that displays player stats and waits for a game connection. */
     explicit Idle(const GameContext& ctx);
     ~Idle();
 
@@ -138,6 +141,7 @@ private:
 
 class SupporterReady : public ConnectState<PDN> {
 public:
+    /** Creates the state where a supporter follows the challenger's draw. */
     explicit SupporterReady(const GameContext& ctx);
     ~SupporterReady();
 
@@ -383,6 +387,7 @@ private:
 
 class Win : public TypedState<PDN> {
 public:
+    /** Creates the victory state for the completed match. */
     explicit Win(const GameContext& ctx);
     ~Win();
 
@@ -402,6 +407,7 @@ private:
 
 class Lose : public TypedState<PDN> {
 public:
+    /** Creates the defeat state for the completed match. */
     explicit Lose(const GameContext& ctx);
     ~Lose();
 
@@ -421,6 +427,7 @@ private:
 
 class UploadMatchesState : public TypedState<PDN> {
 public:
+    /** Creates the state that uploads stored match results before sleep. */
     explicit UploadMatchesState(const GameContext& ctx);
     ~UploadMatchesState();
 
@@ -445,6 +452,7 @@ private:
 
 class ShootoutProposal : public TypedState<PDN> {
 public:
+    /** Creates the state where ring members confirm tournament participation. */
     explicit ShootoutProposal(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -467,6 +475,7 @@ public:
 
 class ShootoutSpectator : public TypedState<PDN> {
 public:
+    /** Creates the state that displays the current pairing to spectators. */
     explicit ShootoutSpectator(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -486,6 +495,7 @@ public:
 
 class ShootoutFinalStandings : public TypedState<PDN> {
 public:
+    /** Creates the winner display shown until the ring opens. */
     explicit ShootoutFinalStandings(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -495,13 +505,14 @@ public:
     bool transitionToSleep();
 
 private:
-    ShootoutManager* shootout_;
+    ShootoutManager* shootoutManager = nullptr;
     RemoteDeviceCoordinator* remoteDeviceCoordinator;
     bool shouldGoToSleep_ = false;
 };
 
 class ShootoutAborted : public TypedState<PDN> {
 public:
+    /** Creates the timed cancellation display shown before returning to idle. */
     explicit ShootoutAborted(const GameContext& ctx);
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -510,7 +521,7 @@ public:
     bool transitionToIdle();
 
 private:
-    ShootoutManager* shootout_;
+    ShootoutManager* shootoutManager = nullptr;
     SimpleTimer displayTimer_;
     bool shouldGoToIdle_ = false;
     static constexpr unsigned long ABORTED_DISPLAY_MS = 2000;
@@ -518,6 +529,7 @@ private:
 
 class SymbolState : public ConnectState<PDN> {
 public:
+    /** Creates the state that displays and exchanges symbols with the connected device. */
     explicit SymbolState(const GameContext& ctx);
     ~SymbolState();
 
@@ -563,6 +575,7 @@ private:
 
 class SymbolMatched : public ConnectState<PDN> {
 public:
+    /** Creates the state that displays a successful symbol match. */
     explicit SymbolMatched(const GameContext& ctx);
     ~SymbolMatched();
 

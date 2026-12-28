@@ -58,5 +58,6 @@ private:
     Resender resender;
     ReliableChannel<SymbolMatchPacket> channel;
 
-    std::map<SerialIdentifier, std::function<void(const SymbolMatchCommand&)>> packetReceivedCallbacks;
+    std::map<SerialIdentifier, std::function<void(const SymbolMatchCommand&)>>
+    packetReceivedCallbacks;
 };

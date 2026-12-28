@@ -28,11 +28,13 @@ void MatchSuccess::onStateMounted(FDN* fdn) {
     d->drawCenteredText(FDN_CODEWORD, 38);
     d->render();
 
-    for (SerialIdentifier jack : {SerialIdentifier::INPUT_JACK, SerialIdentifier::INPUT_JACK_SECONDARY}) {
+    for (SerialIdentifier jack :
+         {SerialIdentifier::INPUT_JACK, SerialIdentifier::INPUT_JACK_SECONDARY}) {
         const uint8_t* peerMac = remoteDeviceCoordinator->getPeerMac(jack);
         if (peerMac) {
             symbolWirelessManager->setMacPeer(peerMac);
-            symbolWirelessManager->sendPacket(SMCommand::SYMBOL_MATCH_SUCCESS, SymbolId::SYMBOL_A, jack);
+            symbolWirelessManager->sendPacket(SMCommand::SYMBOL_MATCH_SUCCESS, SymbolId::SYMBOL_A,
+                                              jack);
         }
     }
 }
