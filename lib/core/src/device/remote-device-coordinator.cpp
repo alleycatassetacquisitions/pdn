@@ -569,11 +569,14 @@ void RemoteDeviceCoordinator::publishHelloState() {
     publishDelta();
 }
 
-bool RemoteDeviceCoordinator::ringRosterReady() const {
-    return ringLatched && upstreamRingClosed && isChainLink(SerialIdentifier::INPUT_JACK) &&
-           !downstream.empty() && downstream.size() < MAX_CHAIN_MEMBERS &&
-           downstream.back() ==
-           helloByJack[jackIndex(SerialIdentifier::INPUT_JACK)].machine->peer();
+RingRosterStatus RemoteDeviceCoordinator::getRingRosterStatus() const {
+    if (!ringLatched || !upstreamRingClosed || !isChainLink(SerialIdentifier::INPUT_JACK))
+        return RingRosterStatus::INCOMPLETE;
+    if (downstream.size() >= MAX_CHAIN_MEMBERS) return RingRosterStatus::OVERSIZED;
+    if (downstream.empty() ||
+        downstream.back() != helloByJack[jackIndex(SerialIdentifier::INPUT_JACK)].machine->peer())
+        return RingRosterStatus::INCOMPLETE;
+    return RingRosterStatus::READY;
 }
 
 bool RemoteDeviceCoordinator::isInRing() const {

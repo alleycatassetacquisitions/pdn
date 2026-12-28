@@ -41,6 +41,8 @@ enum class ChainRole {
     RING = 3,
 };
 
+enum class RingRosterStatus { INCOMPLETE, READY, OVERSIZED };
+
 class RemoteDeviceCoordinator {
     // Reaches the owned transport to inject SEND_SUCCESS / inbound contexts without
     // a radio; the transport stays out of the public API.
@@ -132,8 +134,8 @@ public:
      * learn it from the HELLO ring flag relayed down the chain.
      */
     virtual bool isInRing() const;
-    /** True once the head sees both the returned ring flag and the complete ordered path. */
-    virtual bool ringRosterReady() const;
+    /** Head-only: a full downstream prefix already proves overflow, even without its tail. */
+    virtual RingRosterStatus getRingRosterStatus() const;
 
     /**
      * Registers the per-jack connect/disconnect observer. The connect fires

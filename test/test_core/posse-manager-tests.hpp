@@ -83,6 +83,16 @@ public:
         rdc.sync(&device);
     }
 
+    /** A snapshot from the direct neighbor naming its currently connected child. */
+    ChainJoinPayload branchReport(const uint8_t* child) const {
+        ChainJoinPayload report{};
+        memcpy(report.challengerMac, localMac, 6);
+        memcpy(report.descendants[0], child, 6);
+        report.count = 1;
+        report.seqId = 1;
+        return report;
+    }
+
     /** Brings the supporter-side jack up against supporterMac. */
     void connectInputJack(bool isHunter = true) {
         connectJackTo(inJack, supporterMac, nullptr, isHunter);
@@ -359,9 +369,7 @@ inline void posseConfirmBufferedUntilOriginatorJoinsChain(PosseManagerTests* sui
     posse.onConfirmReceived(multiHopMac);
     ASSERT_EQ(posse.getConfirmedSupporterCount(), 0u);
 
-    // The join lands: multiHopMac sits somewhere behind the direct supporter-jack
-    // peer and has just named this device as its challenger.
-    posse.onChainJoinReceived(multiHopMac, suite->localMac);
+    posse.onChainJoinReceived(suite->supporterMac, suite->branchReport(multiHopMac));
 
     posse.onChainStateChanged();
 
@@ -390,7 +398,7 @@ inline void posseStrangerConfirmsCannotSilenceRealSupporter(PosseManagerTests* s
     // A genuine multi-hop supporter presses afterwards and joins the roster.
     uint8_t realMac[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
     posse.onConfirmReceived(realMac);
-    posse.onChainJoinReceived(realMac, suite->localMac);
+    posse.onChainJoinReceived(suite->supporterMac, suite->branchReport(realMac));
     posse.onChainStateChanged();
 
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
@@ -408,15 +416,87 @@ inline void posseChainJoinForAnotherChallengerIsIgnored(PosseManagerTests* suite
 
     uint8_t otherChallenger[6] = {0x99, 0x99, 0x99, 0x99, 0x99, 0x99};
     uint8_t foreignSupporter[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
-    posse.onChainJoinReceived(foreignSupporter, otherChallenger);
+    ChainJoinPayload report = suite->branchReport(foreignSupporter);
+    memcpy(report.challengerMac, otherChallenger, 6);
+    posse.onChainJoinReceived(suite->supporterMac, report);
     posse.onConfirmReceived(foreignSupporter);
 
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 0u);
     EXPECT_EQ(posse.getBoostMs(), 0u);
 
-    // The same device, now naming us, is admitted — the MAC was never the issue.
-    posse.onChainJoinReceived(foreignSupporter, suite->localMac);
+    // Naming this challenger is insufficient without the supporter-jack path.
+    report = suite->branchReport(foreignSupporter);
+    posse.onChainJoinReceived(foreignSupporter, report);
+    EXPECT_EQ(posse.getConfirmedSupporterCount(), 0u);
+    EXPECT_EQ(posse.getSupporterChainPeers().size(), 1u);
+}
+
+inline void posseFullBranchKeepsExistingBoosts(PosseManagerTests* suite) {
+    suite->setupHunterChallenger();
+    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
+    ChainJoinPayload report{};
+    memcpy(report.challengerMac, suite->localMac, 6);
+    report.seqId = 1;
+    report.count = ChainJoinPayload::MAX_SUPPORTERS - 1;
+    for (size_t i = 0; i < report.count; ++i) {
+        report.descendants[i][5] = static_cast<uint8_t>(i + 1);
+    }
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    posse.onConfirmReceived(suite->supporterMac);
+    for (size_t i = 0; i < report.count; ++i)
+        posse.onConfirmReceived(report.descendants[i]);
+    ASSERT_EQ(posse.getBoostMs(), PosseManager::getMaxBoostMs());
+
+    ++report.count;
+    ++report.seqId;
+    report.descendants[0][5] = 0xFF;
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    posse.onConfirmReceived(report.descendants[0]);
+    EXPECT_EQ(posse.getBoostMs(), PosseManager::getMaxBoostMs());
+    const std::vector<std::array<uint8_t, 6>> peers = posse.getSupporterChainPeers();
+    ASSERT_EQ(peers.size(), 21u);
+    EXPECT_EQ(peers[1][5], 1);
+
+    // The first confirmed descendant departs. Remaining confirmations still
+    // buy the full boost; a later departure below the scoring ceiling costs it.
+    ++report.seqId;
+    report.count = 19;
+    memmove(report.descendants[0], report.descendants[1], 6 * report.count);
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    EXPECT_EQ(posse.getConfirmedSupporterCount(), 20u);
+    EXPECT_EQ(posse.getBoostMs(), 270u);
+    ++report.seqId;
+    report.count = 16;
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    EXPECT_EQ(posse.getConfirmedSupporterCount(), 17u);
+    EXPECT_EQ(posse.getBoostMs(), 255u);
+}
+
+inline void posseLostBranchReportExpiresWithoutRestoringOldPress(PosseManagerTests* suite) {
+    suite->setupHunterChallenger();
+    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
+    uint8_t tail[6] = {2, 1, 2, 3, 4, 5};
+    ChainJoinPayload report = suite->branchReport(tail);
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    posse.onConfirmReceived(tail);
+    posse.onConfirmReceived(suite->supporterMac);
+    ASSERT_EQ(posse.getConfirmedSupporterCount(), 2u);
+
+    suite->fakeClock->advance(4 * PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS);
+    posse.sync();
+    EXPECT_EQ(posse.getSupporterChainPeers().size(), 1u);
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
+    ++report.seqId;
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    EXPECT_EQ(posse.getSupporterChainPeers().size(), 2u);
+    EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
+
+    ChainJoinPayload departure = report;
+    ++departure.seqId;
+    departure.count = 0;
+    posse.onChainJoinReceived(suite->supporterMac, departure);
+    posse.onChainJoinReceived(suite->supporterMac, report);
+    EXPECT_EQ(posse.getSupporterChainPeers().size(), 1u);
 }
 
 // Head transfer swaps the challenger under a supporter that already pressed. The
@@ -1211,14 +1291,13 @@ inline void posseThreeDeviceConfirm(PosseManagerTests* suite) {
     EXPECT_EQ(memcmp(confirmTarget.data(), macA, 6), 0);  // direct to A
     EXPECT_EQ(memcmp(confirmPayload.originatorMac, suite->localMac, 6), 0);
 
-    // Leg 4: Challenger A receives and records. The originator is two cables away,
-    // so A places it from the join it sent, not from any jack of A's own.
+    // Leg 4: A's direct supporter independently reports the originator.
     suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/false);
     PosseManager a(&suite->player, suite->device.wirelessManager, &suite->rdc);
     ASSERT_TRUE(a.isChallenger());
 
     uint8_t distantMac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
-    a.onChainJoinReceived(distantMac, suite->localMac);
+    a.onChainJoinReceived(suite->supporterMac, suite->branchReport(distantMac));
     a.onConfirmReceived(distantMac);
     EXPECT_EQ(a.getBoostMs(), 15u);
 }

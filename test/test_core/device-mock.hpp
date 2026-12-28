@@ -319,7 +319,11 @@ public:
     /** The role this stand-in reports; RING by default. */
     ChainRole getChainRole() const override { return chainRole; }
     /** The fixture supplies a complete roster whenever it plays the head. */
-    bool ringRosterReady() const override { return chainRole == ChainRole::RING; }
+    RingRosterStatus getRingRosterStatus() const override {
+        if (chainRole != ChainRole::RING) return RingRosterStatus::INCOMPLETE;
+        return chainMembers.size() >= MAX_CHAIN_MEMBERS ? RingRosterStatus::OVERSIZED
+                                                        : RingRosterStatus::READY;
+    }
     /** The roster this stand-in serves, as a real head's RDC would. */
     std::vector<std::array<uint8_t, 6>> getChainMembers() const override { return chainMembers; }
     /**

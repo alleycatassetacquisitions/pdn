@@ -49,9 +49,7 @@ public:
     /** True when this hunter has a connected bounty on its opponent jack outside a ring. */
     bool canInitiateMatch() const;
     /**
-     * This challenger's supporter chain at any depth: the direct supporter-jack
-     * peer, which a cable proves, plus every device that named this one as its
-     * challenger in a kChainJoin. Empty inside a ring, which has no challenger.
+     * Connected same-role branch on the supporter jack, nearest supporter first.
      */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
@@ -81,19 +79,14 @@ public:
     /** Stops retries for the supporter that acknowledged this game event. */
     void onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
-    /**
-     * True when a broadcast game event names the challenger this device follows.
-     * The frame reaches every device in radio range, so this is the only thing
-     * separating our challenger's round from a neighbouring chain's.
-     */
-    bool isEventFromOwnChallenger(const uint8_t* eventChallengerMac) const;
+    /** Accepts only broadcasts sent by, and naming, this supporter's current challenger. */
+    bool isEventFromOwnChallenger(const uint8_t* senderMac,
+                                  const uint8_t* eventChallengerMac) const;
 
     /**
-     * Challenger-side: records `supporterMac` as part of this device's chain, so
-     * a press from a device it shares no cable with can be counted. Ignores a
-     * join naming any challenger but this device.
+     * Replaces the branch reported by the connected same-role supporter-jack peer.
      */
-    void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChallengerMac);
+    void onChainJoinReceived(const uint8_t* fromMac, const ChainJoinPayload& report);
     /** Records a supporter press from originatorMac; chain membership is filtered when read. */
     void onConfirmReceived(const uint8_t* originatorMac);
     /** Updates challenger identity and supporter membership after a topology change. */
@@ -118,10 +111,8 @@ public:
     void sync();
 
     static constexpr unsigned long BOOST_PER_SUPPORTER_MS = 15;
-    /** The boost with every supporter slot confirmed: the most a draw can earn. */
-    static constexpr unsigned long getMaxBoostMs() {
-        return MAX_CHAIN_SUPPORTERS * BOOST_PER_SUPPORTER_MS;
-    }
+    /** A match scores at most 18 presses, independently of the enrollment capacity. */
+    static constexpr unsigned long getMaxBoostMs() { return 18 * BOOST_PER_SUPPORTER_MS; }
     /** Must exceed the retry span so the backstop does not supersede a live entry and reset its
      * retry window. */
     static constexpr unsigned long ROLE_ANNOUNCE_BACKSTOP_MS = Resender::STALE_AFTER_MS;
@@ -151,27 +142,19 @@ private:
     SerialIdentifier opponentJack() const;
     SerialIdentifier supporterJack() const;
 
-    // Tells the challenger this device follows that it exists. The challenger cannot
-    // discover a supporter it shares no cable with any other way.
-    void announceToChallenger();
+    void reportSupporterBranch();
+    void refreshDirectSupporter();
+    void removeConfirm(const uint8_t* mac);
 
     std::optional<bool> peerIsHunter(SerialIdentifier jack) const;
 
     // Ceiling shared by the roll call and the supporter roster: the longest
     // supporter chain a match is built for. Both buffers hold one MAC per
     // supporter, so one number bounds both.
-    static constexpr size_t MAX_CHAIN_SUPPORTERS = 18;
+    static constexpr size_t MAX_CHAIN_SUPPORTERS = ChainJoinPayload::MAX_SUPPORTERS;
     using MacSlots = std::array<std::array<uint8_t, 6>, MAX_CHAIN_SUPPORTERS>;
 
-    // Appends `mac` to a slot buffer, deduped. Full means overwrite oldest, not
-    // refuse newest: refusing would let anything on the channel — the packet
-    // handler cannot prove a sender is a member — wedge the slots shut and
-    // silence every real supporter for the round.
-    static void recordMac(MacSlots& slots, std::atomic<size_t>& count, size_t& writeIndex,
-                          const uint8_t* mac);
     static bool containsMac(const MacSlots& slots, size_t count, const uint8_t* mac);
-
-    size_t lastSupporterChainCount = 0;
     bool wasInRing = false;
 
     std::atomic<bool> confirmSent{false};
@@ -183,21 +166,15 @@ private:
     // its join lands, and an unplugged supporter stops counting, with nothing to
     // re-offer or evict on a topology event.
     //
-    // Fixed slots rather than a vector: packets append to this while a match is
-    // running and the press path scans it to price the shot, so it must not
-    // allocate, and the overwrite contract above needs a hard ceiling to be
-    // expressible at all.
+    // Unknown early presses may use spare slots, but never displace a member.
     MacSlots receivedConfirms{};
     std::atomic<size_t> receivedConfirmCount{0};
-    size_t receivedConfirmWrite = 0;
+    size_t nextPendingConfirm = 0;
 
-    // Supporters that named this device as their challenger. Everything past the
-    // direct supporter-jack peer lives here and nowhere else: the role cascade
-    // only travels downstream, so a challenger has no way to see the far end of
-    // its own chain until that end says so.
     MacSlots supporterRoster{};
-    std::atomic<size_t> supporterRosterCount{0};
-    size_t supporterRosterWrite = 0;
+    size_t supporterRosterCount = 0;
+    uint8_t lastReportSeqId = 0;
+    SimpleTimer branchReportTimer;
 
     std::optional<std::array<uint8_t, 6>> challengerMac;
 

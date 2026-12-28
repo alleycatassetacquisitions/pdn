@@ -1895,8 +1895,6 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
     ChainGameEventPayload countdown{};
     countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
     countdown.seqId = 0;
-    // The frame is broadcast and the challenger it names is what admits it, so an
-    // unset challengerMac here would be dropped before the reset under test runs.
     memcpy(countdown.challengerMac, challenger, 6);
     suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
                                  sizeof(countdown), suite->chainGameEventCtx);
@@ -1939,11 +1937,15 @@ inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* 
     countdown.seqId = 0;
     memcpy(countdown.challengerMac, challenger, 6);
     ASSERT_NE(suite->chainGameEventHandler, nullptr);
-    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
-                                 sizeof(countdown), suite->chainGameEventCtx);
-
     SupporterReady* supporterReady =
     static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
+    const uint8_t otherRadio[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
+    suite->chainGameEventHandler(otherRadio, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    EXPECT_FALSE(supporterReady->buttonArmed);
+
+    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
     EXPECT_TRUE(supporterReady->buttonArmed);
 
     delete hub;

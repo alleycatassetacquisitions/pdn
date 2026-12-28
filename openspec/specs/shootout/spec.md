@@ -135,8 +135,13 @@ When every member of a roster of at least two devices has confirmed, a device SH
 - **THEN** it enters BRACKET_REVEAL, draws a permutation of {A, B, C, D}, and sends BRACKET reliably to B, C, and D
 
 #### Scenario: Ring larger than the bracket frame
-- **WHEN** the head sees 65 members including itself during proposal
-- **THEN** the coordinator aborts without drawing a bracket
+- **WHEN** the ring closure flag has returned to the head and the head discovers 64 downstream members, either on initial discovery or during a proposal
+- **THEN** the head counts itself as at least the 65th member and aborts without announcing a partial roster or drawing a bracket
+- **AND** returning to idle does not restart the proposal while the same oversized ring remains
+
+#### Scenario: Path still being discovered
+- **WHEN** the head has discovered fewer than 64 downstream members but its ordered path has not reached its input peer
+- **THEN** it waits without announcing a roster or accepting confirmations
 
 #### Scenario: Roster below the floor
 - **WHEN** a roster holds fewer than two devices
@@ -286,7 +291,7 @@ A device SHALL abort the tournament when any of these happens:
 
 Aborting SHALL do nothing in a terminal phase. Otherwise the device SHALL clear all tournament state, including its coordinator claim and roster, enter ABORTED, and send ABORT reliably to its bracket, or to its confirmed set if no bracket exists. For roster overflow the head SHALL notify the last announced roster, including unconfirmed peers, or the current roster if none was announced. The ABORT fan-out and any TOURNAMENT_END in flight SHALL keep retransmitting through later resets. Every other in-flight command SHALL be cancelled.
 
-A device receiving ABORT SHALL ignore it unless the sender is in its bracket, confirmed set, or roster. It SHALL acknowledge it, and SHALL abort locally without re-broadcasting, unless it is in IDLE or a terminal phase. The ABORTED screen SHALL show for 2 seconds, and then the device returns to idle.
+A device receiving ABORT SHALL ignore it unless the sender is in its bracket, confirmed set, or roster, or it is idle and the sender heads its physical ring. The idle member can thus acknowledge initial overflow before any roster announcement. It SHALL acknowledge an accepted ABORT, and SHALL abort locally without re-broadcasting, unless it is in IDLE or a terminal phase. An idle member SHALL discard a pending proposal withdrawn by its head. The ABORTED screen SHALL show for 2 seconds, and then the device returns to idle.
 
 #### Scenario: Cable flap absorbed
 - **WHEN** a device in the proposal phase leaves the ring and is back on it within 500 ms

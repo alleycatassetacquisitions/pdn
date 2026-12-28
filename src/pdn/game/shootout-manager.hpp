@@ -274,6 +274,8 @@ private:
     // After link loss the old offer can restore the roster, but only a distinct
     // offer establishes ordering again: a restarted head may count from one.
     bool proposalOrderInterrupted = false;
+    // Survives the aborted screen's reset while the same oversized ring stays cabled.
+    bool ringOverflowReported = false;
 
     // Retransmits for every command family this manager sends. Owned here, not
     // shared with the coordinator's: a fan-out armed by this manager must die

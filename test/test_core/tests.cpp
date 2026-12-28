@@ -1856,6 +1856,14 @@ TEST_F(PosseManagerTests, chainJoinForAnotherChallengerIsIgnored) {
     posseChainJoinForAnotherChallengerIsIgnored(this);
 }
 
+TEST_F(PosseManagerTests, fullBranchKeepsExistingBoosts) {
+    posseFullBranchKeepsExistingBoosts(this);
+}
+
+TEST_F(PosseManagerTests, lostBranchReportExpiresWithoutRestoringOldPress) {
+    posseLostBranchReportExpiresWithoutRestoringOldPress(this);
+}
+
 TEST_F(PosseManagerTests, confirmResentWhenChallengerChanges) {
     posseConfirmResentWhenChallengerChanges(this);
 }
@@ -1981,6 +1989,18 @@ TEST_F(PosseMultiDeviceFixture, confirmDeliveredToChallenger) {
 
 TEST_F(PosseMultiDeviceFixture, boostScalesWithChainDepth) {
     posseMultiDeviceBoostScalesWithChainDepth(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, bountyBranchTracksDeparture) {
+    posseMultiDeviceBountyBranchTracksDeparture(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, branchGrowthStopsAtCapacity) {
+    posseMultiDeviceBranchGrowthStopsAtCapacity(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, backstopRepairsMissedAnnounce) {
+    posseMultiDeviceBackstopRepairsMissedAnnounce(this);
 }
 
 TEST_F(PosseMultiDeviceFixture, gameEventReachesDistantSupporter) {
