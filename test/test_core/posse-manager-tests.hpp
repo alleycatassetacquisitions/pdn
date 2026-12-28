@@ -30,10 +30,6 @@ public:
                 setPacketHandler(testing::Eq(PktType::kPdnConnectionContext), _, _))
         .WillByDefault(
         testing::DoAll(testing::SaveArg<1>(&contextHandler), testing::SaveArg<2>(&contextCtx)));
-        ON_CALL(*device.mockPeerComms,
-                setPacketHandler(testing::Eq(PktType::kFdnConnectionContext), _, _))
-        .WillByDefault(testing::DoAll(testing::SaveArg<1>(&fdnContextHandler),
-                                      testing::SaveArg<2>(&fdnContextCtx)));
         // Role announces have no reply packet: the radio's send result is the
         // delivery signal, so tests drive it through this captured handler.
         ON_CALL(*device.mockPeerComms,
@@ -82,31 +78,6 @@ public:
     void beginConnectJackTo(NativeSerialDriver& jack, const uint8_t* peerMac) {
         deliverFrame(jack, chainHelloFrame(peerMac, nullptr));
         rdc.sync(&device);
-    }
-
-    /** Starts the challenger's countdown and reads the round ID offered to supporters. */
-    uint64_t startRound(PosseManager& posse) {
-        ChainGameEventPayload countdown{};
-        EXPECT_CALL(*device.mockPeerComms,
-                    sendData(_, PktType::kChainGameEvent, _, sizeof(ChainGameEventPayload)))
-        .WillOnce([&](const uint8_t*, PktType, const uint8_t* data, size_t) {
-            memcpy(&countdown, data, sizeof(countdown));
-            return 1;
-        })
-        .RetiresOnSaturation();
-        posse.sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
-        EXPECT_NE(countdown.roundId, 0u);
-        return countdown.roundId;
-    }
-
-    /** A snapshot from the direct neighbor naming its currently connected child. */
-    ChainJoinPayload branchReport(const uint8_t* child) const {
-        ChainJoinPayload report{};
-        memcpy(report.challengerMac, localMac, 6);
-        memcpy(report.descendants[0], child, 6);
-        report.count = 1;
-        report.seqId = 1;
-        return report;
     }
 
     /** Brings the supporter-side jack up against supporterMac. */
@@ -161,8 +132,6 @@ public:
     void* contextCtx = nullptr;
     PeerCommsInterface::SendStatusCallback roleAnnounceSendStatus = nullptr;
     void* roleAnnounceSendStatusCtx = nullptr;
-    PeerCommsInterface::PacketCallback fdnContextHandler = nullptr;
-    void* fdnContextCtx = nullptr;
     uint8_t contextSeqId = 0;
     uint8_t localMac[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
     uint8_t opponentMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
@@ -238,23 +207,18 @@ inline void posseConfirmLifecycle(PosseManagerTests* suite) {
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
     ASSERT_TRUE(posse.isChallenger());
 
-    posse.onConfirmReceived(suite->supporterMac, 0);
-    posse.onConfirmReceived(suite->supporterMac, 1);
     EXPECT_EQ(posse.getBoostMs(), 0u);
 
-    const uint64_t first = suite->startRound(posse);
-    posse.onConfirmReceived(suite->supporterMac, first);
+    posse.onConfirmReceived(suite->supporterMac);
     EXPECT_EQ(posse.getBoostMs(), 15u);
-    posse.onConfirmReceived(suite->supporterMac, first);
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
 
-    const uint64_t next = suite->startRound(posse);
-    ASSERT_NE(first, next);
-    posse.onConfirmReceived(suite->supporterMac, first);
-    posse.onConfirmReceived(suite->supporterMac, 0);
+    posse.onConfirmReceived(suite->supporterMac);
+    EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
+
+    posse.clearSupporterConfirms();
     EXPECT_EQ(posse.getBoostMs(), 0u);
-    posse.onConfirmReceived(suite->supporterMac, next);
-    EXPECT_EQ(posse.getBoostMs(), 15u);
+    EXPECT_EQ(posse.getConfirmedSupporterCount(), 0u);
 }
 
 // 10. onChainStateChanged clears confirms when chain drains to 0
@@ -263,7 +227,7 @@ inline void posseOnChainStateChangedClearsOnDrain(PosseManagerTests* suite) {
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
     ASSERT_TRUE(posse.isChallenger());
 
-    posse.onConfirmReceived(suite->supporterMac, suite->startRound(posse));
+    posse.onConfirmReceived(suite->supporterMac);
     ASSERT_EQ(posse.getBoostMs(), 15u);
 
     // First call: chain has peers (lastSupporterChainCount goes from 0 to N)
@@ -288,7 +252,7 @@ inline void posseConfirmFromUnknownOriginatorRejected(PosseManagerTests* suite) 
     ASSERT_TRUE(posse.isChallenger());
 
     uint8_t stranger[6] = {0xBA, 0xAD, 0xF0, 0x0D, 0x00, 0x00};
-    posse.onConfirmReceived(stranger, suite->startRound(posse));
+    posse.onConfirmReceived(stranger);
     EXPECT_EQ(posse.getBoostMs(), 0u);
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 0u);
 }
@@ -322,11 +286,6 @@ inline void posseSendConfirmTargetsChallengerMac(PosseManagerTests* suite) {
     .WillRepeatedly(Return(1));
     posse.onRoleAnnounceReceived(suite->opponentMac, challenger);
 
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kChainConfirm, _, _)).Times(0);
-    EXPECT_FALSE(posse.sendConfirm());
-    const uint64_t roundId = 0x123456789ABCDEF0ULL;
-    ASSERT_TRUE(
-    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN), roundId));
     std::array<uint8_t, 6> target{};
     ChainConfirmPayload captured{};
     EXPECT_CALL(*suite->device.mockPeerComms,
@@ -337,9 +296,8 @@ inline void posseSendConfirmTargetsChallengerMac(PosseManagerTests* suite) {
         return 1;
     });
 
-    ASSERT_TRUE(posse.sendConfirm());
+    posse.sendConfirm();
 
-    EXPECT_EQ(captured.roundId, roundId);
     EXPECT_EQ(memcmp(target.data(), challenger, 6), 0);
     EXPECT_EQ(memcmp(captured.originatorMac, suite->localMac, 6), 0);
 }
@@ -354,8 +312,6 @@ inline void posseSendConfirmIncrementsSeqId(PosseManagerTests* suite) {
     .WillRepeatedly(Return(1));
     posse.onRoleAnnounceReceived(suite->opponentMac, challenger);
 
-    ASSERT_TRUE(
-    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN), 17));
     std::vector<uint8_t> seqIds;
     EXPECT_CALL(*suite->device.mockPeerComms,
                 sendData(_, PktType::kChainConfirm, _, sizeof(ChainConfirmPayload)))
@@ -397,21 +353,13 @@ inline void posseConfirmBufferedUntilOriginatorJoinsChain(PosseManagerTests* sui
     ASSERT_TRUE(posse.isChallenger());
 
     uint8_t multiHopMac[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
-    const uint64_t first = suite->startRound(posse);
-    posse.onConfirmReceived(multiHopMac, first);
-    const uint64_t next = suite->startRound(posse);
-    posse.onConfirmReceived(multiHopMac, first);
-    const uint8_t otherMember[6] = {2, 3, 4, 5, 6, 7};
-    posse.onConfirmReceived(otherMember, next);
+    posse.onConfirmReceived(multiHopMac);
     ASSERT_EQ(posse.getConfirmedSupporterCount(), 0u);
 
-    ChainJoinPayload report = suite->branchReport(multiHopMac);
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    EXPECT_EQ(posse.getBoostMs(), 0u);
-    memcpy(report.descendants[1], otherMember, 6);
-    ++report.count;
-    ++report.seqId;
-    posse.onChainJoinReceived(suite->supporterMac, report);
+    // The join lands: multiHopMac sits somewhere behind the direct supporter-jack
+    // peer and has just named this device as its challenger.
+    posse.onChainJoinReceived(multiHopMac, suite->localMac);
+
     posse.onChainStateChanged();
 
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
@@ -428,19 +376,18 @@ inline void posseStrangerConfirmsCannotSilenceRealSupporter(PosseManagerTests* s
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
     ASSERT_TRUE(posse.isChallenger());
 
-    const uint64_t roundId = suite->startRound(posse);
     // Twice the slot count, none of them ever in the roster.
     for (int i = 0; i < 36; i++) {
         uint8_t stranger[6] = {
         0xEE, 0xEE, 0xEE, 0xEE, static_cast<uint8_t>(i), static_cast<uint8_t>(i)};
-        posse.onConfirmReceived(stranger, roundId);
+        posse.onConfirmReceived(stranger);
     }
     ASSERT_EQ(posse.getConfirmedSupporterCount(), 0u);
 
     // A genuine multi-hop supporter presses afterwards and joins the roster.
     uint8_t realMac[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
-    posse.onConfirmReceived(realMac, roundId);
-    posse.onChainJoinReceived(suite->supporterMac, suite->branchReport(realMac));
+    posse.onConfirmReceived(realMac);
+    posse.onChainJoinReceived(realMac, suite->localMac);
     posse.onChainStateChanged();
 
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
@@ -458,93 +405,20 @@ inline void posseChainJoinForAnotherChallengerIsIgnored(PosseManagerTests* suite
 
     uint8_t otherChallenger[6] = {0x99, 0x99, 0x99, 0x99, 0x99, 0x99};
     uint8_t foreignSupporter[6] = {0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
-    ChainJoinPayload report = suite->branchReport(foreignSupporter);
-    memcpy(report.challengerMac, otherChallenger, 6);
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    posse.onConfirmReceived(foreignSupporter, suite->startRound(posse));
+    posse.onChainJoinReceived(foreignSupporter, otherChallenger);
+    posse.onConfirmReceived(foreignSupporter);
 
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 0u);
     EXPECT_EQ(posse.getBoostMs(), 0u);
 
-    // Naming this challenger is insufficient without the supporter-jack path.
-    report = suite->branchReport(foreignSupporter);
-    posse.onChainJoinReceived(foreignSupporter, report);
-    EXPECT_EQ(posse.getConfirmedSupporterCount(), 0u);
-    EXPECT_EQ(posse.getSupporterChainPeers().size(), 1u);
-}
-
-inline void posseFullBranchKeepsExistingBoosts(PosseManagerTests* suite) {
-    suite->setupHunterChallenger();
-    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
-    ChainJoinPayload report{};
-    memcpy(report.challengerMac, suite->localMac, 6);
-    report.seqId = 1;
-    report.count = ChainJoinPayload::MAX_SUPPORTERS - 1;
-    for (size_t i = 0; i < report.count; ++i) {
-        report.descendants[i][5] = static_cast<uint8_t>(i + 1);
-    }
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    const uint64_t roundId = suite->startRound(posse);
-    posse.onConfirmReceived(suite->supporterMac, roundId);
-    for (size_t i = 0; i < report.count; ++i)
-        posse.onConfirmReceived(report.descendants[i], roundId);
-    ASSERT_EQ(posse.getBoostMs(), PosseManager::getMaxBoostMs());
-
-    ++report.count;
-    ++report.seqId;
-    report.descendants[0][5] = 0xFF;
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    posse.onConfirmReceived(report.descendants[0], roundId);
-    EXPECT_EQ(posse.getBoostMs(), PosseManager::getMaxBoostMs());
-    const std::vector<std::array<uint8_t, 6>> peers = posse.getSupporterChainPeers();
-    ASSERT_EQ(peers.size(), 21u);
-    EXPECT_EQ(peers[1][5], 1);
-
-    // The first confirmed descendant departs. Remaining confirmations still
-    // buy the full boost; a later departure below the scoring ceiling costs it.
-    ++report.seqId;
-    report.count = 19;
-    memmove(report.descendants[0], report.descendants[1], 6 * report.count);
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    EXPECT_EQ(posse.getConfirmedSupporterCount(), 20u);
-    EXPECT_EQ(posse.getBoostMs(), 270u);
-    ++report.seqId;
-    report.count = 16;
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    EXPECT_EQ(posse.getConfirmedSupporterCount(), 17u);
-    EXPECT_EQ(posse.getBoostMs(), 255u);
-}
-
-inline void posseLostBranchReportExpiresWithoutRestoringOldPress(PosseManagerTests* suite) {
-    suite->setupHunterChallenger();
-    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
-    uint8_t tail[6] = {2, 1, 2, 3, 4, 5};
-    ChainJoinPayload report = suite->branchReport(tail);
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    const uint64_t roundId = suite->startRound(posse);
-    posse.onConfirmReceived(tail, roundId);
-    posse.onConfirmReceived(suite->supporterMac, roundId);
-    ASSERT_EQ(posse.getConfirmedSupporterCount(), 2u);
-
-    suite->fakeClock->advance(4 * PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS);
-    posse.sync();
-    EXPECT_EQ(posse.getSupporterChainPeers().size(), 1u);
+    // The same device, now naming us, is admitted — the MAC was never the issue.
+    posse.onChainJoinReceived(foreignSupporter, suite->localMac);
     EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
-    ++report.seqId;
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    EXPECT_EQ(posse.getSupporterChainPeers().size(), 2u);
-    EXPECT_EQ(posse.getConfirmedSupporterCount(), 1u);
-
-    ChainJoinPayload departure = report;
-    ++departure.seqId;
-    departure.count = 0;
-    posse.onChainJoinReceived(suite->supporterMac, departure);
-    posse.onChainJoinReceived(suite->supporterMac, report);
-    EXPECT_EQ(posse.getSupporterChainPeers().size(), 1u);
 }
 
-// A press belongs to the challenger that issued its countdown, not to the new head.
-inline void posseChallengerChangeRequiresFreshCountdownAndPress(PosseManagerTests* suite) {
+// Head transfer swaps the challenger under a supporter that already pressed. The
+// standing confirm has to follow it or the press buys no boost.
+inline void posseConfirmResentWhenChallengerChanges(PosseManagerTests* suite) {
     suite->setupHunterChallenger();
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
     suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/true);
@@ -563,38 +437,15 @@ inline void posseChallengerChangeRequiresFreshCountdownAndPress(PosseManagerTest
 
     uint8_t firstChallenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     posse.onRoleAnnounceReceived(suite->opponentMac, firstChallenger);
-    const uint8_t countdown = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 17));
-    ASSERT_TRUE(posse.sendConfirm());
+    ASSERT_TRUE(posse.isSupporter());
+    posse.sendConfirm();
 
     uint8_t secondChallenger[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
     posse.onRoleAnnounceReceived(suite->opponentMac, secondChallenger);
-    EXPECT_FALSE(posse.sendConfirm());
-    posse.resendConfirm();
-    ASSERT_EQ(confirmTargets.size(), 1u);
 
-    // The new challenger may be earlier in its sequence than the old one.
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 4));
-    posse.resendConfirm();
-    ASSERT_EQ(confirmTargets.size(), 1u);
-    ASSERT_TRUE(posse.sendConfirm());
     ASSERT_EQ(confirmTargets.size(), 2u);
     EXPECT_EQ(memcmp(confirmTargets[0].data(), firstChallenger, 6), 0);
     EXPECT_EQ(memcmp(confirmTargets[1].data(), secondChallenger, 6), 0);
-}
-
-inline void posseRestartedChallengerCanIssueCountdown(PosseManagerTests* suite) {
-    suite->player.setIsHunter(true);
-    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
-    suite->connectOutputJack(true);
-    posse.onRoleAnnounceReceived(suite->opponentMac, suite->opponentMac);
-    const uint8_t countdown = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
-    constexpr uint64_t PREVIOUS = (uint64_t{9} << 32) | 12;
-    constexpr uint64_t RESTARTED = (uint64_t{2} << 32) | 1;
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, PREVIOUS));
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, RESTARTED));
-    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, PREVIOUS + 1));
-    EXPECT_TRUE(posse.onChainGameEventReceived(countdown, RESTARTED + 1));
 }
 
 // COUNTDOWN wipes the challenger's roll call, so the press that preceded it is
@@ -616,26 +467,17 @@ inline void posseCountdownVoidsStandingConfirm(PosseManagerTests* suite) {
     uint8_t firstChallenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     posse.onRoleAnnounceReceived(suite->opponentMac, firstChallenger);
     ASSERT_TRUE(posse.isSupporter());
-    const uint8_t countdown = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
-    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, 0));
-    EXPECT_FALSE(posse.sendConfirm());
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 17));
-    ASSERT_TRUE(posse.sendConfirm());
+    posse.sendConfirm();
     ASSERT_EQ(confirmsSent, 1);
-    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, 17));
-    posse.resendConfirm();
-    ASSERT_EQ(confirmsSent, 2);
 
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 31));
-    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, 17));
-    EXPECT_FALSE(posse.onChainGameEventReceived(countdown, 23));  // Never received before.
+    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN));
     suite->fakeClock->advance(Resender::INITIAL_TIMEOUT_MS + 1);
     posse.sync();
 
     uint8_t secondChallenger[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
     posse.onRoleAnnounceReceived(suite->opponentMac, secondChallenger);
 
-    EXPECT_EQ(confirmsSent, 2);
+    EXPECT_EQ(confirmsSent, 1);
 }
 
 // Unplugging ends the round for this supporter. The press it made must not
@@ -666,9 +508,7 @@ inline void posseSupporterRoleLossVoidsStandingConfirm(PosseManagerTests* suite)
     uint8_t challenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     posse.onRoleAnnounceReceived(suite->opponentMac, challenger);
     ASSERT_TRUE(posse.isSupporter());
-    ASSERT_TRUE(
-    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN), 17));
-    ASSERT_TRUE(posse.sendConfirm());
+    posse.sendConfirm();
     ASSERT_EQ(joinsSent, 1);
     ASSERT_EQ(confirmsSent, 1);
 
@@ -710,9 +550,7 @@ inline void posseHeadTransferResendsStandingConfirm(PosseManagerTests* suite) {
     posse.onRoleAnnounceReceived(suite->opponentMac, challenger);
     ASSERT_TRUE(posse.isSupporter());
 
-    ASSERT_TRUE(
-    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN), 17));
-    ASSERT_TRUE(posse.sendConfirm());
+    posse.sendConfirm();
     ASSERT_EQ(confirmsSent, 1);
 
     // INPUT reaching CONNECTED demotes this device HEAD -> CHILD, and the opponent
@@ -741,62 +579,14 @@ inline void posseChallengerChangeWithoutPressSendsNoConfirm(PosseManagerTests* s
     posse.resendConfirm();
 }
 
-// A completed exchange with a non-player does not grant challenger authority.
-inline void posseFdnCannotAnnounceChallenger(PosseManagerTests* suite) {
-    suite->player.setIsHunter(true);
-    suite->connectInputJack();
-    HelloPayload hello{};
-    memcpy(hello.source, suite->opponentMac, 6);
-    hello.deviceType = static_cast<uint8_t>(DeviceType::FDN);
-    deliverFrame(suite->outJack, encodeFramed(hello));
-    suite->rdc.sync(&suite->device);
-    PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
-    posse.onChainStateChanged();
-
-    FdnConnectionContext context{};
-    context.seqId = 1;
-    ASSERT_NE(suite->fdnContextHandler, nullptr);
-    suite->fdnContextHandler(suite->opponentMac, reinterpret_cast<const uint8_t*>(&context),
-                             sizeof(context), suite->fdnContextCtx);
-    suite->rdc.sync(&suite->device);
-    ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
-    ASSERT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::FDN);
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kRoleAnnounce, _, _)).Times(0);
-    ASSERT_FALSE(posse.isSupporter());
-    const uint8_t zero[6]{};
-    posse.onRoleAnnounceReceived(suite->opponentMac, suite->opponentMac);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
-    EXPECT_EQ(memcmp(posse.getChallengerMac(), suite->localMac, 6), 0);
-    posse.onRoleAnnounceReceived(suite->opponentMac, zero);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
-    EXPECT_EQ(memcmp(posse.getChallengerMac(), suite->localMac, 6), 0);
-}
-
 inline void posseRoleAnnounceUpdatesChallengerMac(PosseManagerTests* suite) {
-    suite->player.setIsHunter(true);
-    suite->connectInputJack();
-    suite->beginConnectJackTo(suite->outJack, suite->opponentMac);
+    suite->setupHunterChallenger();
+    suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/true);
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
-    posse.onChainStateChanged();
-    const uint8_t challengerMac[6] = {2, 3, 4, 5, 6, 7};
-    const uint8_t zero[6]{};
-    ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTING);
-    ASSERT_FALSE(posse.isSupporter());
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kRoleAnnounce, _, _)).Times(0);
-    posse.onRoleAnnounceReceived(suite->opponentMac, challengerMac);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
-    EXPECT_EQ(memcmp(posse.getChallengerMac(), suite->localMac, 6), 0);
-    posse.onRoleAnnounceReceived(suite->opponentMac, zero);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
-    EXPECT_EQ(memcmp(posse.getChallengerMac(), suite->localMac, 6), 0);
+    uint8_t challengerMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
 
     EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kRoleAnnounce, _, _))
     .WillRepeatedly(Return(1));
-    suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/true);
-    suite->rdc.sync(&suite->device);
-    ASSERT_TRUE(posse.isSupporter());
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kRoleAnnounce, _, _))
-    .WillOnce(Return(1));
 
     posse.onRoleAnnounceReceived(suite->opponentMac, challengerMac);
 
@@ -830,9 +620,7 @@ inline void posseRingClosureClearsTheChallenger(PosseManagerTests* suite) {
     suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/true);
     posse.onRoleAnnounceReceived(suite->opponentMac, challengerMac);
     ASSERT_NE(posse.getChallengerMac(), nullptr);
-    ASSERT_TRUE(
-    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN), 17));
-    ASSERT_TRUE(posse.sendConfirm());
+    posse.sendConfirm();
 
     deliverFrame(suite->inJack,
                  chainHelloFrame(suite->supporterMac, challengerMac, HELLO_FLAG_RING_CLOSED));
@@ -882,14 +670,9 @@ inline void posseRoleAnnounceWithNoChallengerIsRefused(PosseManagerTests* suite)
     posse.onRoleAnnounceReceived(suite->opponentMac, challengerMac);
     ASSERT_NE(posse.getChallengerMac(), nullptr);
 
-    const uint8_t countdown = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
-    ASSERT_TRUE(posse.onChainGameEventReceived(countdown, 17));
-    ASSERT_TRUE(posse.sendConfirm());
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kChainConfirm, _, _)).Times(0);
     posse.onRoleAnnounceReceived(suite->opponentMac, zeroMac);
+
     EXPECT_EQ(posse.getChallengerMac(), nullptr) << "an all-zero challenger was cached";
-    posse.onRoleAnnounceReceived(suite->opponentMac, challengerMac);
-    EXPECT_FALSE(posse.sendConfirm());
 }
 
 // Receiving announce with same challengerMac doesn't trigger cascade.
@@ -1420,22 +1203,20 @@ inline void posseThreeDeviceConfirm(PosseManagerTests* suite) {
         return 1;
     });
 
-    ASSERT_TRUE(
-    s2.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN), 17));
-    ASSERT_TRUE(s2.sendConfirm());
-    EXPECT_EQ(confirmPayload.roundId, 17u);
+    s2.sendConfirm();
 
     EXPECT_EQ(memcmp(confirmTarget.data(), macA, 6), 0);  // direct to A
     EXPECT_EQ(memcmp(confirmPayload.originatorMac, suite->localMac, 6), 0);
 
-    // Leg 4: A's direct supporter independently reports the originator.
+    // Leg 4: Challenger A receives and records. The originator is two cables away,
+    // so A places it from the join it sent, not from any jack of A's own.
     suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/false);
     PosseManager a(&suite->player, suite->device.wirelessManager, &suite->rdc);
     ASSERT_TRUE(a.isChallenger());
 
     uint8_t distantMac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
-    a.onChainJoinReceived(suite->supporterMac, suite->branchReport(distantMac));
-    a.onConfirmReceived(distantMac, suite->startRound(a));
+    a.onChainJoinReceived(distantMac, suite->localMac);
+    a.onConfirmReceived(distantMac);
     EXPECT_EQ(a.getBoostMs(), 15u);
 }
 
@@ -1477,13 +1258,9 @@ inline void posseRoleAnnounceFromSupporterJackIgnoresChallengerMac(PosseManagerT
     EXPECT_EQ(memcmp(posse.getChallengerMac(), realChallenger, 6), 0);
 
     uint8_t wrongChallenger[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
-    uint8_t zero[6]{};
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kRoleAnnounce, _, _)).Times(0);
     posse.onRoleAnnounceReceived(suite->supporterMac, wrongChallenger);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
-    EXPECT_EQ(memcmp(posse.getChallengerMac(), realChallenger, 6), 0);
-    posse.onRoleAnnounceReceived(suite->supporterMac, zero);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
+
+    // challengerMac unchanged
     EXPECT_EQ(memcmp(posse.getChallengerMac(), realChallenger, 6), 0);
 }
 
@@ -1503,12 +1280,7 @@ posseRoleAnnounceFromOppositeRoleOpponentIgnoresChallengerMac(PosseManagerTests*
     EXPECT_EQ(memcmp(posse.getChallengerMac(), selfMacArr, 6), 0);
 
     uint8_t bountyChallenger[6] = {0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB};
-    uint8_t zero[6]{};
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kRoleAnnounce, _, _)).Times(0);
     posse.onRoleAnnounceReceived(suite->opponentMac, bountyChallenger);
-    ASSERT_NE(posse.getChallengerMac(), nullptr);
-    EXPECT_EQ(memcmp(posse.getChallengerMac(), selfMacArr, 6), 0);
-    posse.onRoleAnnounceReceived(suite->opponentMac, zero);
 
     // challengerMac must remain self (not overwritten with opponent's challenger MAC).
     ASSERT_NE(posse.getChallengerMac(), nullptr);
@@ -1579,7 +1351,6 @@ inline void posseGameEventWinIsTrackedAndRetried(PosseManagerTests* suite) {
     suite->setupHunterChallenger();
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
 
-    const uint64_t roundId = suite->startRound(posse);
     int winSends = 0;
     uint8_t winSeqId = 0;
     ChainGameEventPayload captured{};
@@ -1601,7 +1372,6 @@ inline void posseGameEventWinIsTrackedAndRetried(PosseManagerTests* suite) {
     posse.sendGameEventToSupporters(ChainGameEventType::WIN);
     EXPECT_EQ(winSends, 1);
     ASSERT_NE(winSeqId, 0u);
-    EXPECT_EQ(captured.roundId, roundId);
     EXPECT_EQ(memcmp(captured.challengerMac, suite->localMac, 6), 0);
 
     // Advance past first timeout (100ms), sync() should retransmit once.

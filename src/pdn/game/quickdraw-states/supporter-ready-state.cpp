@@ -64,7 +64,9 @@ void SupporterReady::onStateMounted(PDN* pdn) {
     auto onSupporterPress = [](void *ctx) {
         auto* self = static_cast<SupporterReady*>(ctx);
         if (!self || !self->buttonArmed || self->hasConfirmed) return;
-        if (self->posseManager == nullptr || !self->posseManager->sendConfirm()) return;
+        if (self->posseManager == nullptr) return;
+
+        self->posseManager->sendConfirm();
 
         self->hasConfirmed = true;
         self->displayIsDirty = true;
