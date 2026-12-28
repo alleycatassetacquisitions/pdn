@@ -339,6 +339,12 @@ public:
         }
     }
 
+    /** Broadcasts a new round through the same packet routes as a mounted match countdown. */
+    void startPosseRound(size_t challenger) {
+        node(challenger).posse->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
+        deliverAllPackets();
+    }
+
     /** Both players submit their own observations through the simulated radios. */
     void submitTimes(int fasterPlayer) {
         for (size_t i = 0; i < nodes.size(); ++i) {
@@ -539,7 +545,7 @@ protected:
             const ChainGameEventPayload* p = reinterpret_cast<const ChainGameEventPayload*>(data);
             PosseManager* manager = static_cast<PosseManager*>(ctx);
             if (!manager->isEventFromOwnChallenger(sender, p->challengerMac)) return;
-            manager->onChainGameEventReceived(p->eventType);
+            manager->onChainGameEventReceived(p->eventType, p->roundId);
         },
         posse);
     }
@@ -692,6 +698,7 @@ inline void posseMultiDeviceConfirmDeliveredToChallenger(PosseMultiDeviceFixture
     ASSERT_EQ(memcmp(d2.posse->getChallengerMac(), d0.mac, 6), 0);
     ASSERT_EQ(d0.posse->getBoostMs(), 0u);
 
+    suite->startPosseRound(0);
     // D2 is two cables from the challenger and shares none of them with it.
     d2.posse->sendConfirm();
     suite->deliverAllPackets();
@@ -738,7 +745,7 @@ inline void posseMultiDeviceBoostScalesWithChainDepth(PosseMultiDeviceFixture* s
     // Every supporter is on the roster before a single press, which is what lets
     // a COUNTDOWN reach a device that has not confirmed yet.
     ASSERT_EQ(challenger.posse->getSupporterChainPeers().size(), 3u);
-
+    suite->startPosseRound(0);
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
         suite->node(i).posse->sendConfirm();
         suite->deliverAllPackets();
@@ -758,6 +765,7 @@ inline void posseMultiDeviceBountyBranchTracksDeparture(PosseMultiDeviceFixture*
     MultiDeviceNode& challenger = suite->node(2);
     ASSERT_TRUE(challenger.posse->isChallenger());
     ASSERT_EQ(challenger.posse->getSupporterChainPeers().size(), 2u);
+    suite->startPosseRound(2);
     suite->node(1).posse->sendConfirm();
     suite->node(0).posse->sendConfirm();
     suite->deliverAllPackets();
@@ -783,6 +791,7 @@ inline void posseMultiDeviceBranchGrowthStopsAtCapacity(PosseMultiDeviceFixture*
     suite->syncAll();
     suite->deliverAllPackets();
     MultiDeviceNode& challenger = suite->node(0);
+    suite->startPosseRound(0);
     for (size_t i = 1; i <= enrolled; ++i)
         suite->node(i).posse->sendConfirm();
     suite->deliverAllPackets();
@@ -818,6 +827,7 @@ inline void posseMultiDeviceBackstopRepairsMissedAnnounce(PosseMultiDeviceFixtur
     }
     ASSERT_NE(suite->node(2).posse->getChallengerMac(), nullptr);
     EXPECT_EQ(memcmp(suite->node(2).posse->getChallengerMac(), suite->node(0).mac, 6), 0);
+    suite->startPosseRound(0);
     suite->node(2).posse->sendConfirm();
     suite->deliverAllPackets();
     EXPECT_EQ(suite->node(0).posse->getConfirmedSupporterCount(), 1u);
@@ -1217,8 +1227,14 @@ inline void posseMultiDeviceOneSidedHelloDropoutRecoversChain(PosseMultiDeviceFi
     ASSERT_TRUE(d1.posse->isChallenger());
 
     suite->settleLinks();
-    suite->syncAll();
-    suite->deliverAllPackets();
+    // An announcement received while Connecting is not authoritative. The
+    // already-connected head must renew it within one backstop after recovery.
+    for (unsigned long elapsed = 0; elapsed <= PosseManager::ROLE_ANNOUNCE_BACKSTOP_MS;
+         elapsed += RemoteDeviceCoordinator::HELLO_CADENCE_MS) {
+        suite->advanceClock(RemoteDeviceCoordinator::HELLO_CADENCE_MS);
+        suite->syncAll();
+        suite->deliverAllPackets();
+    }
 
     EXPECT_TRUE(d0.posse->isChallenger());
     EXPECT_TRUE(d1.posse->isSupporter());
@@ -1228,6 +1244,7 @@ inline void posseMultiDeviceOneSidedHelloDropoutRecoversChain(PosseMultiDeviceFi
     ASSERT_NE(d2.posse->getChallengerMac(), nullptr);
     EXPECT_EQ(memcmp(d2.posse->getChallengerMac(), d0.mac, 6), 0);
 
+    suite->startPosseRound(0);
     d1.posse->sendConfirm();
     d2.posse->sendConfirm();
     suite->deliverAllPackets();

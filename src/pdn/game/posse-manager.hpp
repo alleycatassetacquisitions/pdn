@@ -33,6 +33,7 @@ struct ChainGameEventPayload {
     uint8_t eventType;
     uint8_t seqId;
     uint8_t challengerMac[6];
+    uint64_t roundId;
 } __attribute__((packed));
 
 class PosseManager {
@@ -55,23 +56,17 @@ public:
 
     /** Broadcasts a challenger event to the chain; only win and loss events are retried. */
     void sendGameEventToSupporters(ChainGameEventType eventType);
-    /** Records the local supporter press and sends it if the challenger is known. */
-    void sendConfirm();
+    /** Sends and records a press only for a countdown learned from the current challenger. */
+    bool sendConfirm();
 
     /**
-     * Re-sends the confirm this device is standing on to whichever challenger it
-     * now holds. No-op until a press has produced one, so a topology event can
-     * never register a supporter who never pressed.
+     * Re-sends the standing press for the same challenger and round.
      */
     void resendConfirm();
 
-    /**
-     * Supporter-side view of an inbound chain game event. A COUNTDOWN voids the
-     * standing confirm: the challenger wipes its roll call at that same moment, so
-     * re-sending the old press would register a supporter for a round it has not
-     * yet answered.
-     */
-    void onChainGameEventReceived(uint8_t eventType);
+    /** Learns the countdown round and drops old retries. False suppresses UI dispatch
+     * for an invalid or duplicate countdown, so it cannot arm a second press. */
+    bool onChainGameEventReceived(uint8_t eventType, uint64_t roundId);
 
     /** Acknowledges a numbered win or loss event to its challenger. */
     void sendGameEventAck(const uint8_t* toMac, uint8_t seqId);
@@ -88,7 +83,7 @@ public:
      */
     void onChainJoinReceived(const uint8_t* fromMac, const ChainJoinPayload& report);
     /** Records a supporter press from originatorMac; chain membership is filtered when read. */
-    void onConfirmReceived(const uint8_t* originatorMac);
+    void onConfirmReceived(const uint8_t* originatorMac, uint64_t roundId);
     /** Updates challenger identity and supporter membership after a topology change. */
     void onChainStateChanged();
 
@@ -157,7 +152,10 @@ private:
     static bool containsMac(const MacSlots& slots, size_t count, const uint8_t* mac);
     bool wasInRing = false;
 
-    std::atomic<bool> confirmSent{false};
+    uint64_t issuedRoundId = 0;
+    uint64_t learnedRoundId = 0;
+    bool confirmSent = false;
+    void forgetSupporterRound();
 
     // Every press we have heard this round, member or not. Membership is applied
     // when the count is read, not here, because a confirm can beat the kChainJoin

@@ -154,27 +154,25 @@ void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* 
     if (dataLen != sizeof(ChainGameEventPayload)) return;
     if (!posseManager) return;
 
-    const ChainGameEventPayload* payload = reinterpret_cast<const ChainGameEventPayload*>(data);
-    if (!posseManager->isEventFromOwnChallenger(fromMac, payload->challengerMac)) return;
+    ChainGameEventPayload payload;
+    memcpy(&payload, data, sizeof(payload));
+    if (!posseManager->isEventFromOwnChallenger(fromMac, payload.challengerMac)) return;
 
-    // Ahead of the state dispatch and independent of it: a COUNTDOWN wipes the
-    // challenger's roll call whether or not this device is watching for it, and a
-    // confirm still held here would then re-register a press for a round the
-    // supporter has not answered.
-    posseManager->onChainGameEventReceived(payload->eventType);
+    // Advance the supporter's round and stop old retries even if the UI is not mounted.
+    if (!posseManager->onChainGameEventReceived(payload.eventType, payload.roundId)) return;
 
     // Out-of-state events dropped silently; challenger's retry machine bounds traffic cost.
     SupporterReady* supporterReady = getMountedSupporterReady();
     if (supporterReady != nullptr) {
-        supporterReady->onChainGameEventReceived(payload->eventType, fromMac);
+        supporterReady->onChainGameEventReceived(payload.eventType, fromMac);
     }
 
     // ACK regardless of whether we were in SupporterReady. Not ACKing after
     // leaving the state would let the challenger keep retrying a WIN/LOSS we
     // already received and can't act on. seqId=0 is the sentinel for
     // fire-and-forget events (COUNTDOWN/DRAW) and must not be ACKed.
-    if (payload->seqId != 0) {
-        posseManager->sendGameEventAck(fromMac, payload->seqId);
+    if (payload.seqId != 0) {
+        posseManager->sendGameEventAck(fromMac, payload.seqId);
     }
 }
 

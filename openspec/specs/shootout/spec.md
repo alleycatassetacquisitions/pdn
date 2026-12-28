@@ -40,7 +40,7 @@ All tournament commands SHALL share one packet type, distinguished by a leading 
 
 The reliable commands are BRACKET, MATCH_START, MATCH_RESULT, TOURNAMENT_END, and ABORT. Each carries a non-zero sequence ID drawn from a single per-device counter that skips 0. Each recipient acknowledges with an ACK frame naming that sequence ID, sent to the sender. The sender tracks acknowledgements per recipient and retransmits the frame to the recipients still outstanding, with exponential backoff starting at 100 ms for up to three retransmissions. Once the retransmissions run out, the sender abandons the remaining recipients and applies the abandonment policy.
 
-RING_CLOSED and CONFIRM carry sequence ID 0, are never acknowledged, and are rebroadcast once per second while needed.
+RING_CLOSED carries a nonzero proposal ID in the sequence byte. The ring head allocates this ID from its command sequence counter when it offers a roster and reuses it on every rebroadcast of that offer. A replacement offer gets a new ID and clears prior confirmations. CONFIRM echoes the ID of the offer being confirmed; a zero ID or a confirmation for another offer SHALL be ignored. Neither command requires an ACK; both are rebroadcast once per second while needed.
 
 #### Scenario: Acknowledgement stops retransmission for one recipient
 - **WHEN** a reliable fan-out is outstanding to members A and B and A acknowledges its sequence ID
@@ -112,7 +112,7 @@ Proposal entry SHALL take priority over starting an ordinary match from the idle
 
 During the proposal phase, a button press SHALL add the local device to its confirmed set and broadcast CONFIRM carrying its MAC and its player name (truncated or null-padded to 12 bytes). A device that has confirmed SHALL rebroadcast CONFIRM once per second until every roster member has confirmed. A button press outside the proposal phase SHALL have no effect.
 
-A device in the proposal phase that receives CONFIRM SHALL record the originator and its name, but only if the originator is already confirmed or is in the roster this device holds. The coordinator SHALL rebroadcast RING_CLOSED once per second, re-reading its roster each time, until every roster member has confirmed. This covers a member that missed the first announcement or joined the roster late.
+A device in the proposal phase SHALL record a confirmation only for the current nonzero proposal ID and a sender in its roster. While awaiting confirmations for a ready roster, the coordinator SHALL rebroadcast the same RING_CLOSED offer once per second so a member that missed it can join.
 
 #### Scenario: Local confirm
 - **WHEN** the player presses a button during proposal

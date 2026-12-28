@@ -3,6 +3,30 @@
 #include "wireless/mac-functions.hpp"
 #include <algorithm>
 
+#ifdef NATIVE_BUILD
+#include <random>
+#else
+#include <esp_random.h>
+#endif
+
+namespace {
+uint64_t newRoundId(uint64_t previous) {
+    uint64_t id;
+#ifdef NATIVE_BUILD
+    std::random_device random;
+#endif
+    do {
+#ifdef NATIVE_BUILD
+        id = static_cast<uint64_t>(random()) << 32;
+        id |= random();
+#else
+        esp_fill_random(&id, sizeof(id));
+#endif
+    } while (id == 0 || id == previous);
+    return id;
+}
+}  // namespace
+
 #define TAG "POSSE"
 
 PosseManager::PosseManager(Player* player, WirelessManager* wirelessManager,
@@ -19,7 +43,7 @@ PosseManager::PosseManager(Player* player, WirelessManager* wirelessManager,
     , chainJoinChannel(wirelessManager, &resender, PktType::kChainJoin, nullptr) {
     refreshDirectSupporter();
     chainConfirmChannel.onReceive([this](const uint8_t* fromMac, const ChainConfirmPayload& p) {
-        if (memcmp(fromMac, p.originatorMac, 6) == 0) onConfirmReceived(fromMac);
+        if (memcmp(fromMac, p.originatorMac, 6) == 0) onConfirmReceived(fromMac, p.roundId);
     });
     chainJoinChannel.onReceive(
     [this](const uint8_t* fromMac, const ChainJoinPayload& p) { onChainJoinReceived(fromMac, p); });
@@ -92,10 +116,8 @@ bool PosseManager::containsMac(const MacSlots& slots, size_t count, const uint8_
 }
 
 bool PosseManager::isSupporter() const {
-    const std::optional<bool> opponentRole = peerIsHunter(opponentJack());
-    if (!opponentRole.has_value()) return false;
-    if (*opponentRole != player->isHunter()) return false;
-    return !rdc->isInRing();
+    return !rdc->isInRing() && rdc->getJackStatus(opponentJack()) == JackStatus::CONNECTED &&
+           peerIsHunter(opponentJack()) == player->isHunter();
 }
 
 bool PosseManager::isChallenger() const {
@@ -132,6 +154,11 @@ bool PosseManager::isEventFromOwnChallenger(const uint8_t* senderMac,
 void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
     if (!isChallenger()) return;
 
+    // Start the round even without peers: a later join must not revive the last roll call.
+    if (eventType == ChainGameEventType::COUNTDOWN) {
+        issuedRoundId = newRoundId(issuedRoundId);
+        clearSupporterConfirms();
+    }
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) {
         LOG_E(TAG, "chain game event dropped: no local MAC");
@@ -145,6 +172,7 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
 
     ChainGameEventPayload payload{};
     payload.eventType = static_cast<uint8_t>(eventType);
+    payload.roundId = issuedRoundId;
     memcpy(payload.challengerMac, selfMac, 6);
 
     // WIN/LOSS are state-terminal for the supporter UI and must arrive or
@@ -176,13 +204,6 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
         wirelessManager->getBroadcastAddress(), PktType::kChainGameEvent,
         reinterpret_cast<const uint8_t*>(&payload), sizeof(payload));
     }
-
-    // After the send, never before: the recipients above are the join roster and
-    // not this roll call, but wiping first is one edit away from dropping every
-    // multi-hop supporter out of the COUNTDOWN that tells them to press.
-    if (eventType == ChainGameEventType::COUNTDOWN) {
-        clearSupporterConfirms();
-    }
 }
 
 void PosseManager::sendGameEventAck(const uint8_t* toMac, uint8_t seqId) {
@@ -203,21 +224,19 @@ void PosseManager::onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t s
     }
 }
 
-void PosseManager::sendConfirm() {
-    // Latched before the challenger check, not after: a press that lands before
-    // the role cascade has named a challenger still has to reach whoever the
-    // cascade names, and that is what resendConfirm is for.
-    confirmSent = true;
-
+bool PosseManager::sendConfirm() {
     const uint8_t* challenger = getChallengerMac();
-    if (challenger == nullptr) return;
+    if (learnedRoundId == 0 || challenger == nullptr || !isSupporter()) return false;
 
     const uint8_t* selfMac = wirelessManager->getMacAddress();
-    if (selfMac == nullptr) return;
+    if (selfMac == nullptr) return false;
 
     ChainConfirmPayload payload{};
     memcpy(payload.originatorMac, selfMac, 6);
+    payload.roundId = learnedRoundId;
+    confirmSent = true;
     chainConfirmChannel.sendReliable(challenger, payload);
+    return true;
 }
 
 void PosseManager::resendConfirm() {
@@ -225,14 +244,23 @@ void PosseManager::resendConfirm() {
     sendConfirm();
 }
 
-void PosseManager::onChainGameEventReceived(uint8_t eventType) {
-    if (static_cast<ChainGameEventType>(eventType) != ChainGameEventType::COUNTDOWN) return;
+void PosseManager::forgetSupporterRound() {
+    learnedRoundId = 0;
     confirmSent = false;
     resender.cancelAll(PktType::kChainConfirm);
 }
 
-void PosseManager::onConfirmReceived(const uint8_t* originatorMac) {
-    if (!isChallenger() || supporterRosterCount == 0) return;
+bool PosseManager::onChainGameEventReceived(uint8_t eventType, uint64_t roundId) {
+    if (static_cast<ChainGameEventType>(eventType) != ChainGameEventType::COUNTDOWN) return true;
+    if (roundId == 0 || roundId == learnedRoundId || !isSupporter()) return false;
+    forgetSupporterRound();
+    learnedRoundId = roundId;
+    return true;
+}
+
+void PosseManager::onConfirmReceived(const uint8_t* originatorMac, uint64_t roundId) {
+    if (roundId == 0 || roundId != issuedRoundId || !isChallenger() || supporterRosterCount == 0)
+        return;
     size_t count = receivedConfirmCount.load();
     if (containsMac(receivedConfirms, count, originatorMac)) return;
     if (count < MAX_CHAIN_SUPPORTERS) {
@@ -341,11 +369,10 @@ void PosseManager::onChainStateChanged() {
     wasInRing = rdc->isInRing();
     refreshDirectSupporter();
 
-    if (isChallenger()) {
-        const bool opponentConnecting =
-        rdc->getPeerMac(opponentJack()) != nullptr && !peerIsHunter(opponentJack()).has_value();
+    const bool challenger = isChallenger();
+    if (challenger) {
         const uint8_t* selfMac = wirelessManager->getMacAddress();
-        if (selfMac != nullptr && (!opponentConnecting || !challengerMac.has_value())) {
+        if (selfMac != nullptr) {
             std::array<uint8_t, 6> selfArr;
             memcpy(selfArr.data(), selfMac, 6);
             challengerMac = selfArr;
@@ -355,6 +382,7 @@ void PosseManager::onChainStateChanged() {
         if (challengerMac.has_value() && selfMac != nullptr &&
             memcmp(challengerMac->data(), selfMac, 6) == 0) {
             challengerMac.reset();
+            forgetSupporterRound();
         }
     } else {
         challengerMac.reset();
@@ -362,13 +390,12 @@ void PosseManager::onChainStateChanged() {
 
     broadcastRoleAndChallenger();
 
+    if (!challenger) issuedRoundId = 0;
     if (isSupporter()) {
         clearSupporterConfirms();
         reportSupporterBranch();
     } else {
-        // Clear confirmSent so patching into another chain mid-round cannot forward a prior press.
-        confirmSent = false;
-        resender.cancelAll(PktType::kChainConfirm);
+        forgetSupporterRound();
         resender.cancelAll(PktType::kChainJoin);
     }
 }
@@ -402,8 +429,7 @@ void PosseManager::clearSupporterConfirms() {
 void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
                                           const uint8_t* announcedChallengerMac) {
     const uint8_t* opponentPeer = rdc->getPeerMac(opponentJack());
-    if (opponentPeer == nullptr || memcmp(opponentPeer, fromMac, 6) != 0) return;
-    if (rdc->isInRing() || peerIsHunter(opponentJack()) == !player->isHunter()) return;
+    if (opponentPeer == nullptr || memcmp(opponentPeer, fromMac, 6) != 0 || !isSupporter()) return;
 
     // Wire input: the field is always present, so a sender with no challenger sends
     // it zeroed, and a two-bounty ring does exactly that: both clear their challenger,
@@ -411,9 +437,9 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
     // the zero would cascade it onward as this device's challenger.
     if (MacToUInt64(announcedChallengerMac) == 0) {
         challengerMac.reset();
-        resender.cancelAll(PktType::kChainConfirm);
+        forgetSupporterRound();
         resender.cancelAll(PktType::kChainJoin);
-        if (isSupporter()) broadcastRoleAndChallenger();
+        broadcastRoleAndChallenger();
         return;
     }
 
@@ -422,18 +448,16 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
     bool changed = !challengerMac.has_value() || *challengerMac != newMac;
     challengerMac = newMac;
     if (changed) {
-        resender.cancelAll(PktType::kChainConfirm);
+        forgetSupporterRound();
         resender.cancelAll(PktType::kChainJoin);
     }
-    if (!isSupporter()) return;
     const bool cascadeInFlight = supporterAnnounce.has_value() && !supporterAnnounce->delivered &&
                                  roleAnnounceChannel.isPending(supporterAnnounce->peer.data());
     if (changed || !cascadeInFlight) {
         supporterAnnounce.reset();
         broadcastRoleAndChallenger();
     }
-    // Upstream link or challenger changes leave our own jacks untouched; re-enroll and re-confirm
-    // on every cascade.
+    // Re-enrollment can restore a standing press only for the same challenger and round.
     reportSupporterBranch();
     resendConfirm();
 }

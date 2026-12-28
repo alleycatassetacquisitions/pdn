@@ -86,6 +86,7 @@ struct ChainConfirmPayload
 {
     uint8_t originatorMac[6];
     uint8_t seqId;
+    uint64_t roundId;
 } __attribute__((packed));
 
 // Sent one cable towards the challenger. The receiving jack proves the sender;
