@@ -89,101 +89,102 @@ class NativePeerBrokerTestSuite : public testing::Test {
 public:  // Public for test function access
     void SetUp() override {
         broker_ = &NativePeerBroker::getInstance();
-        
-        peerA_ = new NativePeerCommsDriver("PeerA");
-        peerB_ = new NativePeerCommsDriver("PeerB");
-        
-        peerA_->initialize();
-        peerB_->initialize();
-        
-        peerA_->connect();
-        peerB_->connect();
-        
-        receivedPackets_ = 0;
+
+        peerA = new NativePeerCommsDriver("PeerA");
+        peerB = new NativePeerCommsDriver("PeerB");
+
+        peerA->initialize();
+        peerB->initialize();
+
+        peerA->enable();
+        peerB->enable();
+
+        receivedPackets = 0;
     }
     
     void TearDown() override {
-        peerA_->disconnect();
-        peerB_->disconnect();
-        
-        delete peerA_;
-        delete peerB_;
+        peerA->disable();
+        peerB->disable();
+
+        delete peerA;
+        delete peerB;
     }
-    
+
+    /** Increments received packet count on inbound packet delivery. */
     static void packetCallback(const uint8_t* srcMac, const uint8_t* data, 
                                size_t length, void* context) {
         auto* suite = static_cast<NativePeerBrokerTestSuite*>(context);
-        suite->receivedPackets_++;
+        suite->receivedPackets++;
     }
     
     NativePeerBroker* broker_;
-    NativePeerCommsDriver* peerA_;
-    NativePeerCommsDriver* peerB_;
-    int receivedPackets_;
+    NativePeerCommsDriver* peerA;
+    NativePeerCommsDriver* peerB;
+    int receivedPackets;
 };
 
 // Test: Unicast delivery
 void peerBrokerUnicastDelivery(NativePeerBrokerTestSuite* suite) {
-    suite->peerB_->setPacketHandler(PktType::kQuickdrawCommand,
-        NativePeerBrokerTestSuite::packetCallback, suite);
-    
+    suite->peerB->setPacketHandler(PktType::kMatchCommand,
+                                   NativePeerBrokerTestSuite::packetCallback, suite);
+
     uint8_t testData[] = {0x01, 0x02, 0x03};
-    suite->peerA_->sendData(suite->peerB_->getMacAddress(), PktType::kQuickdrawCommand,
-                           testData, sizeof(testData));
-    
+    suite->peerA->sendData(suite->peerB->getMacAddress(), PktType::kMatchCommand, testData,
+                           sizeof(testData));
+
     // Deliver pending packets, then drain the receiving driver's queue
     suite->broker_->deliverPackets();
-    suite->peerB_->exec();
+    suite->peerB->exec();
 
-    ASSERT_EQ(suite->receivedPackets_, 1);
+    ASSERT_EQ(suite->receivedPackets, 1);
 }
 
 // Test: Broadcast excludes sender
 void peerBrokerBroadcastExcludesSender(NativePeerBrokerTestSuite* suite) {
     // Set handler on both peers
-    suite->peerA_->setPacketHandler(PktType::kQuickdrawCommand,
-        NativePeerBrokerTestSuite::packetCallback, suite);
-    suite->peerB_->setPacketHandler(PktType::kQuickdrawCommand,
-        NativePeerBrokerTestSuite::packetCallback, suite);
-    
+    suite->peerA->setPacketHandler(PktType::kMatchCommand,
+                                   NativePeerBrokerTestSuite::packetCallback, suite);
+    suite->peerB->setPacketHandler(PktType::kMatchCommand,
+                                   NativePeerBrokerTestSuite::packetCallback, suite);
+
     // Broadcast from A
     uint8_t broadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     uint8_t testData[] = {0x01};
-    suite->peerA_->sendData(broadcastMac, PktType::kQuickdrawCommand, testData, 1);
-    
+    suite->peerA->sendData(broadcastMac, PktType::kMatchCommand, testData, 1);
+
     // Deliver pending packets, then drain the receiving driver's queue
     suite->broker_->deliverPackets();
-    suite->peerA_->exec();
-    suite->peerB_->exec();
+    suite->peerA->exec();
+    suite->peerB->exec();
 
     // B should receive, but A should not receive its own broadcast
-    ASSERT_GE(suite->receivedPackets_, 1);
+    ASSERT_GE(suite->receivedPackets, 1);
 }
 
 // Test: Peer registration with broker
 void peerBrokerPeerRegistration(NativePeerBrokerTestSuite* suite) {
-    // Both peers should be registered by connect()
+    // Both peers should be registered by enable()
     // This test verifies the broker can route between them
-    
-    suite->peerB_->setPacketHandler(PktType::kQuickdrawCommand,
-        NativePeerBrokerTestSuite::packetCallback, suite);
-    
+
+    suite->peerB->setPacketHandler(PktType::kMatchCommand,
+                                   NativePeerBrokerTestSuite::packetCallback, suite);
+
     uint8_t testData[] = {0xAB, 0xCD};
-    suite->peerA_->sendData(suite->peerB_->getMacAddress(), PktType::kQuickdrawCommand,
-                           testData, sizeof(testData));
-    
+    suite->peerA->sendData(suite->peerB->getMacAddress(), PktType::kMatchCommand, testData,
+                           sizeof(testData));
+
     // Deliver pending packets, then drain the receiving driver's queue
     suite->broker_->deliverPackets();
-    suite->peerB_->exec();
+    suite->peerB->exec();
 
-    ASSERT_EQ(suite->receivedPackets_, 1);
+    ASSERT_EQ(suite->receivedPackets, 1);
 }
 
 // Test: Unique MAC generation
 void peerBrokerUniqueMacGeneration(NativePeerBrokerTestSuite* suite) {
-    std::string macA = suite->peerA_->getMacString();
-    std::string macB = suite->peerB_->getMacString();
-    
+    std::string macA = suite->peerA->getMacString();
+    std::string macB = suite->peerB->getMacString();
+
     ASSERT_NE(macA, macB);
     
     // MAC should be in format XX:XX:XX:XX:XX:XX
@@ -191,19 +192,18 @@ void peerBrokerUniqueMacGeneration(NativePeerBrokerTestSuite* suite) {
     ASSERT_EQ(macB.length(), 17);
 }
 
-// Test: Disconnected peer doesn't receive
-void peerBrokerDisconnectedPeerNoReceive(NativePeerBrokerTestSuite* suite) {
-    suite->peerB_->setPacketHandler(PktType::kQuickdrawCommand,
-        NativePeerBrokerTestSuite::packetCallback, suite);
-    
-    suite->peerB_->disconnect();
-    
+// Test: Disabled peer doesn't receive
+void peerBrokerDisabledPeerNoReceive(NativePeerBrokerTestSuite* suite) {
+    suite->peerB->setPacketHandler(PktType::kMatchCommand,
+                                   NativePeerBrokerTestSuite::packetCallback, suite);
+
+    suite->peerB->disable();
+
     uint8_t testData[] = {0x01};
-    suite->peerA_->sendData(suite->peerB_->getMacAddress(), PktType::kQuickdrawCommand,
-                           testData, 1);
-    
-    // B is disconnected, should not receive
-    ASSERT_EQ(suite->receivedPackets_, 0);
-    
-    suite->peerB_->connect();  // Reconnect for teardown
+    suite->peerA->sendData(suite->peerB->getMacAddress(), PktType::kMatchCommand, testData, 1);
+
+    // B is disabled, should not receive
+    ASSERT_EQ(suite->receivedPackets, 0);
+
+    suite->peerB->enable();  // Re-enable for teardown
 }

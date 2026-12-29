@@ -4,6 +4,7 @@
 #include <queue>
 #include <deque>
 #include <string>
+#include <vector>
 
 class NativeSerialDriver : public SerialDriverInterface {
 public:
@@ -20,7 +21,14 @@ public:
     }
 
     void exec() override {
-        // Process any incoming serial data
+        // Byte mode drains the RX buffer straight to the byte callback (HELLO
+        // framing); no string assembly. Legacy string jacks push through
+        // injectInput() and leave exec() a no-op.
+        if (byteCallback) {
+            while (available() > 0) {
+                byteCallback(static_cast<uint8_t>(read()));
+            }
+        }
     }
 
     int availableForWrite() override {
@@ -28,30 +36,29 @@ public:
         return static_cast<int>(MAX_OUTPUT_BUFFER_SIZE - outputBuffer_.size());
     }
 
-    int available() override {
-        return inputBuffer_.empty() ? 0 : 1;
-    }
+    /** Reports whether a buffered input chunk is ready, not its byte count. */
+    int available() override { return inputBuffer.empty() ? 0 : 1; }
 
     int peek() override {
-        if (inputBuffer_.empty()) return -1;
-        return inputBuffer_.front()[0];
+        if (inputBuffer.empty()) return -1;
+        return inputBuffer.front()[0];
     }
 
     int read() override {
-        if (inputBuffer_.empty()) return -1;
-        char c = inputBuffer_.front()[0];
-        if (inputBuffer_.front().length() == 1) {
-            inputBuffer_.pop();
+        if (inputBuffer.empty()) return -1;
+        char c = inputBuffer.front()[0];
+        if (inputBuffer.front().length() == 1) {
+            inputBuffer.pop();
         } else {
-            inputBuffer_.front() = inputBuffer_.front().substr(1);
+            inputBuffer.front() = inputBuffer.front().substr(1);
         }
         return c;
     }
 
     std::string readStringUntil(char terminator) override {
-        if (inputBuffer_.empty()) return "";
-        std::string result = inputBuffer_.front();
-        inputBuffer_.pop();
+        if (inputBuffer.empty()) return "";
+        std::string result = inputBuffer.front();
+        inputBuffer.pop();
         // Remove terminator if present
         if (!result.empty() && result.back() == terminator) {
             result.pop_back();
@@ -92,14 +99,34 @@ public:
         stringCallback_ = callback;
     }
 
+    /** Routes RX bytes to the byte callback in exec(); see HWSerialWrapper. */
+    void setByteCallback(const SerialByteCallback& callback) override { byteCallback = callback; }
+
+    /**
+     * True when a byte callback is installed (HELLO/binary mode), so the cable
+     * broker delivers raw bytes rather than re-framing STRING_START messages.
+     */
+    bool hasByteCallback() const { return static_cast<bool>(byteCallback); }
+
+    /**
+     * Test/broker helper: buffers raw bytes for exec() to drain to the byte
+     * callback. The binary-framing analogue of injectInput().
+     */
+    void injectBytes(const std::vector<uint8_t>& bytes) {
+        while (inputBuffer.size() >= MAX_INPUT_QUEUE_SIZE) {
+            inputBuffer.pop();
+        }
+        inputBuffer.push(std::string(bytes.begin(), bytes.end()));
+    }
+
     // Test helper methods
     void injectInput(const std::string& input) {
         // Enforce FIFO limit on input queue
-        while (inputBuffer_.size() >= MAX_INPUT_QUEUE_SIZE) {
-            inputBuffer_.pop();  // Drop oldest
+        while (inputBuffer.size() >= MAX_INPUT_QUEUE_SIZE) {
+            inputBuffer.pop();  // Drop oldest
         }
-        inputBuffer_.push(input);
-        
+        inputBuffer.push(input);
+
         // Clean the message by stripping framing (if present)
         // Framing: STRING_START (*) at beginning, STRING_TERM (\r) at end
         std::string cleanMsg = input;
@@ -132,16 +159,17 @@ public:
     // Message history access for CLI display
     const std::deque<std::string>& getSentHistory() const { return sentHistory_; }
     const std::deque<std::string>& getReceivedHistory() const { return receivedHistory_; }
-    
-    // Get current buffer sizes for display
-    size_t getInputQueueSize() const { return inputBuffer_.size(); }
+
+    /** Returns the number of queued input chunks, including a partially consumed front chunk. */
+    size_t getInputQueueSize() const { return inputBuffer.size(); }
     size_t getOutputBufferSize() const { return outputBuffer_.size(); }
 
 private:
-    std::queue<std::string> inputBuffer_;
+    std::queue<std::string> inputBuffer;
     std::string outputBuffer_;
     SerialStringCallback stringCallback_;
-    
+    SerialByteCallback byteCallback;
+
     // Message history (most recent at back)
     std::deque<std::string> sentHistory_;
     std::deque<std::string> receivedHistory_;

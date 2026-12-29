@@ -1,10 +1,12 @@
 #pragma once
 
+#include "device/drivers/peer-comms-types.hpp"
 #include "game/player-types.hpp"
 #include "symbol.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -19,6 +21,9 @@ enum class Allegiance {
  * symbol. */
 class Player {
 public:
+    /** Fires after the hunter/bounty role flips. */
+    using RoleChangedCallback = std::function<void()>;
+
     Player() = default;
     ~Player() = default;
 
@@ -29,6 +34,20 @@ public:
     void setIsHunter(bool isHunter);
 
     void toggleHunter();
+
+    /**
+     * Registers the role-flip observer (one slot). Fires only on an actual
+     * flip, never on a set that reasserts the current role.
+     */
+    void setOnRoleChanged(RoleChangedCallback callback);
+
+    /**
+     * This player as the packed profile peers receive in the connection
+     * context. userId is 0xFFFF while the player id is not wholly numeric
+     * (registration has not completed); faction and name truncate to the
+     * fixed wire widths.
+     */
+    PlayerProfile toProfile() const;
 
     Allegiance getAllegiance() const;
 
@@ -58,7 +77,7 @@ public:
 
     void clearUserID();
 
-    /** @return Milliseconds for the most recent duel reaction sample. */
+    /** @return Milliseconds for the most recent match reaction sample. */
     unsigned long getLastReactionTime() const;
 
     /** @return Mean reaction time across recorded matches, or 0 when none played. */
@@ -110,16 +129,21 @@ public:
 
     /**
      * Replaces registration fields and syncs legacy gameplay fields. Used by the device player
-     * decoder and demo registration paths.
+     * codec and demo registration paths.
      */
     void applyRegistrationProfile(const UUIDBytes& serverId, const char* serverName,
                                   const Team& team, const std::vector<Affiliation>& affiliations);
 
-    /** Clears registration fields only; does not reset duel stats or legacy fields. */
+    /** Clears registration fields only; does not reset match stats or legacy fields. */
     void clearRegistrationProfile();
 
 private:
+    // Sole write path for `hunter`, so every flip notifies exactly once no
+    // matter which public setter produced it.
+    void applyRole(bool isHunter);
     void syncLegacyFieldsFromRegistration();
+
+    RoleChangedCallback roleChangedCallback;
 
     UUIDBytes serverPlayerId;
     char serverPlayerName[PlayerLimits::NAME_BUFFER_SIZE] = {};

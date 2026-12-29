@@ -188,14 +188,11 @@ private:
         if (str.length() <= maxLen) return str;
         return str.substr(0, maxLen - 2) + "..";
     }
-    
-    /**
-     * Get human-readable packet type name.
-     */
+
     static std::string getPacketTypeName(PktType type) {
         switch (type) {
             case PktType::kPlayerInfoBroadcast: return "INFO";
-            case PktType::kQuickdrawCommand: return "CMD";
+            case PktType::kMatchCommand: return "CMD";
             case PktType::kDebugPacket: return "DBG";
             default: return "?" + std::to_string(static_cast<int>(type));
         }
@@ -206,7 +203,7 @@ private:
      * @param isSelected Whether this device is currently selected (affects header color)
      */
     void renderDevicePanel(DeviceInstance& device, bool isSelected = false) {
-        State* currentState = device.game->getCurrentState();
+        State* currentState = device.getCurrentState();
         int stateId = currentState ? currentState->getStateId() : -1;
         
         // Update state history

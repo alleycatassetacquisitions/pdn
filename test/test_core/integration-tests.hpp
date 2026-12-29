@@ -15,12 +15,7 @@ using ::testing::NiceMock;
 // Integration Test Fixture
 // ============================================
 
-/**
- * Two-device duel simulation. Each device has its own MatchManager and
- * FakeQuickdrawWirelessManager. performHandshake() drives the production
- * SEND_MATCH_ID → MATCH_ID_ACK exchange so tests never call createMatch().
- */
-class DuelIntegrationTestSuite : public testing::Test {
+class MatchIntegrationTestSuite : public testing::Test {
 public:
     void SetUp() override {
         fakeClock = new FakePlatformClock();
@@ -37,21 +32,17 @@ public:
         bounty->setUserID(bountyId);
         bounty->setIsHunter(false);
 
-        hunterWirelessManager = new FakeQuickdrawWirelessManager();
-        hunterWirelessManager->initialize(hunter, nullptr, 0);
-        hunterMatchManager = new MatchManager();
-        hunterMatchManager->initialize(hunter, &hunterStorage, hunterWirelessManager);
+        hunterWirelessManager = new QuickdrawRadioTap();
+        hunterWirelessManager->attach(hunterDevice.mockPeerComms);
+        hunterMatchManager = new MatchManager(hunterDevice.wirelessManager);
+        hunterMatchManager->initialize(hunter, &hunterStorage);
         hunterMatchManager->setRemoteDeviceCoordinator(&hunterFakeRdc);
-        hunterWirelessManager->setPacketReceivedCallback(
-            std::bind(&MatchManager::listenForMatchEvents, hunterMatchManager, std::placeholders::_1));
 
-        bountyWirelessManager = new FakeQuickdrawWirelessManager();
-        bountyWirelessManager->initialize(bounty, nullptr, 0);
-        bountyMatchManager = new MatchManager();
-        bountyMatchManager->initialize(bounty, &bountyStorage, bountyWirelessManager);
+        bountyWirelessManager = new QuickdrawRadioTap();
+        bountyWirelessManager->attach(bountyDevice.mockPeerComms);
+        bountyMatchManager = new MatchManager(bountyDevice.wirelessManager);
+        bountyMatchManager->initialize(bounty, &bountyStorage);
         bountyMatchManager->setRemoteDeviceCoordinator(&bountyFakeRdc);
-        bountyWirelessManager->setPacketReceivedCallback(
-            std::bind(&MatchManager::listenForMatchEvents, bountyMatchManager, std::placeholders::_1));
     }
 
     void TearDown() override {
@@ -73,10 +64,11 @@ public:
         uint8_t hunterMac[6] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
         uint8_t bountyMac[6] = {0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB};
         hunterFakeRdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, bountyMac);
-        bountyFakeRdc.setPeerMac(SerialIdentifier::INPUT_JACK, hunterMac);
+        bountyFakeRdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, hunterMac);
         hunterMatchManager->initializeMatch(bountyMac);
-        hunterWirelessManager->deliverLastTo(bountyWirelessManager, hunterMac);
-        bountyWirelessManager->deliverLastTo(hunterWirelessManager, bountyMac);
+        bountyWirelessManager->deliverFrameFrom(hunterMac, hunterWirelessManager->lastFrame());
+        hunterWirelessManager->deliverFrameFrom(bountyMac, bountyWirelessManager->lastFrame());
+        bountyWirelessManager->confirmLastSend();
     }
 
     FakePlatformClock* fakeClock = nullptr;
@@ -84,8 +76,10 @@ public:
     Player* bounty = nullptr;
     MatchManager* hunterMatchManager = nullptr;
     MatchManager* bountyMatchManager = nullptr;
-    FakeQuickdrawWirelessManager* hunterWirelessManager = nullptr;
-    FakeQuickdrawWirelessManager* bountyWirelessManager = nullptr;
+    MockDevice hunterDevice;
+    MockDevice bountyDevice;
+    QuickdrawRadioTap* hunterWirelessManager = nullptr;
+    QuickdrawRadioTap* bountyWirelessManager = nullptr;
     NiceMock<MockStorage> hunterStorage;
     NiceMock<MockStorage> bountyStorage;
     FakeRemoteDeviceCoordinator hunterFakeRdc;
@@ -93,10 +87,10 @@ public:
 };
 
 // ============================================
-// Complete Duel Flow: Two Device Simulation - Hunter Wins
+// Complete Match Flow: Two Device Simulation - Hunter Wins
 // ============================================
 
-inline void completeDuelFlowHunterWins(DuelIntegrationTestSuite* suite) {
+inline void completeMatchFlowHunterWins(MatchIntegrationTestSuite* suite) {
     const unsigned long HUNTER_REACTION_MS = 200;
     const unsigned long BOUNTY_REACTION_MS = 300;
 
@@ -104,8 +98,8 @@ inline void completeDuelFlowHunterWins(DuelIntegrationTestSuite* suite) {
     ASSERT_TRUE(suite->hunterMatchManager->getCurrentMatch().has_value());
     ASSERT_TRUE(suite->bountyMatchManager->getCurrentMatch().has_value());
 
-    suite->hunterMatchManager->setDuelLocalStartTime(10000);
-    suite->bountyMatchManager->setDuelLocalStartTime(10000);
+    suite->hunterMatchManager->setMatchLocalStartTime(10000);
+    suite->bountyMatchManager->setMatchLocalStartTime(10000);
 
     // Hunter side
     suite->hunterMatchManager->setHunterDrawTime(HUNTER_REACTION_MS);
@@ -143,17 +137,17 @@ inline void completeDuelFlowHunterWins(DuelIntegrationTestSuite* suite) {
 }
 
 // ============================================
-// Complete Duel Flow: Two Device Simulation - Bounty Wins
+// Complete Match Flow: Two Device Simulation - Bounty Wins
 // ============================================
 
-inline void completeDuelFlowBountyWins(DuelIntegrationTestSuite* suite) {
+inline void completeMatchFlowBountyWins(MatchIntegrationTestSuite* suite) {
     const unsigned long HUNTER_REACTION_MS = 350;
     const unsigned long BOUNTY_REACTION_MS = 180;
 
     suite->performHandshake();
 
-    suite->hunterMatchManager->setDuelLocalStartTime(5000);
-    suite->bountyMatchManager->setDuelLocalStartTime(5000);
+    suite->hunterMatchManager->setMatchLocalStartTime(5000);
+    suite->bountyMatchManager->setMatchLocalStartTime(5000);
 
     // Hunter side
     suite->hunterMatchManager->setHunterDrawTime(HUNTER_REACTION_MS);
@@ -255,7 +249,7 @@ inline void playerStatsAccumulateAcrossMatches(Player* player) {
 // Edge Cases
 // ============================================
 
-inline void duelWithTiedReactionTimes(DuelIntegrationTestSuite* suite) {
+inline void matchWithTiedReactionTimes(MatchIntegrationTestSuite* suite) {
     suite->performHandshake();
 
     suite->hunterMatchManager->setHunterDrawTime(250);
@@ -267,7 +261,7 @@ inline void duelWithTiedReactionTimes(DuelIntegrationTestSuite* suite) {
     EXPECT_FALSE(suite->hunterMatchManager->didWin());
 }
 
-inline void duelWithOpponentTimeout(DuelIntegrationTestSuite* suite) {
+inline void matchWithOpponentTimeout(MatchIntegrationTestSuite* suite) {
     suite->performHandshake();
 
     suite->hunterMatchManager->setHunterDrawTime(300);

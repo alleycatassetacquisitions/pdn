@@ -182,6 +182,7 @@ private:
             targetDevice = findDevice(tokens[1], devices, selectedDevice);
         }
         if (targetDevice >= 0 && targetDevice < static_cast<int>(devices.size())) {
+            devices[targetDevice].primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
             devices[targetDevice].primaryButtonDriver->execCallback(ButtonInteraction::CLICK);
             result.message = "Button1 click on " + devices[targetDevice].deviceId;
         } else {
@@ -216,6 +217,7 @@ private:
             targetDevice = findDevice(tokens[1], devices, selectedDevice);
         }
         if (targetDevice >= 0 && targetDevice < static_cast<int>(devices.size())) {
+            devices[targetDevice].secondaryButtonDriver->execCallback(ButtonInteraction::PRESS);
             devices[targetDevice].secondaryButtonDriver->execCallback(ButtonInteraction::CLICK);
             result.message = "Button2 click on " + devices[targetDevice].deviceId;
         } else {
@@ -251,7 +253,7 @@ private:
         }
         if (targetDevice >= 0 && targetDevice < static_cast<int>(devices.size())) {
             auto& dev = devices[targetDevice];
-            State* currentState = dev.game->getCurrentState();
+            State* currentState = dev.getCurrentState();
             int stateId = currentState ? currentState->getStateId() : -1;
             result.message = dev.deviceId + ": " + getStateName(stateId);
         } else {
@@ -547,13 +549,9 @@ private:
         dev.stateHistory.clear();
         dev.lastStateId = -1;
 
-        dev.game->skipToState(dev.pdn, 0);
-        State* state = dev.game->getCurrentState();
-        if (state && state->getStateId() == PLAYER_FETCH_APP_ID) {
-            dev.playerProvider->setRegistrationPin(dev.deviceId.c_str());
-            static_cast<PlayerFetchApp*>(state)->skipToState(dev.pdn,
-                                                             PlayerFetchStateId::FETCH_USER);
-        }
+        dev.playerProvider->setRegistrationPin(dev.deviceId.c_str());
+        dev.pdn->setActiveApp(StateId(PLAYER_FETCH_APP_ID),
+                              StateId(PlayerFetchStateId::FETCH_USER));
 
         result.message = "Rebooted " + dev.deviceId + " -> FetchUserData";
         return result;

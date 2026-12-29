@@ -30,6 +30,10 @@
  * The current state is dismounted through a call to onStateDismounted.
  * Then, the current state is set to the state attached to the StateTransition.
  *
+ * A transition can also name another app rather than a sibling state. That edge
+ * leaves this machine entirely: the device dismounts the whole app and mounts
+ * the named one, at its named entry state or its boot state.
+ *
  * The new state's onStateMounted call is then invoked, at which point we return to
  * our loop function and continue with the new state's onStateLoop function.
  *
@@ -53,11 +57,33 @@ public:
     };
 
     void initialize(Device *PDN) {
-        populateStateMap();
-        currentState = stateMap[0];
+        // Populate once. onStateMounted lands here on every swap back to this
+        // app, and a second populateStateMap appends a whole duplicate state set
+        // that is never mounted (currentState addresses the original slots) and
+        // is only freed by ~StateMachine.
+        if (stateMap.empty()) {
+            populateStateMap();
+        }
+        currentState = findEntryState();
         asLifecycle(currentState)->mount(PDN);
         launched = true;
     }
+
+    /**
+     * The state the next mount enters at, or unset for the boot state. Both paths
+     * on Device write it before mounting — setActiveApp from the app transition
+     * that named one, loadAppConfig with unset — so neither inherits an earlier
+     * mount's value. A StateMachine driven outside an AppConfig never writes it at
+     * all (HelloLinkMachine calls initialize() directly), and rides the unset
+     * default, so that default is load-bearing and not redundant.
+     */
+    void setEntryState(StateId stateId) { entryStateId = stateId; }
+
+    /**
+     * The states in registration order. Index 0 is the boot state; app
+     * transitions name their target by state id, not by position here.
+     */
+    const std::vector<State*>& getStateMap() const { return stateMap; }
 
     /**
      * Skip to a specific state by index, bypassing intermediate states.
@@ -79,19 +105,21 @@ public:
 
     virtual void populateStateMap() = 0;
 
-    void checkStateTransitions() {
-        newState = currentState->checkTransitions();
-        stateChangeReady = (newState != nullptr);
-    };
+    /** Evaluates outgoing edges and records the pending transition for this tick. */
+    void checkStateTransitions() { pendingTransition = currentState->checkTransitions(); };
 
-    void commitState(Device *PDN) {
-        asLifecycle(currentState)->dismount(PDN);
+    /**
+     * Moves to the sibling state the pending edge names. Only valid when one is
+     * held and it is an intra-machine edge; a hand-off leaves via setActiveApp.
+     */
+    void commitState(Device* device) {
+        State* nextState = pendingTransition->getNextState();
+        asLifecycle(currentState)->dismount(device);
 
-        currentState = newState;
-        stateChangeReady = false;
-        newState = nullptr;
+        currentState = nextState;
+        pendingTransition = nullptr;
 
-        asLifecycle(currentState)->mount(PDN);
+        asLifecycle(currentState)->mount(device);
     };
 
     State *getCurrentState() {
@@ -105,22 +133,27 @@ public:
     void onStateLoop(Device *PDN) override {
         asLifecycle(currentState)->loop(PDN);
         checkStateTransitions();
-        if (stateChangeReady) {
+        if (pendingTransition == nullptr) {
+            return;
+        }
+        // A null next state is what marks the winning edge as a hand-off.
+        if (pendingTransition->getNextState() != nullptr) {
             commitState(PDN);
             return;
         }
 
-        StateId nextApp = currentState->checkAppTransitions();
-        if (nextApp.id >= 0) {
-            PDN->setActiveApp(nextApp);
-        }
+        // On the success path setActiveApp dismounts this machine, and
+        // onStateDismounted clears the pending edge as it goes. An unregistered id
+        // returns without dismounting, and the same edge wins again next tick.
+        StateId nextApp = pendingTransition->getTargetAppId();
+        StateId entryState = pendingTransition->getEntryStateId();
+        PDN->setActiveApp(nextApp, entryState);
     }
 
     void onStateDismounted(Device *PDN) override {
         asLifecycle(currentState)->dismount(PDN);
         currentState = nullptr;
-        stateChangeReady = false;
-        newState = nullptr;
+        pendingTransition = nullptr;
     }
 
     bool hasLaunched() const {
@@ -131,10 +164,13 @@ protected:
     // initial state is 0 in the list here
     std::vector<State *> stateMap;
 
-    bool stateChangeReady = false;
-
-    State *newState = nullptr;
     State *currentState = nullptr;
+
+    /**
+     * The winning edge from the last checkStateTransitions, or null when none
+     * held. Its own fields say where it goes, so nothing else needs recording.
+     */
+    StateTransition* pendingTransition = nullptr;
 
 private:
     // Upcast helper — mount/loop/dismount are private on State* so we dispatch
@@ -144,5 +180,22 @@ private:
         return static_cast<StateLifecycle*>(state);
     }
 
+    // Resolved against this machine's own map, so ids only have to be distinct
+    // within one app for the scan to be unambiguous.
+    State* findEntryState() {
+        if (entryStateId.id < 0) {
+            return stateMap[0];
+        }
+        for (State* state : stateMap) {
+            if (state->getStateId() == entryStateId.id) {
+                return state;
+            }
+        }
+        LOG_E("StateMachine", "app %d has no state %d; entering boot state", getStateId(),
+              entryStateId.id);
+        return stateMap[0];
+    }
+
     bool launched = false;
+    StateId entryStateId = StateId(-1);
 };

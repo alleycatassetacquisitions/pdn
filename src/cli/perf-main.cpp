@@ -1,14 +1,14 @@
 #if defined(NATIVE_BUILD) && defined(PERF_BUILD)
 
 /**
- * Duel Performance Harness
+ * Match Performance Harness
  *
- * Runs a large volume of complete hunter-vs-bounty duel cycles using only the
+ * Runs a large volume of complete hunter-vs-bounty match cycles using only the
  * business logic layer. No GoogleTest, no GMock, no rendering, no I/O in the hot
  * path. Stubs satisfy every interface with no-op or minimal implementations.
  *
  * Build:  pio run -e native_perf
- * Run:    .pio/build/native_perf/program [NUM_DUELS]
+ * Run:    .pio/build/native_perf/program [NUM_MATCHES]
  * Profile:
  *   valgrind --tool=callgrind --callgrind-out-file=callgrind.out \
  *     .pio/build/native_perf/program 50000
@@ -20,7 +20,7 @@
 #include <cstring>
 #include <cstdarg>
 #include <chrono>
-#include <functional>
+#include <utility>
 #include <string>
 #include <random>
 
@@ -35,7 +35,7 @@
 #include "game/player.hpp"
 #include "game/match-manager.hpp"
 #include "game/match.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
+#include "wireless/match-packet.hpp"
 
 // ============================================================
 // Null logger — suppresses all LOG_* output in the hot path
@@ -67,18 +67,30 @@ class StubPeerComms : public PeerCommsInterface {
 public:
     int sendData(const uint8_t*, PktType,
                  const uint8_t*, const size_t) override { return 1; }
-    void setPacketHandler(PktType, PacketCallback, void*) override {}
-    void clearPacketHandler(PktType) override {}
+    void setPacketHandler(PktType, PacketCallback callback, void* context) override {
+        packetHandler = std::move(callback);
+        handlerContext = context;
+    }
+    void clearPacketHandler(PktType) override {
+        packetHandler = nullptr;
+        handlerContext = nullptr;
+    }
+
+    void deliver(PktType, const uint8_t* src, const uint8_t* data, size_t len) {
+        if (packetHandler != nullptr) {
+            packetHandler(src, data, len, handlerContext);
+        }
+    }
     const uint8_t* getGlobalBroadcastAddress() override { return broadcast_; }
     uint8_t* getMacAddress() override { return mac_; }
-    void removePeer(uint8_t*) override {}
     void setPeerCommsState(PeerCommsState) override {}
-    PeerCommsState getPeerCommsState() override {
-        return PeerCommsState::CONNECTED;
-    }
-    void connect() override {}
-    void disconnect() override {}
+    PeerCommsState getPeerCommsState() override { return PeerCommsState::ENABLED; }
+    void enable() override {}
+    void disable() override {}
+
 private:
+    PacketCallback packetHandler = nullptr;
+    void* handlerContext = nullptr;
     uint8_t mac_[6] = {0};
     uint8_t broadcast_[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 };
@@ -113,27 +125,21 @@ private:
     uint8_t mac_[6] = {0};
 };
 
-// Build a QuickdrawPacket (the real wire format) carrying a player's draw result.
-static QuickdrawPacket makeDrawResultPacket(const std::optional<Match>& match,
-                                            bool senderIsHunter,
-                                            const char* senderId) {
-    QuickdrawPacket p = {};
+static MatchPacket makeDrawResultPacket(const std::optional<Match>& match, bool senderIsHunter,
+                                        const char* senderId) {
+    MatchPacket p = {};
     strncpy(p.matchId,  match->getMatchId(), sizeof(p.matchId) - 1);
     strncpy(p.playerId, senderId,            sizeof(p.playerId) - 1);
     p.isHunter       = senderIsHunter;
     p.playerDrawTime = senderIsHunter ? match->getHunterDrawTime()
                                       : match->getBountyDrawTime();
-    p.command        = QDCommand::DRAW_RESULT;
+    p.command = MatchCmd::DRAW_RESULT;
     return p;
 }
 
-static void deliver(QuickdrawWirelessManager* target,
-                    const uint8_t mac[6],
-                    QuickdrawPacket& pkt) {
-    target->processQuickdrawCommand(
-        mac,
-        reinterpret_cast<const uint8_t*>(&pkt),
-        sizeof(pkt));
+static void deliver(StubPeerComms& target, const uint8_t mac[6], MatchPacket& pkt) {
+    target.deliver(PktType::kMatchCommand, mac, reinterpret_cast<const uint8_t*>(&pkt),
+                   sizeof(pkt));
 }
 
 // ============================================================
@@ -144,35 +150,23 @@ struct DeviceCtx {
     StubPeerComms    peerComms;
     StubStorage      storage;
     StubHttpClient   httpClient;
-    WirelessManager* wirelessMgr   = nullptr;
-    QuickdrawWirelessManager* qdWireless = nullptr;
+    WirelessManager* wirelessMgr = nullptr;
     MatchManager*    matchMgr       = nullptr;
     Player           player;
 
-    void init(const char* userId, bool isHunter, const char* opponentMac) {
+    void init(const char* userId, bool isHunter) {
         char id[5];
         strncpy(id, userId, 4); id[4] = '\0';
         player.setUserID(id);
         player.setIsHunter(isHunter);
-        player.setOpponentMacAddress(opponentMac);
 
         wirelessMgr = new WirelessManager(&peerComms, &httpClient);
-        qdWireless  = new QuickdrawWirelessManager();
-        matchMgr    = new MatchManager();
-
-        qdWireless->initialize(&player, wirelessMgr, /*broadcastCooldown=*/0);
-        matchMgr->initialize(&player, &storage, qdWireless);
-    }
-
-    void armCallback() {
-        qdWireless->setPacketReceivedCallback(
-            std::bind(&MatchManager::listenForMatchEvents,
-                      matchMgr, std::placeholders::_1));
+        matchMgr = new MatchManager(wirelessMgr);
+        matchMgr->initialize(&player, &storage);
     }
 
     void destroy() {
         delete matchMgr;
-        delete qdWireless;
         delete wirelessMgr;
     }
 };
@@ -182,10 +176,10 @@ struct DeviceCtx {
 // ============================================================
 
 int main(int argc, char** argv) {
-    long numDuels = 10000;
+    long numMatches = 10000;
     if (argc >= 2) {
-        numDuels = atol(argv[1]);
-        if (numDuels < 1) numDuels = 1;
+        numMatches = atol(argv[1]);
+        if (numMatches < 1) numMatches = 1;
     }
 
     // Silence all LOG_* calls — prevents printf/stream overhead from
@@ -200,19 +194,15 @@ int main(int argc, char** argv) {
     IdGenerator::initialize(42);
 
     DeviceCtx hunter, bounty;
-    hunter.init("hunt", true,  "BB:BB:BB:BB:BB:BB");
-    bounty.init("boun", false, "AA:AA:AA:AA:AA:AA");
+    hunter.init("hunt", true);
+    bounty.init("boun", false);
 
     const uint8_t kHunterMac[6] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
     const uint8_t kBountyMac[6] = {0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB};
 
-    // Wire each device's wireless manager to its own MatchManager callback
-    hunter.armCallback();
-    bounty.armCallback();
-
     long hunterWins = 0, bountyWins = 0, errors = 0;
 
-    fprintf(stderr, "Running %ld duel cycles (no logging)...\n", numDuels);
+    fprintf(stderr, "Running %ld match cycles (no logging)...\n", numMatches);
     const auto wallStart = std::chrono::steady_clock::now();
 
     std::mt19937 gen(std::random_device{}());
@@ -221,46 +211,40 @@ int main(int argc, char** argv) {
     // --------------------------------------------------------
     // Hot loop — this is what the profiler should see
     // --------------------------------------------------------
-    for (long i = 0; i < numDuels; ++i) {
-        // Advance simulated time so each duel starts from a fresh baseline
+    for (long i = 0; i < numMatches; ++i) {
+        // Advance simulated time so each match starts from a fresh baseline
         clock.set(10000 + i * 5000UL);
-        const unsigned long duelStart = clock.time_ms;
+        const unsigned long matchStart = clock.time_ms;
 
         // Hunter initiates the match via the production path.
         hunter.matchMgr->initializeMatch(const_cast<uint8_t*>(kBountyMac));
 
-        // Deliver SEND_MATCH_ID to bounty via listenForMatchEvents directly
-        // (we're benchmarking match logic, not serialization overhead).
+        // Bypass listenForMatchEvents(SEND_MATCH_ID), which requires a non-null RDC.
         const char* matchId = hunter.matchMgr->getCurrentMatch()->getMatchId();
-        QuickdrawCommand sendMatchCmd(kBountyMac, QDCommand::SEND_MATCH_ID,
-                                      matchId, "hunt", 0, true);
-        bounty.matchMgr->listenForMatchEvents(sendMatchCmd);
+        bounty.matchMgr->receiveMatch(matchId, "hunt", true, const_cast<uint8_t*>(kHunterMac));
 
-        // Deliver MATCH_ID_ACK back to hunter
-        QuickdrawCommand ackCmd(kHunterMac, QDCommand::MATCH_ID_ACK,
-                                matchId, "boun", 0, false);
+        MatchCommand ackCmd(kBountyMac, MatchCmd::MATCH_ID_ACK, matchId, "boun", 0, false);
         hunter.matchMgr->listenForMatchEvents(ackCmd);
 
-        hunter.matchMgr->setDuelLocalStartTime(duelStart);
-        bounty.matchMgr->setDuelLocalStartTime(duelStart);
+        hunter.matchMgr->setMatchLocalStartTime(matchStart);
+        bounty.matchMgr->setMatchLocalStartTime(matchStart);
 
         const long hunterPress = dist(gen);
         const long bountyPress = dist(gen);
 
-        clock.set(duelStart + hunterPress);
-        hunter.matchMgr->getDuelButtonPush()(hunter.matchMgr);
+        clock.set(matchStart + hunterPress);
+        hunter.matchMgr->getMatchButtonPush()(hunter.matchMgr);
 
-        clock.set(duelStart + bountyPress);
-        bounty.matchMgr->getDuelButtonPush()(bounty.matchMgr);
+        clock.set(matchStart + bountyPress);
+        bounty.matchMgr->getMatchButtonPush()(bounty.matchMgr);
 
-        // Exchange draw results via wire-format packets through processQuickdrawCommand.
-        QuickdrawPacket hunterPkt = makeDrawResultPacket(
-            hunter.matchMgr->getCurrentMatch(), true, "hunt");
-        QuickdrawPacket bountyPkt = makeDrawResultPacket(
-            bounty.matchMgr->getCurrentMatch(), false, "boun");
+        MatchPacket hunterPkt =
+        makeDrawResultPacket(hunter.matchMgr->getCurrentMatch(), true, "hunt");
+        MatchPacket bountyPkt =
+        makeDrawResultPacket(bounty.matchMgr->getCurrentMatch(), false, "boun");
 
-        deliver(bounty.qdWireless, kHunterMac, hunterPkt);
-        deliver(hunter.qdWireless, kBountyMac, bountyPkt);
+        deliver(bounty.peerComms, kHunterMac, hunterPkt);
+        deliver(hunter.peerComms, kBountyMac, bountyPkt);
 
         // Sanity check: both sides must agree on the winner
         const bool hw = hunter.matchMgr->didWin();
@@ -281,17 +265,14 @@ int main(int argc, char** argv) {
     const double wallMs =
         std::chrono::duration<double, std::milli>(wallEnd - wallStart).count();
 
-    fprintf(stderr, "\n=== Duel Simulation Results ===\n");
-    fprintf(stderr, "Duels run:    %ld\n",       numDuels);
-    fprintf(stderr, "Hunter wins:  %ld (%.1f%%)\n", hunterWins,
-            100.0 * hunterWins / numDuels);
-    fprintf(stderr, "Bounty wins:  %ld (%.1f%%)\n", bountyWins,
-            100.0 * bountyWins / numDuels);
+    fprintf(stderr, "\n=== Match Simulation Results ===\n");
+    fprintf(stderr, "Matches run:  %ld\n", numMatches);
+    fprintf(stderr, "Hunter wins:  %ld (%.1f%%)\n", hunterWins, 100.0 * hunterWins / numMatches);
+    fprintf(stderr, "Bounty wins:  %ld (%.1f%%)\n", bountyWins, 100.0 * bountyWins / numMatches);
     fprintf(stderr, "Errors:       %ld\n",        errors);
     fprintf(stderr, "Wall time:    %.2f ms\n",    wallMs);
-    fprintf(stderr, "Avg/duel:     %.4f ms\n",    wallMs / numDuels);
-    fprintf(stderr, "Throughput:   %.0f duels/s\n",
-            numDuels / (wallMs / 1000.0));
+    fprintf(stderr, "Avg/match:    %.4f ms\n", wallMs / numMatches);
+    fprintf(stderr, "Throughput:   %.0f matches/s\n", numMatches / (wallMs / 1000.0));
 
     hunter.destroy();
     bounty.destroy();

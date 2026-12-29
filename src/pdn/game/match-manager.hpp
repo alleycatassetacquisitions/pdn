@@ -17,7 +17,10 @@
 #include "device/remote-device-coordinator.hpp"
 #include "game/match.hpp"
 #include "game/player.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
+#include "wireless/mac-functions.hpp"
+#include "wireless/match-packet.hpp"
+#include "wireless/reliable-channel.hpp"
+#include "wireless/resender.hpp"
 #include "device/drivers/storage-interface.hpp"
 
 class ShootoutManager;
@@ -26,19 +29,31 @@ class ShootoutManager;
 inline constexpr const char MATCHES_PREFS_NAMESPACE[] = "matches";
 
 struct LastMatchDisplay {
-    unsigned long myTimeMs = 0;       // boosted draw time, as used for winner calc
-    unsigned long opponentTimeMs = 0;
+    // Effective draw times (raw minus boost); may be negative.
+    long myTimeMs = 0;
+    long opponentTimeMs = 0;
     unsigned long boostMs = 0;        // boost applied at own button press
+    unsigned long penaltyMs = 0;      // early-press penalty applied at own button press
     bool hasData = false;
 };
 
-struct ActiveDuelState {
+struct ActiveMatchState {
     bool matchIsReady = false;
+    // The draw slot for THIS match, which a shootout assigns from MAC
+    // ordering rather than from the player's standing role.
+    bool localIsHunter = false;
     bool hasReceivedDrawResult = false;
     bool hasPressedButton = false;
     bool gracePeriodExpiredNoResult = false;
     bool opponentNeverPressed = false;
-    unsigned long duelLocalStartTime = 0;
+    // Bounty: seqId of the MATCH_ID_ACK whose delivery report is awaited (0 = none).
+    uint8_t pendingAckSeqId = 0;
+    // Earned at the local button press; taken off the raw time and shown.
+    unsigned long boostMs = 0;
+    unsigned long penaltyMs = 0;
+    // The opponent frame's boost, held to PosseManager::getMaxBoostMs().
+    unsigned long opponentBoostMs = 0;
+    unsigned long matchLocalStartTime = 0;
     unsigned long BUTTON_MASHER_PENALTY_MS = 75;
     int buttonMasherCount = 0;
     std::optional<Match> match;
@@ -51,98 +66,113 @@ struct ActiveDuelState {
 
 class MatchManager {
 public:
-
-    MatchManager();
+    /** Claims the kMatchCommand channel on wirelessManager (may be nullptr in tests). */
+    explicit MatchManager(WirelessManager* wirelessManager);
     ~MatchManager();
-    
 
-    /*
-     * Initializes a match and initiates ESP-NOW messaging to opponent.
-    */
+    /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
     void initializeMatch(uint8_t* opponentMac);
 
-    /**
-     * Initializes a match received from another player
-     * @param match_json JSON string containing match data
-     * @return Pointer to the initialized match, nullptr if invalid
-     */
-    void receiveMatch(const char* matchId, const char* opponentId, bool isHunter, uint8_t* opponentMac);
-
-    // Shootout mode: prime a match without the SEND_MATCH_ID handshake.
-    // Both duelists call this independently on MATCH_START with the same
-    // derived match ID. Assumes hunter-vs-bounty pairing (same-role
-    // Shootout matches are out of MVP scope).
-    void initializeShootoutMatch(const char* matchId, uint8_t* opponentMac);
-
-    bool isMatchReady();
+    /** Primes a match from an incoming SEND_MATCH_ID and replies with MATCH_ID_ACK. */
+    void receiveMatch(const char* matchId, const char* opponentId, bool opponentIsHunter,
+                      uint8_t* opponentMac);
 
     /**
-     * Finalizes a match by saving it to storage and removing from active matches
-     * @return true if match was found and saved
+     * Shootout mode: primes a match without the SEND_MATCH_ID handshake. Both
+     * players call this independently on MATCH_START with the same derived
+     * match ID and opposite `localIsHunter`, so each writes exactly one of the
+     * match's two draw-time slots.
      */
+    void initializeShootoutMatch(const char* matchId, uint8_t* opponentMac, bool localIsHunter);
+
+    /** True once the match handshake has completed and countdown may begin. */
+    bool isMatchReady() const;
+
+    /** Finalizes the active match (persisting non-shootout matches to storage) and clears active
+     * match state. */
     bool finalizeMatch();
 
     bool setHunterDrawTime(unsigned long hunter_time_ms);
     bool setBountyDrawTime(unsigned long bounty_time_ms);
 
-    void setDuelLocalStartTime(unsigned long local_start_time_ms);
+    /** Records the local timestamp when the match draw window starts. */
+    void setMatchLocalStartTime(unsigned long localStartTimeMs);
 
     bool didWin();
+    /** Effective local and opponent times, preserving no press and missing report separately. */
+    std::array<int32_t, 2> shootoutTimes() const;
 
-    unsigned long getDuelLocalStartTime();
+    /**
+     * The draw slot this device fills for the active match. primeMatch is the
+     * only writer and sets it alongside the match; the whole-struct reset clears
+     * both, so there is no slot without a match behind it.
+     */
+    bool isLocalHunter() const { return activeMatchState.localIsHunter; }
+
+    /** Timestamp when the match draw window started. */
+    unsigned long getMatchLocalStartTime() const;
 
     bool matchResultsAreIn();
 
-    bool getHasReceivedDrawResult();
-    bool getHasPressedButton();
+    /** True once the opponent's draw result has arrived for the active match. */
+    bool getHasReceivedDrawResult() const;
 
-    /**
-     * Gets the current active match if any
-     * @return Reference to the optional match
-     */
-    std::optional<Match>& getCurrentMatch() { return activeDuelState.match; }
+    /** True once the local player has pressed the draw button for the active match. */
+    bool getHasPressedButton() const;
 
-    /**
-     * Converts all stored matches to a JSON array string
-     * @return JSON string containing all stored matches
-     */
+    /** Returns the active match, or std::nullopt if none. */
+    std::optional<Match>& getCurrentMatch() { return activeMatchState.match; }
+
+    /** Serializes all stored matches to a JSON array string. */
     std::string toJson();
 
-    /**
-     * Clears all matches from storage
-     */
+    /** Clears all matches from storage. */
     void clearStorage();
 
-    /**
-     * Gets the number of stored matches
-     * @return Number of matches
-     */
+    /** Returns the number of stored matches. */
     size_t getStoredMatchCount();
 
+    /** Clears the active match and resets all per-match state flags. */
     void clearCurrentMatch();
+
+    /**
+     * Clears the active match only when a shootout primed it, leaving a match the
+     * cable handshake owns untouched.
+     */
+    void clearShootoutMatch();
 
     void setBoostProvider(std::function<unsigned long()> provider);
 
-    const LastMatchDisplay& getLastMatchDisplay() const { return lastMatchDisplay_; }
+    /**
+     * Result-screen snapshot that outlives the match, taken whole by finalizeMatch.
+     */
+    const LastMatchDisplay& getLastMatchDisplay() const { return lastMatchDisplay; }
 
-    // Required for SEND_MATCH_ID to be accepted: sender MAC must match one
-    // of the RDC's direct-peer MACs (cable-established neighbor). If unset,
-    // SEND_MATCH_ID is refused — no match initiation from an unknown MAC.
+    /** Match initiation requires a connected PDN on the opponent jack. */
     void setRemoteDeviceCoordinator(RemoteDeviceCoordinator* rdc);
 
     // Shootout tournament suppresses the hunter/bounty role-mismatch rejection
-    // so same-role duels in the bracket proceed. Injected by Quickdraw after
+    // so same-role matches in the bracket proceed. Injected by GameSession after
     // both managers are built.
     void setShootoutManager(ShootoutManager* shootoutManager);
     ShootoutManager* getShootoutManager() const;
 
-    void listenForMatchEvents(const QuickdrawCommand& command);
+    /** Dispatches an inbound match command (handshake or active-match event). */
+    void listenForMatchEvents(const MatchCommand& command);
 
-    void initialize(Player* player, StorageInterface* storage, QuickdrawWirelessManager* quickdrawWirelessManager);
+    /** Binds the player and storage this manager records matches against. */
+    void initialize(Player* player, StorageInterface* storage);
 
-    parameterizedCallbackFunction getDuelButtonPush();
+    /** Drives the match channel's retries. */
+    void sync();
+
+    /** Button callback that records a valid match draw press and sends DRAW_RESULT. */
+    parameterizedCallbackFunction getMatchButtonPush();
 
     parameterizedCallbackFunction getButtonMasher();
+
+    /** Resets the early-press penalty counter at the start of a new countdown. */
+    void clearButtonMasherCount();
 
     void sendNeverPressed(unsigned long pityTime);
 
@@ -150,25 +180,36 @@ public:
     void setReceivedDrawResult();
     void setReceivedButtonPush();
     void setNeverPressed();
-    void setOpponentNeverPressed() { activeDuelState.opponentNeverPressed = true; }
-
+    /** Test-only helper that marks the opponent as never having pressed. */
+    void setOpponentNeverPressed() { activeMatchState.opponentNeverPressed = true; }
 
 private:
+    /** True when the active match carries a shootout-derived match id. */
+    bool currentMatchIsShootout() const;
 
     Player* player;
 
-    std::function<unsigned long()> boostProvider_;
-    RemoteDeviceCoordinator* rdc_ = nullptr;
+    std::function<unsigned long()> boostProvider;
+    RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
     ShootoutManager* shootoutManager_ = nullptr;
 
-    ActiveDuelState activeDuelState;
-    LastMatchDisplay lastMatchDisplay_;
+    ActiveMatchState activeMatchState;
+    LastMatchDisplay lastMatchDisplay;
 
-    parameterizedCallbackFunction duelButtonPush;
+    parameterizedCallbackFunction matchButtonPush;
     parameterizedCallbackFunction buttonMasher;
 
     StorageInterface* storage;
-    QuickdrawWirelessManager* quickdrawWirelessManager;
+    Resender resender;
+    ReliableChannel<MatchPacket> matchChannel;
+    /** @return the seqId the frame went out under. */
+    uint8_t sendCommand(const uint8_t* mac, int command, const char* matchId, long drawTime,
+                        unsigned long boostMs, bool isHunter);
+    // The slot's raw draw time minus its player's boost. Needs an active match.
+    long getEffectiveDrawTime(bool hunterSlot) const;
+    // The recorded winner: a side that never pressed or (for the opponent)
+    // never reported loses, else the lower effective time; a tie to the Bounty.
+    bool isHunterWinner() const;
     /**
      * Appends a match to storage
      * @param match Match to save
@@ -189,21 +230,17 @@ private:
     Match* readMatchFromStorage(uint8_t index);
 
     // Returns true when `command` belongs to the currently-active match and
-    // was sent by that match's opponent. All post-handshake duel commands
+    // was sent by that match's opponent. All post-handshake match commands
     // (MATCH_ID_ACK, MATCH_ROLE_MISMATCH, DRAW_RESULT, NEVER_PRESSED) must
     // pass this gate before mutating match state — otherwise any neighbor
     // in ESP-NOW range could forge a result for a match they're not in.
     // SEND_MATCH_ID is intentionally exempt: it's the packet that
     // establishes the peering in the first place.
-    bool isFromActiveMatchOpponent(const QuickdrawCommand& command) const;
+    bool isFromActiveMatchOpponent(const MatchCommand& command) const;
 
-    void sendMatchAck();
-    void sendMatchId();
-    void sendMatchRoleMismatch(const QuickdrawCommand& incoming);
-
-    // Emplace match with given id/opponent. Common path for both the
+    // Emplace match with given id/opponent/draw slot. Common path for both the
     // cable-handshake init and the Shootout MATCH_START init.
-    void primeMatch(const char* matchId, const uint8_t* opponentMac);
+    void primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter);
 };
 
 

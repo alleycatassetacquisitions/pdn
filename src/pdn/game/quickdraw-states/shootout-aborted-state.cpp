@@ -1,8 +1,9 @@
 #include "game/quickdraw-states.hpp"
 #include "device/device.hpp"
 
-ShootoutAborted::ShootoutAborted(ShootoutManager* shootout)
-    : TypedState<PDN>(SHOOTOUT_ABORTED), shootout_(shootout) {}
+ShootoutAborted::ShootoutAborted(const GameContext& ctx)
+    : TypedState<PDN>(SHOOTOUT_ABORTED)
+    , shootoutManager(ctx.shootoutManager) {}
 
 void ShootoutAborted::onStateMounted(PDN* pdn) {
     pdn->getLightManager()->stopAnimation();
@@ -20,7 +21,7 @@ void ShootoutAborted::onStateLoop(PDN* pdn) {
 }
 
 void ShootoutAborted::onStateDismounted(PDN* pdn) {
-    if (shootout_) shootout_->resetToIdle();
+    if (shootoutManager) shootoutManager->resetToIdle();
     displayTimer_.invalidate();
     shouldGoToIdle_ = false;
 }

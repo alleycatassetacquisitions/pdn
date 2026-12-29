@@ -22,16 +22,16 @@ class NativePeerCommsDriver : public PeerCommsDriverInterface {
 public:
     explicit NativePeerCommsDriver(const std::string& name) : PeerCommsDriverInterface(name) {
         // Get unique MAC from broker
-        NativePeerBroker::getInstance().generateUniqueMac(macAddress_);
+        NativePeerBroker::getInstance().generateUniqueMac(macAddress);
     }
 
     ~NativePeerCommsDriver() override {
-        NativePeerBroker::getInstance().unregisterPeer(macAddress_);
+        NativePeerBroker::getInstance().unregisterPeer(macAddress);
     }
 
     int initialize() override {
         // Register with the broker
-        NativePeerBroker::getInstance().registerPeer(this, macAddress_);
+        NativePeerBroker::getInstance().registerPeer(this, macAddress);
         return 0;
     }
 
@@ -43,43 +43,60 @@ public:
         }
 
         while (!pending.empty()) {
-            auto& pkt = pending.front();
-            auto it = handlers_.find(pkt.type);
-            if (it != handlers_.end()) {
+            DeferredPacket& pkt = pending.front();
+            PacketHistoryEntry entry;
+            entry.isSent = false;
+            entry.srcMac = macToString(pkt.srcMac);
+            entry.dstMac = getMacString();
+            entry.packetType = pkt.type;
+            entry.length = pkt.data.size();
+            addToHistory(entry);
+
+            auto it = packetHandlers.find(pkt.type);
+            if (it != packetHandlers.end()) {
                 it->second.callback(pkt.srcMac, pkt.data.data(),
                                     pkt.data.size(), it->second.context);
             }
             pending.pop();
         }
+
+        // Fire deferred SEND_SUCCESS callbacks (drives the reliable transport's
+        // ack, exactly as the esp32 driver does from its exec()).
+        while (!sendResultQueue.empty()) {
+            DeferredSendResult& r = sendResultQueue.front();
+            auto it = sendStatusHandlers.find(r.type);
+            if (it != sendStatusHandlers.end()) {
+                it->second.callback(r.dst, r.data.data(), r.data.size(), true, it->second.context);
+            }
+            sendResultQueue.pop();
+        }
     }
 
-    void connect() override {
-        // In native simulation, connect is instant
-        peerCommsState_ = PeerCommsState::CONNECTED;
-    }
+    /** Brings up the simulated peer-to-peer radio. */
+    void enable() override { peerCommsState = PeerCommsState::ENABLED; }
 
-    void disconnect() override {
-        peerCommsState_ = PeerCommsState::DISCONNECTED;
-    }
+    /** Tears down the simulated peer-to-peer radio. */
+    void disable() override { peerCommsState = PeerCommsState::DISABLED; }
 
-    PeerCommsState getPeerCommsState() override {
-        return peerCommsState_;
-    }
+    /** Current simulated radio state. */
+    PeerCommsState getPeerCommsState() override { return peerCommsState; }
 
+    /** Transitions the simulated radio between enabled and disabled states. */
     void setPeerCommsState(PeerCommsState state) override {
-        if (state == PeerCommsState::CONNECTED && peerCommsState_ != PeerCommsState::CONNECTED) {
-            connect();
-        } else if (state == PeerCommsState::DISCONNECTED && peerCommsState_ != PeerCommsState::DISCONNECTED) {
-            disconnect();
+        if (state == PeerCommsState::ENABLED && peerCommsState != PeerCommsState::ENABLED) {
+            enable();
+        } else if (state == PeerCommsState::DISABLED &&
+                   peerCommsState != PeerCommsState::DISABLED) {
+            disable();
         }
     }
 
+    /** Sends a packet over the simulated peer broker when enabled. */
     int sendData(const uint8_t* dst, PktType packetType, const uint8_t* data, const size_t length) override {
-        if (peerCommsState_ != PeerCommsState::CONNECTED) {
-            return -1;  // Cannot send when disconnected
+        if (peerCommsState != PeerCommsState::ENABLED) {
+            return -1;
         }
-        
-        // Track sent packet
+
         PacketHistoryEntry entry;
         entry.isSent = true;
         entry.srcMac = getMacString();
@@ -87,41 +104,56 @@ public:
         entry.packetType = packetType;
         entry.length = length;
         addToHistory(entry);
-        
-        NativePeerBroker::getInstance().sendPacket(macAddress_, dst, packetType, data, length);
-        return 0; // Success
+
+        NativePeerBroker::getInstance().sendPacket(macAddress, dst, packetType, data, length);
+
+        // Report SEND_SUCCESS on the next exec() (never inline: that would
+        // re-enter Resender::send mid-transmit). The sim's broker delivery is
+        // reliable, so every send succeeds.
+        if (sendStatusHandlers.count(packetType)) {
+            DeferredSendResult r;
+            r.type = packetType;
+            memcpy(r.dst, dst, 6);
+            r.data.assign(data, data + length);
+            sendResultQueue.push(std::move(r));
+        }
+        return 0;
     }
 
     void setPacketHandler(PktType packetType, PacketCallback callback, void* ctx) override {
-        handlers_[packetType] = {callback, ctx};
+        packetHandlers[packetType] = {callback, ctx};
     }
 
-    void clearPacketHandler(PktType packetType) override {
-        handlers_.erase(packetType);
+    /** Stop dispatching received frames of this type. */
+    void clearPacketHandler(PktType packetType) override { packetHandlers.erase(packetType); }
+
+    /**
+     * Registers the SEND_SUCCESS/SEND_FAIL observer for a PktType; the sim
+     * reports success for every send on the next exec().
+     */
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback,
+                              void* ctx) override {
+        sendStatusHandlers[packetType] = {callback, ctx};
     }
 
+    /** Drops the send-status observer for a PktType. */
+    void clearSendStatusHandler(PktType packetType) override {
+        sendStatusHandlers.erase(packetType);
+    }
+
+    /** Whether any packet receiver is still registered. */
+    bool hasPacketHandlers() const { return !packetHandlers.empty(); }
+
+    /** Whether any send result observer is still registered. */
+    bool hasSendStatusHandlers() const { return !sendStatusHandlers.empty(); }
+
+    /** Returns the broker address used to reach every other registered peer. */
     const uint8_t* getGlobalBroadcastAddress() override {
         return NativePeerBroker::getInstance().getBroadcastAddress();
     }
 
-    uint8_t* getMacAddress() override {
-        return macAddress_;
-    }
-
-    void removePeer(uint8_t* macAddr) override {
-        // In native simulation, peers are managed by broker
-        // This is a no-op but could track "known peers" if needed
-    }
-
-    int addEspNowPeer(const uint8_t* macAddr) override {
-        (void)macAddr;
-        return 0;
-    }
-
-    int removeEspNowPeer(const uint8_t* macAddr) override {
-        (void)macAddr;
-        return 0;
-    }
+    /** Returns the six-byte MAC address assigned to this simulated peer. */
+    uint8_t* getMacAddress() override { return macAddress; }
 
     /**
      * Called by the broker to deliver a packet to this peer.
@@ -129,17 +161,9 @@ public:
      */
     void receivePacket(const uint8_t* srcMac, PktType packetType, 
                        const uint8_t* data, size_t length) {
-        if (peerCommsState_ != PeerCommsState::CONNECTED) {
+        if (peerCommsState != PeerCommsState::ENABLED) {
             return;
         }
-
-        PacketHistoryEntry entry;
-        entry.isSent = false;
-        entry.srcMac = macToString(srcMac);
-        entry.dstMac = getMacString();
-        entry.packetType = packetType;
-        entry.length = length;
-        addToHistory(entry);
 
         DeferredPacket pkt;
         pkt.type = packetType;
@@ -155,17 +179,16 @@ public:
      */
     std::string getMacString() const {
         char buf[18];
-        snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
-                 macAddress_[0], macAddress_[1], macAddress_[2],
-                 macAddress_[3], macAddress_[4], macAddress_[5]);
+        snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", macAddress[0], macAddress[1],
+                 macAddress[2], macAddress[3], macAddress[4], macAddress[5]);
         return std::string(buf);
     }
-    
+
     /**
-     * Get connection state as string for display.
+     * Get radio state as string for display.
      */
     std::string getStateString() const {
-        return peerCommsState_ == PeerCommsState::CONNECTED ? "CONNECTED" : "DISCONNECTED";
+        return peerCommsState == PeerCommsState::ENABLED ? "ENABLED" : "DISABLED";
     }
     
     /**
@@ -187,11 +210,25 @@ private:
         std::vector<uint8_t> data;
     };
 
-    std::map<PktType, HandlerEntry> handlers_;
+    struct SendStatusEntry {
+        PeerCommsInterface::SendStatusCallback callback;
+        void* context;
+    };
+
+    // A send whose SEND_SUCCESS is reported on the next exec() (see send()/exec()).
+    struct DeferredSendResult {
+        PktType type;
+        uint8_t dst[6];
+        std::vector<uint8_t> data;
+    };
+
+    std::map<PktType, HandlerEntry> packetHandlers;
+    std::map<PktType, SendStatusEntry> sendStatusHandlers;
+    std::queue<DeferredSendResult> sendResultQueue;
     std::mutex recvMutex_;
     std::queue<DeferredPacket> recvQueue_;
-    uint8_t macAddress_[6];
-    PeerCommsState peerCommsState_ = PeerCommsState::DISCONNECTED;
+    uint8_t macAddress[6];
+    PeerCommsState peerCommsState = PeerCommsState::DISABLED;
     std::deque<PacketHistoryEntry> packetHistory_;
     static const size_t MAX_HISTORY = 5;
     

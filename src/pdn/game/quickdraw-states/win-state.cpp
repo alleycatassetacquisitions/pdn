@@ -2,16 +2,15 @@
 #include "game/quickdraw-resources.hpp"
 #include "device/animation/hunter-win-animation.hpp"
 #include "device/animation/bounty-win-animation.hpp"
-#include "game/chain-duel-manager.hpp"
+#include "game/posse-manager.hpp"
 #include "game/match-manager.hpp"
 #include "device/device.hpp"
-#include <cstdio>
 
-Win::Win(Player *player, ChainDuelManager* chainDuelManager, MatchManager* matchManager) : TypedState<PDN>(WIN) {
-    this->player = player;
-    this->chainDuelManager = chainDuelManager;
-    this->matchManager = matchManager;
-}
+Win::Win(const GameContext& ctx)
+    : TypedState<PDN>(WIN)
+    , player(ctx.player)
+    , posseManager(ctx.posseManager)
+    , matchManager(ctx.matchManager) {}
 
 Win::~Win() {
     player = nullptr;
@@ -19,8 +18,8 @@ Win::~Win() {
 }
 
 void Win::onStateMounted(PDN* pdn) {
-    // Propagate the outcome to the supporter chain (no-op for non-champion).
-    chainDuelManager->sendGameEventToSupporters(ChainGameEventType::WIN);
+    // Propagate the outcome to the supporter chain (no-op for non-challenger).
+    posseManager->sendGameEventToSupporters(ChainGameEventType::WIN);
 
     pdn->getHaptics()->setIntensity(VIBRATION_OFF);
 
@@ -28,26 +27,7 @@ void Win::onStateMounted(PDN* pdn) {
         ->drawImage(getImageForAllegiance(player->getAllegiance(), ImageType::WIN));
 
     if (matchManager != nullptr) {
-        const LastMatchDisplay& d = matchManager->getLastMatchDisplay();
-        if (d.hasData) {
-            pdn->getDisplay()->drawImage(Image(image_stats_card, 60, 64, 0, 0));
-            char myLine[16];
-            // "Boost: " plus any 32-bit %lu, so the size does not depend on the divisor.
-            char boostLine[18];
-            char oppLine[16];
-            snprintf(myLine, sizeof(myLine), "You:%4lu", d.myTimeMs);
-            snprintf(oppLine, sizeof(oppLine), "Opp:%4lu", d.opponentTimeMs);
-            pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)
-                ->drawText(myLine, 2, 12);
-            if (d.boostMs > 0) {
-                unsigned long boosts = d.boostMs / ChainDuelManager::BOOST_PER_SUPPORTER_MS;
-                snprintf(boostLine, sizeof(boostLine), "Boost: %lu", boosts);
-                pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)
-                    ->drawText(boostLine, 2, 28);
-            }
-            pdn->getDisplay()->setGlyphMode(FontMode::TEXT_INVERTED_SMALL)
-                ->drawText(oppLine, 2, 44);
-        }
+        renderLastMatchStats(pdn->getDisplay(), matchManager->getLastMatchDisplay());
     }
 
     pdn->getDisplay()->render();

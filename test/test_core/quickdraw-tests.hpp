@@ -9,14 +9,12 @@
 #include "game/player.hpp"
 #include "device-mock.hpp"
 #include "id-generator.hpp"
-#include "game/quickdraw.hpp"
+#include "game/game-session.hpp"
 #include "game/quickdraw-states.hpp"
+#include "game/quickdraw-apps.hpp"
 #include "apps/player-fetch/player-fetch-states.hpp"
 #include "game/player-provider.hpp"
 #include "device/firmware-update-state.hpp"
-#include "apps/handshake/handshake.hpp"
-#include "apps/handshake/handshake-states.hpp"
-#include "wireless/handshake-wireless-manager.hpp"
 #include "utility-tests.hpp"
 #include "fake-firmware-store.hpp"
 #include "protocol-constants.hpp"
@@ -28,8 +26,8 @@ using ::testing::SaveArg;
 using ::testing::NiceMock;
 using ::testing::DoAll;
 
-// Stubs a fixture's RDC to accept the conventional test MAC as a direct peer
-// so MatchManager's SEND_MATCH_ID gate passes. Called once per fixture SetUp.
+// Wires the fixture's fake RDC into MatchManager with the conventional test MAC on
+// both jacks. A test feeding SEND_MATCH_ID marks the sender with setConnectedPdn.
 inline void wireFixtureRdcForMatchManager(MockDevice& device, MatchManager* mm) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     device.fakeRemoteDeviceCoordinator.setPeerMac(SerialIdentifier::INPUT_JACK, dummyMac);
@@ -37,15 +35,36 @@ inline void wireFixtureRdcForMatchManager(MockDevice& device, MatchManager* mm) 
     mm->setRemoteDeviceCoordinator(&device.fakeRemoteDeviceCoordinator);
 }
 
-inline Peer makeHSPeer(const uint8_t* mac, SerialIdentifier sid) {
-    Peer p;
-    std::copy(mac, mac + 6, p.macAddr.begin());
-    p.sid = sid;
-    p.deviceType = DeviceType::PDN;
-    return p;
-}
-
 static const uint8_t kTestMacBytes[] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+
+// Stands a ShootoutManager up to MATCH_IN_PROGRESS with this device in the match
+// against the coordinator, and lets it prime `matchManager` the way MATCH_START
+// does on hardware. `selfMac` sorts above the coordinator's, which puts the local
+// side in the BOUNTY draw slot — the opposite of the fixtures' standing hunter
+// role, so a reader consulting the wrong one of the two is visible. Returns the
+// opponent's MAC.
+inline std::array<uint8_t, 6> mountShootoutMatchWithBountySlot(ShootoutManager& shootout,
+                                                               MockDevice& device,
+                                                               MatchManager* matchManager,
+                                                               uint8_t* selfMac) {
+    std::array<uint8_t, 6> me{};
+    memcpy(me.data(), selfMac, 6);
+    std::array<uint8_t, 6> coordinator = {0x01, 0, 0, 0, 0, 0};
+    std::array<uint8_t, 6> spectator = {0x07, 0, 0, 0, 0, 0};
+    ON_CALL(*device.mockPeerComms, getMacAddress()).WillByDefault(Return(selfMac));
+    ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
+
+    device.fakeRemoteDeviceCoordinator.ringHeadMac = coordinator;
+    shootout.setMatchManager(matchManager);
+    shootout.onRingClosedReceived(coordinator.data(), 1, {me, spectator, coordinator});
+    shootout.startProposal();
+    for (const std::array<uint8_t, 6>& m : {me, coordinator, spectator}) {
+        shootout.onConfirmReceived(m.data(), 1);
+    }
+    shootout.onBracketReceived(coordinator.data(), {me, coordinator, spectator}, 1);
+    shootout.onMatchStartReceived(coordinator.data(), me.data(), coordinator.data(), 0, 2, 0);
+    return coordinator;
+}
 
 // ============================================
 // Idle State Tests
@@ -63,13 +82,19 @@ public:
         player->setUserID(playerId);
         player->setIsHunter(true);
 
-        matchManager = new MatchManager();
-        wirelessManager = new FakeQuickdrawWirelessManager();
-        matchManager->initialize(player, &storage, wirelessManager);
+        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
+        matchManager = new MatchManager(device.wirelessManager);
+        matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
-        chainDuelManager = new ChainDuelManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
-        idleState = new Idle(player, matchManager, &device.fakeRemoteDeviceCoordinator, chainDuelManager);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+
+        ctx.player = player;
+        ctx.matchManager = matchManager;
+        ctx.remoteDeviceCoordinator = &device.fakeRemoteDeviceCoordinator;
+        ctx.posseManager = posseManager;
+        idleState = new Idle(ctx);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
@@ -79,9 +104,8 @@ public:
 
     void TearDown() override {
         delete idleState;
-        delete chainDuelManager;
+        delete posseManager;
         delete matchManager;
-        delete wirelessManager;
         delete player;
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
@@ -90,11 +114,11 @@ public:
     MockDevice device;
     MockPeerComms peerComms;
     MockStorage storage;
-    FakeQuickdrawWirelessManager* wirelessManager;
     Player* player;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
     Idle* idleState;
+    GameContext ctx;
     FakePlatformClock* fakeClock;
 };
 
@@ -106,7 +130,7 @@ inline void idleMountRegistersButtonCallbacks(IdleStateTests* suite) {
     suite->idleState->onStateMounted(&suite->device);
 
     // With FakeRemoteDeviceCoordinator always returning DISCONNECTED, should not transition
-    EXPECT_FALSE(suite->idleState->transitionToDuelCountdown());
+    EXPECT_FALSE(suite->idleState->transitionToMatchCountdown());
 }
 
 // Test: Idle state does not transition without a connection
@@ -117,10 +141,10 @@ inline void idleDoesNotTransitionWhenDisconnected(IdleStateTests* suite) {
     suite->idleState->onStateMounted(&suite->device);
 
     suite->idleState->onStateLoop(&suite->device);
-    EXPECT_FALSE(suite->idleState->transitionToDuelCountdown());
+    EXPECT_FALSE(suite->idleState->transitionToMatchCountdown());
 
     suite->idleState->onStateLoop(&suite->device);
-    EXPECT_FALSE(suite->idleState->transitionToDuelCountdown());
+    EXPECT_FALSE(suite->idleState->transitionToMatchCountdown());
 }
 
 // Test: State cleanup on dismount
@@ -245,7 +269,7 @@ inline void aSeedRunTakesTheRadioForEspNow(IdleStateTests* suite) {
     seedScreen.onStateDismounted(&suite->device);
 }
 
-// Test: transitionToDuelCountdown stays false while match exists but ACK not yet received
+// Test: transitionToMatchCountdown stays false while match exists but ACK not yet received
 inline void idleDoesNotTransitionWithMatchButNotReady(IdleStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
@@ -256,11 +280,11 @@ inline void idleDoesNotTransitionWithMatchButNotReady(IdleStateTests* suite) {
     suite->matchManager->initializeMatch(dummyMac);
 
     ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
-    EXPECT_FALSE(suite->idleState->transitionToDuelCountdown());
+    EXPECT_FALSE(suite->idleState->transitionToMatchCountdown());
 }
 
-// Test: transitionToDuelCountdown returns true once matchIsReady is set via the full handshake
-inline void idleTransitionsToDuelCountdownWhenMatchIsReady(IdleStateTests* suite) {
+// Test: transitionToMatchCountdown returns true once matchIsReady is set via the full handshake
+inline void idleTransitionsToMatchCountdownWhenMatchIsReady(IdleStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     suite->idleState->onStateMounted(&suite->device);
@@ -269,218 +293,33 @@ inline void idleTransitionsToDuelCountdownWhenMatchIsReady(IdleStateTests* suite
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     const char* matchId = suite->matchManager->getCurrentMatch()->getMatchId();
-    QuickdrawCommand ack(dummyMac, QDCommand::MATCH_ID_ACK, matchId, "boun", 0, false);
+    MatchCommand ack(dummyMac, MatchCmd::MATCH_ID_ACK, matchId, "boun", 0, false);
     suite->matchManager->listenForMatchEvents(ack);
 
-    EXPECT_TRUE(suite->idleState->transitionToDuelCountdown());
+    EXPECT_TRUE(suite->idleState->transitionToMatchCountdown());
 }
 
-// ============================================
-// Handshake State Tests
-// ============================================
+inline void idleDismountClearsUnreadyMatch(IdleStateTests* suite) {
+    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
+    EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks()).Times(1);
+    suite->idleState->onStateMounted(&suite->device);
 
-// Fixture: provides HandshakeWirelessManager and a fake WirelessManager for sending packets.
-class HandshakeStateTests : public testing::Test {
-public:
-    void SetUp() override {
-        fakeClock = new FakePlatformClock();
-        SimpleTimer::setPlatformClock(fakeClock);
-        fakeClock->setTime(1000);
+    uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    suite->matchManager->initializeMatch(dummyMac);
+    ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
+    ASSERT_FALSE(suite->matchManager->isMatchReady());
 
-        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
-
-        handshakeWirelessManager.initialize(device.wirelessManager);
-    }
-
-    void TearDown() override {
-        SimpleTimer::setPlatformClock(nullptr);
-        delete fakeClock;
-    }
-
-    // Simulate a remote device sending a HandshakePacket to this device.
-    // receivingJack is the opposite of the sender's jack (packets always travel OUTPUT<->INPUT).
-    void deliverPacket(int command, SerialIdentifier senderJack, int deviceType = 0) {
-        SerialIdentifier receivingJack = (senderJack == SerialIdentifier::OUTPUT_JACK)
-            ? SerialIdentifier::INPUT_JACK : SerialIdentifier::OUTPUT_JACK;
-        struct RawPacket { int sendingJack; int receivingJack; int deviceType; int command; } __attribute__((packed));
-        RawPacket pkt{ static_cast<int>(senderJack), static_cast<int>(receivingJack), deviceType, command };
-        uint8_t dummyMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-        handshakeWirelessManager.processHandshakeCommand(dummyMac,
-            reinterpret_cast<const uint8_t*>(&pkt), sizeof(pkt));
-    }
-
-    MockDevice device;
-    HandshakeWirelessManager handshakeWirelessManager;
-    FakePlatformClock* fakeClock;
-};
-
-// Test: OutputIdleState transitions when a valid MAC is received over serial
-inline void outputIdleTransitionsOnMacReceived(HandshakeStateTests* suite) {
-    OutputIdleState idleState(&suite->handshakeWirelessManager);
-    idleState.onStateMounted(&suite->device);
-
-    EXPECT_FALSE(idleState.transitionToOutputSendId());
-
-    // Simulate INPUT side sending its MAC+port+deviceType over the output jack serial
-    suite->device.outputJackSerial.stringCallback(SEND_MAC_ADDRESS + "AA:BB:CC:DD:EE:FF#1t1");
-
-    EXPECT_TRUE(idleState.transitionToOutputSendId());
-
-    idleState.onStateDismounted(&suite->device);
-}
-
-// Test: OutputIdleState does not transition on unrelated serial messages
-inline void outputIdleIgnoresUnrelatedSerial(HandshakeStateTests* suite) {
-    OutputIdleState idleState(&suite->handshakeWirelessManager);
-    idleState.onStateMounted(&suite->device);
-
-    suite->device.outputJackSerial.stringCallback("HEARTBEAT");
-    EXPECT_FALSE(idleState.transitionToOutputSendId());
-
-    idleState.onStateDismounted(&suite->device);
-}
-
-// Test: OutputIdleState clears serial callback on dismount
-inline void outputIdleClearsCallbackOnDismount(HandshakeStateTests* suite) {
-    OutputIdleState idleState(&suite->handshakeWirelessManager);
-    idleState.onStateMounted(&suite->device);
-    idleState.onStateDismounted(&suite->device);
-
-    EXPECT_FALSE(idleState.transitionToOutputSendId());
-}
-
-// Test: OutputSendIdState sends EXCHANGE_ID on mount and transitions when ack arrives
-inline void outputSendIdTransitionsOnExchangeIdAck(HandshakeStateTests* suite) {
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
-        .WillRepeatedly(Return(1));
-
-    // Seed the MAC peer so sendPacket has a destination
-    uint8_t peerMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-    suite->handshakeWirelessManager.setMacPeer(SerialIdentifier::OUTPUT_JACK, makeHSPeer(peerMac, SerialIdentifier::OUTPUT_JACK));
-
-    OutputSendIdState sendIdState(&suite->handshakeWirelessManager);
-    sendIdState.onStateMounted(&suite->device);
-
-    EXPECT_FALSE(sendIdState.transitionToConnected());
-
-    // Simulate input replying with EXCHANGE_ID (input's OUTPUT_JACK becomes our INPUT_JACK after inversion)
-    suite->deliverPacket(HSCommand::EXCHANGE_ID, SerialIdentifier::INPUT_JACK);
-
-    EXPECT_TRUE(sendIdState.transitionToConnected());
-
-    sendIdState.onStateDismounted(&suite->device);
-}
-
-// Test: OutputSendIdState clears state on dismount
-inline void outputSendIdClearsOnDismount(HandshakeStateTests* suite) {
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
-        .WillRepeatedly(Return(1));
-
-    uint8_t peerMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-    suite->handshakeWirelessManager.setMacPeer(SerialIdentifier::OUTPUT_JACK, makeHSPeer(peerMac, SerialIdentifier::OUTPUT_JACK));
-
-    OutputSendIdState sendIdState(&suite->handshakeWirelessManager);
-    sendIdState.onStateMounted(&suite->device);
-
-    suite->deliverPacket(HSCommand::EXCHANGE_ID, SerialIdentifier::INPUT_JACK);
-    EXPECT_TRUE(sendIdState.transitionToConnected());
-
-    sendIdState.onStateDismounted(&suite->device);
-    EXPECT_FALSE(sendIdState.transitionToConnected());
-}
-
-// Test: InputIdleState emits MAC over serial and transitions on EXCHANGE_ID command
-inline void inputIdleTransitionsOnExchangeId(HandshakeStateTests* suite) {
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
-        .WillRepeatedly(Return(1));
-
-    ON_CALL(*suite->device.mockPeerComms, getMacAddress())
-        .WillByDefault(Return(nullptr));
-
-    InputIdleState idleState(&suite->handshakeWirelessManager, SerialIdentifier::INPUT_JACK);
-    idleState.onStateMounted(&suite->device);
-
-    EXPECT_FALSE(idleState.transitionToSendId());
-
-    // Output sends EXCHANGE_ID to input (output's OUTPUT_JACK → our INPUT_JACK)
-    suite->deliverPacket(HSCommand::EXCHANGE_ID, SerialIdentifier::OUTPUT_JACK);
-
-    EXPECT_TRUE(idleState.transitionToSendId());
-
-    idleState.onStateDismounted(&suite->device);
-}
-
-// Test: InputSendIdState transitions only after receiving EXCHANGE_ID ack
-inline void inputSendIdTransitionsOnExchangeIdAck(HandshakeStateTests* suite) {
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
-        .WillRepeatedly(Return(1));
-
-    uint8_t peerMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-    suite->handshakeWirelessManager.setMacPeer(SerialIdentifier::INPUT_JACK, makeHSPeer(peerMac, SerialIdentifier::INPUT_JACK));
-
-    InputSendIdState sendIdState(&suite->handshakeWirelessManager, SerialIdentifier::INPUT_JACK);
-    sendIdState.onStateMounted(&suite->device);
-
-    // Should NOT transition immediately after sending
-    EXPECT_FALSE(sendIdState.transitionToConnected());
-
-    // Output sends final EXCHANGE_ID ack (output's OUTPUT_JACK → our INPUT_JACK)
-    suite->deliverPacket(HSCommand::EXCHANGE_ID, SerialIdentifier::OUTPUT_JACK);
-
-    EXPECT_TRUE(sendIdState.transitionToConnected());
-
-    sendIdState.onStateDismounted(&suite->device);
-}
-
-// Test: InputSendIdState clears state on dismount
-inline void inputSendIdClearsOnDismount(HandshakeStateTests* suite) {
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
-        .WillRepeatedly(Return(1));
-
-    uint8_t peerMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-    suite->handshakeWirelessManager.setMacPeer(SerialIdentifier::INPUT_JACK, makeHSPeer(peerMac, SerialIdentifier::INPUT_JACK));
-
-    InputSendIdState sendIdState(&suite->handshakeWirelessManager, SerialIdentifier::INPUT_JACK);
-    sendIdState.onStateMounted(&suite->device);
-
-    suite->deliverPacket(HSCommand::EXCHANGE_ID, SerialIdentifier::OUTPUT_JACK);
-    EXPECT_TRUE(sendIdState.transitionToConnected());
-
-    sendIdState.onStateDismounted(&suite->device);
-    EXPECT_FALSE(sendIdState.transitionToConnected());
-}
-
-// Test: HandshakeApp output-jack path resets to idle on timeout
-inline void handshakeAppOutputJackTimeoutResetsToIdle(HandshakeStateTests* suite) {
-    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
-        .WillRepeatedly(Return(1));
-
-    HandshakeApp handshakeApp(&suite->handshakeWirelessManager, SerialIdentifier::OUTPUT_JACK);
-    handshakeApp.onStateMounted(&suite->device);
-
-    // Advance into PrimarySendId by delivering a MAC string over the output serial
-    suite->device.outputJackSerial.stringCallback(SEND_MAC_ADDRESS + "AA:BB:CC:DD:EE:FF#1t1");
-    handshakeApp.onStateLoop(&suite->device);
-
-    // Handshake timeout not yet reached
-    suite->fakeClock->advance(400);
-    handshakeApp.onStateLoop(&suite->device);
-
-    // Past the 500ms handshakeTimeout → should reset to idle
-    suite->fakeClock->advance(200);
-    handshakeApp.onStateLoop(&suite->device);
-
-    // After reset, HandshakeApp should be back in OutputIdleState (stateId == OUTPUT_IDLE_STATE)
-    EXPECT_EQ(handshakeApp.getCurrentState()->getStateId(), HandshakeStateId::OUTPUT_IDLE_STATE);
-
-    handshakeApp.onStateDismounted(&suite->device);
+    suite->idleState->onStateDismounted(&suite->device);
+    EXPECT_FALSE(suite->matchManager->getCurrentMatch().has_value());
 }
 
 // ============================================
 // Countdown State Tests
 // ============================================
 
-class DuelCountdownTests : public testing::Test {
+class MatchCountdownTests : public testing::Test {
 public:
     void SetUp() override {
         fakeClock = new FakePlatformClock();
@@ -491,24 +330,31 @@ public:
         { char pid[] = "1234"; player->setUserID(pid); }
         player->setIsHunter(true);
 
-        matchManager = new MatchManager();
-        wirelessManager = new FakeQuickdrawWirelessManager();
-        wirelessManager->initialize(player, device.wirelessManager, 100);
-        matchManager->initialize(player, &storage, wirelessManager);
+        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
+        matchManager = new MatchManager(device.wirelessManager);
+        matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
+        uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+        matchManager->initializeMatch(dummyMac);
 
-        chainDuelManager = new ChainDuelManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
-        countdownState = new DuelCountdown(player, matchManager, &device.fakeRemoteDeviceCoordinator, chainDuelManager);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+
+        ctx.player = player;
+        ctx.matchManager = matchManager;
+        ctx.remoteDeviceCoordinator = &device.fakeRemoteDeviceCoordinator;
+        ctx.posseManager = posseManager;
+        countdownState = new MatchCountdown(ctx);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
     }
 
     void TearDown() override {
+        matchManager->clearCurrentMatch();
         delete countdownState;
-        delete chainDuelManager;
+        delete posseManager;
         delete matchManager;
-        delete wirelessManager;
         delete player;
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
@@ -521,69 +367,109 @@ public:
     MockDevice device;
     MockPeerComms peerComms;
     MockStorage storage;
-    FakeQuickdrawWirelessManager* wirelessManager;
     Player* player;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
-    DuelCountdown* countdownState;
+    PosseManager* posseManager;
+    MatchCountdown* countdownState;
+    GameContext ctx;
     FakePlatformClock* fakeClock;
 };
 
-// Test: Button masher penalty increments on button press
-inline void countdownButtonMasherPenaltyIncrementsOnButtonPress(DuelCountdownTests* suite) {
-    // Capture the button callback when it's set
-    parameterizedCallbackFunction capturedCallback = nullptr;
-    void* capturedCtx = nullptr;
-    
-    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-        .WillOnce(DoAll(
-            SaveArg<0>(&capturedCallback),
-            SaveArg<1>(&capturedCtx)
-        ));
-    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
-    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-
-    suite->countdownState->onStateMounted(&suite->device);
-    
-    // Invoke the button callback (simulating early button press)
-    ASSERT_NE(capturedCallback, nullptr);
-    capturedCallback(capturedCtx);
-    
-    // The button masher count should be tracked in the match manager
-    // We can verify this by checking that a subsequent duel button press has penalty applied
-    // For now, we verify the callback was invokable
-    SUCCEED();
+inline unsigned long measureDrawPenaltyMs(MatchCountdownTests* suite) {
+    suite->matchManager->setMatchLocalStartTime(suite->fakeClock->milliseconds());
+    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+    return suite->matchManager->getCurrentMatch()->getHunterDrawTime();
 }
 
-// Test: Multiple early presses accumulate penalty  
-inline void countdownMultipleEarlyPressesAccumulatePenalty(DuelCountdownTests* suite) {
-    parameterizedCallbackFunction capturedCallback = nullptr;
-    void* capturedCtx = nullptr;
-    
-    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-        .WillOnce(DoAll(
-            SaveArg<0>(&capturedCallback),
-            SaveArg<1>(&capturedCtx)
-        ));
-    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
+inline void countdownButtonMasherPenaltyIncrementsOnButtonPress(MatchCountdownTests* suite) {
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
 
     suite->countdownState->onStateMounted(&suite->device);
-    
-    ASSERT_NE(capturedCallback, nullptr);
-    
-    // Simulate 3 early button presses
-    capturedCallback(capturedCtx);
-    capturedCallback(capturedCtx);
-    capturedCallback(capturedCtx);
-    
-    // The penalty should now be 3 * 75ms = 225ms
-    // This will be verified when the duel button is pressed
-    SUCCEED();
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    EXPECT_EQ(measureDrawPenaltyMs(suite), 75u);
+}
+
+inline void countdownMultipleEarlyPressesAccumulatePenalty(MatchCountdownTests* suite) {
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+
+    suite->countdownState->onStateMounted(&suite->device);
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+
+    EXPECT_EQ(measureDrawPenaltyMs(suite), 225u);
+}
+
+inline void countdownBindsMasherOnPressAndResetsStaleCount(MatchCountdownTests* suite) {
+    suite->matchManager->getButtonMasher()(suite->matchManager);
+    suite->matchManager->getButtonMasher()(suite->matchManager);
+    suite->matchManager->getButtonMasher()(suite->matchManager);
+
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+
+    suite->countdownState->onStateMounted(&suite->device);
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::CLICK);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::CLICK);
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+    EXPECT_EQ(measureDrawPenaltyMs(suite), 150u);
+}
+
+inline void countdownDismountDetachesMasher(MatchCountdownTests* suite) {
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+
+    suite->countdownState->onStateMounted(&suite->device);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+
+    EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks()).Times(1);
+    suite->countdownState->onStateDismounted(&suite->device);
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+
+    Idle idleState(suite->ctx);
+    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, ButtonInteraction::CLICK))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, ButtonInteraction::CLICK))
+    .Times(1);
+    idleState.onStateMounted(&suite->device);
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+    EXPECT_EQ(measureDrawPenaltyMs(suite), 75u);
 }
 
 // Test: Countdown progresses through stages
-inline void countdownProgressesThroughStages(DuelCountdownTests* suite) {
+inline void countdownProgressesThroughStages(MatchCountdownTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
@@ -612,7 +498,7 @@ inline void countdownProgressesThroughStages(DuelCountdownTests* suite) {
 }
 
 // Test: Battle transition sets flag
-inline void countdownBattleTransitionSetsFlag(DuelCountdownTests* suite) {
+inline void countdownBattleTransitionSetsFlag(MatchCountdownTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
@@ -641,7 +527,7 @@ inline void countdownBattleTransitionSetsFlag(DuelCountdownTests* suite) {
 }
 
 // Test: Countdown cleanup on dismount
-inline void countdownCleansUpOnDismount(DuelCountdownTests* suite) {
+inline void countdownCleansUpOnDismount(MatchCountdownTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
@@ -669,10 +555,10 @@ inline void countdownCleansUpOnDismount(DuelCountdownTests* suite) {
 }
 
 // ============================================
-// Duel State Tests
+// Match State Tests
 // ============================================
 
-class DuelStateTests : public testing::Test {
+class MatchStateTests : public testing::Test {
 public:
     void SetUp() override {
         fakeClock = new FakePlatformClock();
@@ -683,13 +569,15 @@ public:
         { char pid[] = "1234"; player->setUserID(pid); }
         player->setIsHunter(true);
 
-        matchManager = new MatchManager();
-        wirelessManager = new FakeQuickdrawWirelessManager();
-        wirelessManager->initialize(player, device.wirelessManager, 100);
-        matchManager->initialize(player, &storage, wirelessManager);
+        wirelessManager = new QuickdrawRadioTap();
+        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
+        wirelessManager->attach(device.mockPeerComms);
+        matchManager = new MatchManager(device.wirelessManager);
+        matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
-        chainDuelManager = new ChainDuelManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         // Create a match for testing via the production wireless path
         uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
@@ -697,12 +585,16 @@ public:
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
-        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
+
+        ctx.player = player;
+        ctx.matchManager = matchManager;
+        ctx.remoteDeviceCoordinator = &device.fakeRemoteDeviceCoordinator;
+        ctx.posseManager = posseManager;
     }
 
     void TearDown() override {
         matchManager->clearCurrentMatch();
-        delete chainDuelManager;
+        delete posseManager;
         delete matchManager;
         delete wirelessManager;
         delete player;
@@ -713,80 +605,110 @@ public:
     MockDevice device;
     MockPeerComms peerComms;
     MockStorage storage;
-    FakeQuickdrawWirelessManager* wirelessManager;
+    QuickdrawRadioTap* wirelessManager;
     Player* player;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
+    GameContext ctx;
     FakePlatformClock* fakeClock;
 };
+
+// The fixture gives the standing hunter the bounty draw slot.
+inline void matchShootoutTimeoutForfeitsTheMatchHunter(MatchStateTests* suite) {
+    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
+    .Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
+    .Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+
+    suite->matchManager->clearCurrentMatch();
+    uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
+    ShootoutManager shootout(suite->player, suite->device.wirelessManager,
+                             &suite->device.fakeRemoteDeviceCoordinator);
+    std::array<uint8_t, 6> opponent =
+    mountShootoutMatchWithBountySlot(shootout, suite->device, suite->matchManager, selfMac);
+    suite->ctx.shootoutManager = &shootout;
+    ASSERT_TRUE(suite->player->isHunter()) << "the standing role should be the opposite";
+    ASSERT_FALSE(suite->matchManager->isLocalHunter());
+
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
+    suite->fakeClock->advance(5000);  // past MatchState::MATCH_TIMEOUT
+    matchState.onStateLoop(&suite->device);
+
+    EXPECT_TRUE(matchState.transitionToShootoutSpectator())
+    << "a timeout must wait for the coordinator";
+    EXPECT_FALSE(shootout.isEliminated(opponent.data()));
+
+    suite->ctx.shootoutManager = nullptr;
+}
 
 // ============================================
 // Scenario 1: DUT presses button first, then receives result
 // ============================================
 
-// Test: Button press transitions to DuelPushed
-inline void duelButtonPressTransitionsToDuelPushed(DuelStateTests* suite) {
+// Test: Button press transitions to MatchPushed
+inline void matchButtonPressTransitionsToMatchPushed(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    duelState.onStateMounted(&suite->device);
-    
+
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
+
     // Initially should not transition
-    EXPECT_FALSE(duelState.transitionToDuelPushed());
-    
+    EXPECT_FALSE(matchState.transitionToMatchPushed());
+
     // Simulate button press via match manager callback
     suite->fakeClock->advance(200); // 200ms reaction time
-    suite->matchManager->getDuelButtonPush()(suite->matchManager);
-    
-    duelState.onStateLoop(&suite->device);
-    
-    EXPECT_TRUE(duelState.transitionToDuelPushed());
+    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+
+    matchState.onStateLoop(&suite->device);
+
+    EXPECT_TRUE(matchState.transitionToMatchPushed());
 }
 
 // Test: Button press calculates reaction time correctly
-inline void duelButtonPressCalculatesReactionTime(DuelStateTests* suite) {
+inline void matchButtonPressCalculatesReactionTime(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    duelState.onStateMounted(&suite->device);
-    
+
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
+
     // Advance 250ms (simulating reaction time)
     suite->fakeClock->advance(250);
     
     // Trigger button press
-    suite->matchManager->getDuelButtonPush()(suite->matchManager);
-    
+    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+
     // Check that hunter draw time was set
     ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
     EXPECT_EQ(suite->matchManager->getCurrentMatch()->getHunterDrawTime(), 250);
 }
 
 // Test: Button press applies button masher penalty
-inline void duelButtonPressAppliesMasherPenalty(DuelStateTests* suite) {
+inline void matchButtonPressAppliesMasherPenalty(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    // First, simulate button mashing during countdown
-    DuelCountdown countdownState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager);
-    
-    parameterizedCallbackFunction masherCallback = nullptr;
-    void* masherCtx = nullptr;
-    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
-        .WillOnce(DoAll(SaveArg<0>(&masherCallback), SaveArg<1>(&masherCtx)));
-    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
-    
-    countdownState.onStateMounted(&suite->device);
-    
-    // Simulate 2 early presses during countdown
-    ASSERT_NE(masherCallback, nullptr);
-    masherCallback(masherCtx);
-    masherCallback(masherCtx);
 
-    // Cycle through THREE → TWO → ONE → BATTLE (3 × 2001ms) so doBattle=true
-    // and the match is not cleared on dismount.
+    // First, simulate button mashing during countdown
+    MatchCountdown countdownState(suite->ctx);
+
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+
+    countdownState.onStateMounted(&suite->device);
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+
+    // Cycle through THREE → TWO → ONE → BATTLE (3 × 2001ms) so the battle edge
+    // holds and the match survives the dismount into the match.
     // SimpleTimer::expired() uses strict '<', so we need elapsed > duration (2000ms).
     for (int i = 0; i < 3; i++) {
         suite->fakeClock->advance(2001);
@@ -796,65 +718,122 @@ inline void duelButtonPressAppliesMasherPenalty(DuelStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks()).Times(1);
     countdownState.onStateDismounted(&suite->device);
-    
-    // Now start the duel
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
-    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
-    duelState.onStateMounted(&suite->device);
-    
+
+    MatchState matchState(suite->ctx);
+
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    matchState.onStateMounted(&suite->device);
+
     // Advance 200ms
     suite->fakeClock->advance(200);
-    
-    // Trigger button press
-    suite->matchManager->getDuelButtonPush()(suite->matchManager);
-    
+
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::PRESS);
+
     // Reaction time should be 200ms + (2 * 75ms penalty) = 350ms
     ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
     EXPECT_EQ(suite->matchManager->getCurrentMatch()->getHunterDrawTime(), 350);
 }
 
-// Test: Button press broadcasts DRAW_RESULT
-inline void duelButtonPressBroadcastsDrawResult(DuelStateTests* suite) {
+inline void matchLaterCommandSupersedesEarlierRetries(MatchStateTests* suite) {
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+
+    auto countOf = [suite](int command) {
+        size_t n = 0;
+        for (const MatchPacket& p : suite->wirelessManager->sentFrames) {
+            if (p.command == command) n++;
+        }
+        return n;
+    };
+
+    ASSERT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
+
+    suite->fakeClock->advance(200);
+    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+    ASSERT_EQ(countOf(MatchCmd::DRAW_RESULT), 1u);
+
+    for (int i = 0; i < 4; i++) {
+        suite->fakeClock->advance(150);
+        suite->matchManager->sync();
+    }
+    EXPECT_EQ(countOf(MatchCmd::SEND_MATCH_ID), 1u);
+    EXPECT_GT(countOf(MatchCmd::DRAW_RESULT), 1u);
+}
+
+inline void matchButtonPressBroadcastsDrawResult(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
 
-    size_t sentBefore = suite->wirelessManager->sentCommands.size();
+    size_t sentBefore = suite->wirelessManager->sentFrames.size();
 
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    duelState.onStateMounted(&suite->device);
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
 
     suite->fakeClock->advance(200);
-    suite->matchManager->getDuelButtonPush()(suite->matchManager);
+    suite->matchManager->getMatchButtonPush()(suite->matchManager);
 
-    ASSERT_GT(suite->wirelessManager->sentCommands.size(), sentBefore);
-    EXPECT_EQ(suite->wirelessManager->sentCommands.back().command, QDCommand::DRAW_RESULT);
+    ASSERT_GT(suite->wirelessManager->sentFrames.size(), sentBefore);
+    EXPECT_EQ(suite->wirelessManager->sentFrames.back().command, MatchCmd::DRAW_RESULT);
 }
 
-// Test: DuelPushed waits for opponent result (grace period)
-inline void duelPushedWaitsForOpponentResult(DuelStateTests* suite) {
-    DuelPushed pushedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
-    
+inline void matchScoresOnButtonPressAndIgnoresClick(MatchStateTests* suite) {
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
+
+    suite->fakeClock->advance(150);
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::CLICK);
+    suite->device.mockSecondaryButton->trigger(ButtonInteraction::CLICK);
+    matchState.onStateLoop(&suite->device);
+    EXPECT_FALSE(suite->matchManager->getHasPressedButton());
+    EXPECT_FALSE(matchState.transitionToMatchPushed());
+
+    suite->fakeClock->advance(50);
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    matchState.onStateLoop(&suite->device);
+
+    EXPECT_TRUE(suite->matchManager->getHasPressedButton());
+    EXPECT_TRUE(matchState.transitionToMatchPushed());
+    ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
+    EXPECT_EQ(suite->matchManager->getCurrentMatch()->getHunterDrawTime(), 200u);
+}
+
+inline void matchPushedWaitsForOpponentResult(MatchStateTests* suite) {
+    MatchPushed pushedState(suite->ctx);
+
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setHunterDrawTime(200);
     
     pushedState.onStateMounted(&suite->device);
     
     // Should not transition immediately
-    EXPECT_FALSE(pushedState.transitionToDuelResult());
-    
-    // Advance less than grace period (900ms)
+    EXPECT_FALSE(pushedState.transitionToMatchResult());
+
     suite->fakeClock->advance(500);
     pushedState.onStateLoop(&suite->device);
-    
-    EXPECT_FALSE(pushedState.transitionToDuelResult());
+    EXPECT_FALSE(pushedState.transitionToMatchResult());
+
+    suite->fakeClock->advance(500);
+    pushedState.onStateLoop(&suite->device);
+    EXPECT_FALSE(pushedState.transitionToMatchResult());
 }
 
-// Test: DuelPushed transitions when result received
-inline void duelPushedTransitionsOnResultReceived(DuelStateTests* suite) {
-    DuelPushed pushedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
-    
+// Test: MatchPushed transitions when result received
+inline void matchPushedTransitionsOnResultReceived(MatchStateTests* suite) {
+    MatchPushed pushedState(suite->ctx);
+
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setHunterDrawTime(200);
     
@@ -866,42 +845,42 @@ inline void duelPushedTransitionsOnResultReceived(DuelStateTests* suite) {
     
     // Should now have all results
     EXPECT_TRUE(suite->matchManager->matchResultsAreIn());
-    EXPECT_TRUE(pushedState.transitionToDuelResult());
+    EXPECT_TRUE(pushedState.transitionToMatchResult());
 }
 
 // ============================================
 // Scenario 2: DUT receives result first, then presses button
 // ============================================
 
-// Test: Received result transitions to DuelReceivedResult
-inline void duelReceivedResultTransitionsToDuelReceivedResult(DuelStateTests* suite) {
+// Test: Received result transitions to MatchReceivedResult
+inline void matchReceivedResultTransitionsToMatchReceivedResult(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    duelState.onStateMounted(&suite->device);
-    
+
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
+
     // Simulate receiving opponent's result before pressing button
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
-    
-    duelState.onStateLoop(&suite->device);
-    
-    EXPECT_TRUE(duelState.transitionToDuelReceivedResult());
+
+    matchState.onStateLoop(&suite->device);
+
+    EXPECT_TRUE(matchState.transitionToMatchReceivedResult());
 }
 
-// Test: DuelReceivedResult waits for button press
-inline void duelReceivedResultWaitsForButtonPress(DuelStateTests* suite) {
+// Test: MatchReceivedResult waits for button press
+inline void matchReceivedResultWaitsForButtonPress(MatchStateTests* suite) {
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelReceivedResult receivedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+
+    MatchReceivedResult receivedState(suite->ctx);
     receivedState.onStateMounted(&suite->device);
     
     // Should not transition immediately
-    EXPECT_FALSE(receivedState.transitionToDuelResult());
-    
+    EXPECT_FALSE(receivedState.transitionToMatchResult());
+
     // Advance less than grace period (750ms)
     suite->fakeClock->advance(400);
     receivedState.onStateLoop(&suite->device);
@@ -911,70 +890,81 @@ inline void duelReceivedResultWaitsForButtonPress(DuelStateTests* suite) {
 }
 
 // Test: Button press during grace period causes transition
-inline void duelButtonPressDuringGracePeriodTransitions(DuelStateTests* suite) {
+inline void matchButtonPressDuringGracePeriodTransitions(MatchStateTests* suite) {
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelReceivedResult receivedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+
+    EXPECT_CALL(*suite->device.mockPrimaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+    EXPECT_CALL(*suite->device.mockSecondaryButton,
+                setButtonPress(_, suite->matchManager, ButtonInteraction::PRESS))
+    .Times(1);
+
+    MatchReceivedResult receivedState(suite->ctx);
     receivedState.onStateMounted(&suite->device);
-    
-    // Advance some time
+
     suite->fakeClock->advance(300);
-    
-    // Simulate button press
-    suite->matchManager->setHunterDrawTime(300);
-    suite->matchManager->setReceivedButtonPush();
-    
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::CLICK);
     receivedState.onStateLoop(&suite->device);
-    
+    EXPECT_FALSE(suite->matchManager->getHasPressedButton());
+    EXPECT_FALSE(receivedState.transitionToMatchResult());
+
+    suite->device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+    receivedState.onStateLoop(&suite->device);
+
     EXPECT_TRUE(suite->matchManager->matchResultsAreIn());
-    EXPECT_TRUE(receivedState.transitionToDuelResult());
+    EXPECT_TRUE(receivedState.transitionToMatchResult());
 }
 
 // ============================================
 // Scenario 3: Neither device presses (timeout)
 // ============================================
 
-// Test: Duel timeout transitions to idle
-inline void duelTimeoutTransitionsToIdle(DuelStateTests* suite) {
+// Test: Match timeout transitions to idle
+inline void matchTimeoutTransitionsToIdle(MatchStateTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    duelState.onStateMounted(&suite->device);
-    
+
+    MatchState matchState(suite->ctx);
+    matchState.onStateMounted(&suite->device);
+
     // Initially should not timeout
-    EXPECT_FALSE(duelState.transitionToIdle());
-    
+    EXPECT_FALSE(matchState.transitionToIdle());
+
     // Advance past timeout (4000ms)
     suite->fakeClock->advance(4100);
-    duelState.onStateLoop(&suite->device);
-    
-    EXPECT_TRUE(duelState.transitionToIdle());
+    matchState.onStateLoop(&suite->device);
+
+    EXPECT_TRUE(matchState.transitionToIdle());
 }
 
 // ============================================
 // Scenario 4: DUT presses, opponent never responds
 // ============================================
 
-// Test: DuelPushed grace period expires and transitions
-inline void duelPushedGracePeriodExpiresTransitions(DuelStateTests* suite) {
+// Test: MatchPushed grace period expires and transitions
+inline void matchPushedGracePeriodExpiresTransitions(MatchStateTests* suite) {
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setHunterDrawTime(200);
-    
-    DuelPushed pushedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+
+    MatchPushed pushedState(suite->ctx);
     pushedState.onStateMounted(&suite->device);
-    
-    // Advance past grace period (900ms)
-    suite->fakeClock->advance(1000);
+
+    suite->fakeClock->advance(1500);
     pushedState.onStateLoop(&suite->device);
-    
-    EXPECT_TRUE(pushedState.transitionToDuelResult());
+    EXPECT_FALSE(pushedState.transitionToMatchResult());
+
+    suite->fakeClock->advance(1100);
+    pushedState.onStateLoop(&suite->device);
+
+    EXPECT_TRUE(pushedState.transitionToMatchResult());
 }
 
 // Test: Opponent timeout means win
-inline void duelOpponentTimeoutMeansWin(DuelStateTests* suite) {
+inline void matchOpponentTimeoutMeansWin(MatchStateTests* suite) {
     suite->player->setIsHunter(true);
 
     suite->matchManager->setReceivedButtonPush();
@@ -989,14 +979,14 @@ inline void duelOpponentTimeoutMeansWin(DuelStateTests* suite) {
 // ============================================
 
 // Test: Grace period expires sets never pressed
-inline void duelGracePeriodExpiresSetsNeverPressed(DuelStateTests* suite) {
+inline void matchGracePeriodExpiresSetsNeverPressed(MatchStateTests* suite) {
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
     
     EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
         .WillRepeatedly(Return(1));
-    
-    DuelReceivedResult receivedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+
+    MatchReceivedResult receivedState(suite->ctx);
     receivedState.onStateMounted(&suite->device);
     
     // Advance past grace period (750ms)
@@ -1004,18 +994,18 @@ inline void duelGracePeriodExpiresSetsNeverPressed(DuelStateTests* suite) {
     receivedState.onStateLoop(&suite->device);
     
     // Should have set pity time and transitioned
-    EXPECT_TRUE(receivedState.transitionToDuelResult());
+    EXPECT_TRUE(receivedState.transitionToMatchResult());
 }
 
 // Test: Grace period expiry sends pity time
-inline void duelGracePeriodExpiresSendsPityTime(DuelStateTests* suite) {
+inline void matchGracePeriodExpiresSendsPityTime(MatchStateTests* suite) {
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
     
     EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _))
         .WillRepeatedly(Return(1));
-    
-    DuelReceivedResult receivedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+
+    MatchReceivedResult receivedState(suite->ctx);
     receivedState.onStateMounted(&suite->device);
     
     // Advance past grace period
@@ -1028,7 +1018,7 @@ inline void duelGracePeriodExpiresSendsPityTime(DuelStateTests* suite) {
 }
 
 // Test: Never pressed (pity time) means lose
-inline void duelNeverPressedMeansLose(DuelStateTests* suite) {
+inline void matchNeverPressedMeansLose(MatchStateTests* suite) {
     suite->player->setIsHunter(true);
     
     // Scenario: Hunter never pressed, bounty pressed quickly
@@ -1042,10 +1032,10 @@ inline void duelNeverPressedMeansLose(DuelStateTests* suite) {
 }
 
 // ============================================
-// Duel Result State Tests
+// Match Result State Tests
 // ============================================
 
-class DuelResultTests : public testing::Test {
+class MatchResultTests : public testing::Test {
 public:
     void SetUp() override {
         fakeClock = new FakePlatformClock();
@@ -1056,10 +1046,9 @@ public:
         { char pid[] = "1234"; player->setUserID(pid); }
         player->setIsHunter(true);
 
-        matchManager = new MatchManager();
-        wirelessManager = new FakeQuickdrawWirelessManager();
-        wirelessManager->initialize(player, device.wirelessManager, 100);
-        matchManager->initialize(player, &storage, wirelessManager);
+        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
+        matchManager = new MatchManager(device.wirelessManager);
+        matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
@@ -1067,12 +1056,15 @@ public:
         ON_CALL(storage, write(_, _, _)).WillByDefault(Return(100));
         ON_CALL(storage, writeUChar(_, _, _)).WillByDefault(Return(1));
         ON_CALL(storage, readUChar(_, _, _)).WillByDefault(Return(0));
+
+        ctx.player = player;
+        ctx.matchManager = matchManager;
+        ctx.remoteDeviceCoordinator = &device.fakeRemoteDeviceCoordinator;
     }
 
     void TearDown() override {
         matchManager->clearCurrentMatch();
         delete matchManager;
-        delete wirelessManager;
         delete player;
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
@@ -1081,14 +1073,14 @@ public:
     MockDevice device;
     MockPeerComms peerComms;
     MockStorage storage;
-    FakeQuickdrawWirelessManager* wirelessManager;
     Player* player;
     MatchManager* matchManager;
+    GameContext ctx;
     FakePlatformClock* fakeClock;
 };
 
 // Test: Hunter wins with faster time
-inline void resultHunterWinsWithFasterTime(DuelResultTests* suite) {
+inline void resultHunterWinsWithFasterTime(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
@@ -1101,12 +1093,15 @@ inline void resultHunterWinsWithFasterTime(DuelResultTests* suite) {
 }
 
 // Test: Bounty wins with faster time
-inline void resultBountyWinsWithFasterTime(DuelResultTests* suite) {
+inline void resultBountyWinsWithFasterTime(MatchResultTests* suite) {
     suite->player->setIsHunter(false);
     // Simulate hunter sending SEND_MATCH_ID; this bounty receives and creates the match.
-    // Use the fixture's stubbed RDC peer MAC so the SEND_MATCH_ID gate accepts it.
+    // Mark the hunter the Connected PDN on the input jack so the SEND_MATCH_ID gate accepts it.
     uint8_t hunterMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
-    QuickdrawCommand sendMatchCmd(hunterMac, QDCommand::SEND_MATCH_ID, "test-match-id-000000000000000", "5678", 0, true);
+    suite->device.fakeRemoteDeviceCoordinator.setConnectedPdn(SerialIdentifier::INPUT_JACK,
+                                                              hunterMac);
+    MatchCommand sendMatchCmd(hunterMac, MatchCmd::SEND_MATCH_ID, "test-match-id-000000000000000",
+                              "5678", 0, true);
     suite->matchManager->listenForMatchEvents(sendMatchCmd);
     suite->matchManager->setHunterDrawTime(250);
     suite->matchManager->setBountyDrawTime(150);
@@ -1117,7 +1112,7 @@ inline void resultBountyWinsWithFasterTime(DuelResultTests* suite) {
 }
 
 // Test: Tied times favor opponent (local player loses)
-inline void resultTiedTimesFavorOpponent(DuelResultTests* suite) {
+inline void resultTiedTimesFavorOpponent(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
@@ -1131,7 +1126,7 @@ inline void resultTiedTimesFavorOpponent(DuelResultTests* suite) {
 }
 
 // Test: Opponent timeout means auto win
-inline void resultOpponentTimeoutMeansAutoWin(DuelResultTests* suite) {
+inline void resultOpponentTimeoutMeansAutoWin(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
@@ -1143,7 +1138,7 @@ inline void resultOpponentTimeoutMeansAutoWin(DuelResultTests* suite) {
 }
 
 // Test: Win transitions to Win state
-inline void resultWinTransitionsToWinState(DuelResultTests* suite) {
+inline void resultWinTransitionsToWinState(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
@@ -1151,8 +1146,8 @@ inline void resultWinTransitionsToWinState(DuelResultTests* suite) {
     suite->matchManager->setBountyDrawTime(300);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelResult resultState(suite->player, suite->matchManager, suite->wirelessManager, nullptr);
+
+    MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
     
     EXPECT_TRUE(resultState.transitionToWin());
@@ -1160,7 +1155,7 @@ inline void resultWinTransitionsToWinState(DuelResultTests* suite) {
 }
 
 // Test: Lose transitions to Lose state
-inline void resultLoseTransitionsToLoseState(DuelResultTests* suite) {
+inline void resultLoseTransitionsToLoseState(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
@@ -1168,8 +1163,8 @@ inline void resultLoseTransitionsToLoseState(DuelResultTests* suite) {
     suite->matchManager->setBountyDrawTime(200);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelResult resultState(suite->player, suite->matchManager, suite->wirelessManager, nullptr);
+
+    MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
     
     EXPECT_FALSE(resultState.transitionToWin());
@@ -1177,7 +1172,7 @@ inline void resultLoseTransitionsToLoseState(DuelResultTests* suite) {
 }
 
 // Test: Player stats updated on win
-inline void resultPlayerStatsUpdatedOnWin(DuelResultTests* suite) {
+inline void resultPlayerStatsUpdatedOnWin(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     
     int initialWins = suite->player->getWins();
@@ -1189,8 +1184,8 @@ inline void resultPlayerStatsUpdatedOnWin(DuelResultTests* suite) {
     suite->matchManager->setBountyDrawTime(300);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelResult resultState(suite->player, suite->matchManager, suite->wirelessManager, nullptr);
+
+    MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
     
     EXPECT_EQ(suite->player->getWins(), initialWins + 1);
@@ -1199,7 +1194,7 @@ inline void resultPlayerStatsUpdatedOnWin(DuelResultTests* suite) {
 }
 
 // Test: Player stats updated on loss
-inline void resultPlayerStatsUpdatedOnLoss(DuelResultTests* suite) {
+inline void resultPlayerStatsUpdatedOnLoss(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     
     // Set up an initial streak
@@ -1215,8 +1210,8 @@ inline void resultPlayerStatsUpdatedOnLoss(DuelResultTests* suite) {
     suite->matchManager->setBountyDrawTime(200);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelResult resultState(suite->player, suite->matchManager, suite->wirelessManager, nullptr);
+
+    MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
     
     EXPECT_EQ(suite->player->getLosses(), initialLosses + 1);
@@ -1225,7 +1220,7 @@ inline void resultPlayerStatsUpdatedOnLoss(DuelResultTests* suite) {
 }
 
 // Test: Match finalized on result
-inline void resultMatchFinalizedOnResult(DuelResultTests* suite) {
+inline void resultMatchFinalizedOnResult(MatchResultTests* suite) {
     suite->player->setIsHunter(true);
     
     EXPECT_CALL(suite->storage, write(_, _, _))
@@ -1240,13 +1235,42 @@ inline void resultMatchFinalizedOnResult(DuelResultTests* suite) {
     suite->matchManager->setBountyDrawTime(300);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelResult resultState(suite->player, suite->matchManager, suite->wirelessManager, nullptr);
+
+    MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
     
     // Match should be finalized (saved to storage)
     // We verify this by checking the mock was called
     SUCCEED();
+}
+
+// Local draw times alone must not eliminate anyone on a follower.
+inline void resultShootoutLoserDoesNotClaimTheWin(MatchResultTests* suite) {
+    uint8_t selfMac[6] = {0x05, 0, 0, 0, 0, 0};
+    ShootoutManager shootout(suite->player, suite->device.wirelessManager,
+                             &suite->device.fakeRemoteDeviceCoordinator);
+    std::array<uint8_t, 6> opponent =
+    mountShootoutMatchWithBountySlot(shootout, suite->device, suite->matchManager, selfMac);
+    suite->ctx.shootoutManager = &shootout;
+    ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
+    ASSERT_TRUE(suite->player->isHunter()) << "the standing role should be the opposite";
+    ASSERT_FALSE(suite->matchManager->isLocalHunter());
+
+    // Both draw times in: this device, in the bounty slot, was slower.
+    suite->matchManager->setBountyDrawTime(400);
+    suite->matchManager->setHunterDrawTime(100);
+    suite->matchManager->setReceivedButtonPush();
+    suite->matchManager->setReceivedDrawResult();
+
+    ASSERT_EQ(shootout.getPhase(), ShootoutManager::Phase::MATCH_IN_PROGRESS);
+
+    MatchResult resultState(suite->ctx);
+    resultState.onStateMounted(&suite->device);
+
+    EXPECT_TRUE(resultState.transitionToShootoutSpectator());
+    EXPECT_FALSE(shootout.isEliminated(opponent.data())) << "one match produced two eliminations";
+
+    suite->ctx.shootoutManager = nullptr;
 }
 
 // ============================================
@@ -1264,13 +1288,12 @@ public:
         { char pid[] = "1234"; player->setUserID(pid); }
         player->setIsHunter(true);
 
-        matchManager = new MatchManager();
-        wirelessManager = new FakeQuickdrawWirelessManager();
-        wirelessManager->initialize(player, device.wirelessManager, 100);
-        matchManager->initialize(player, &storage, wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager);
+        matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
-        chainDuelManager = new ChainDuelManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
+        posseManager =
+        new PosseManager(player, device.wirelessManager, &device.fakeRemoteDeviceCoordinator);
 
         ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
         ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
@@ -1280,13 +1303,17 @@ public:
         ON_CALL(storage, write(_, _, _)).WillByDefault(Return(100));
         ON_CALL(storage, writeUChar(_, _, _)).WillByDefault(Return(1));
         ON_CALL(storage, readUChar(_, _, _)).WillByDefault(Return(0));
+
+        ctx.player = player;
+        ctx.matchManager = matchManager;
+        ctx.remoteDeviceCoordinator = &device.fakeRemoteDeviceCoordinator;
+        ctx.posseManager = posseManager;
     }
 
     void TearDown() override {
         matchManager->clearCurrentMatch();
-        delete chainDuelManager;
+        delete posseManager;
         delete matchManager;
-        delete wirelessManager;
         delete player;
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
@@ -1295,17 +1322,17 @@ public:
     MockDevice device;
     MockPeerComms peerComms;
     MockStorage storage;
-    FakeQuickdrawWirelessManager* wirelessManager;
     Player* player;
     MatchManager* matchManager;
-    ChainDuelManager* chainDuelManager;
+    PosseManager* posseManager;
+    GameContext ctx;
     FakePlatformClock* fakeClock;
 };
 
 // Test: Idle state clears button callbacks on dismount
 inline void cleanupIdleClearsButtonCallbacks(StateCleanupTests* suite) {
-    Idle idleState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager);
-    
+    Idle idleState(suite->ctx);
+
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
 
@@ -1319,8 +1346,8 @@ inline void cleanupIdleClearsButtonCallbacks(StateCleanupTests* suite) {
 
 // Test: Countdown state clears button callbacks on dismount
 inline void cleanupCountdownClearsButtonCallbacks(StateCleanupTests* suite) {
-    DuelCountdown countdownState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager);
-    
+    MatchCountdown countdownState(suite->ctx);
+
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
@@ -1333,35 +1360,70 @@ inline void cleanupCountdownClearsButtonCallbacks(StateCleanupTests* suite) {
     countdownState.onStateDismounted(&suite->device);
 }
 
-// Test: Duel state preserves button callbacks for DuelPushed/DuelReceivedResult
-inline void cleanupDuelStateDoesNotClearCallbacksOnDismount(StateCleanupTests* suite) {
+// The match continues into MatchPushed, so the match has to survive the dismount —
+// that state reads it and writes the draw result against it.
+// Leaving the match app is what ends a match, so MatchApp owns the teardown. The
+// states inside it hand the match to one another and must not tear it down: which
+// edge the machine takes is decided by registration order in populateStateMap, so
+// no state can tell from its own flags whether it is handing off or leaving.
+inline void matchAppDismountEndsTheMatch(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
-    
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    
+    ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
+
+    MatchApp app(suite->ctx);
+    app.populateStateMap();
+
+    EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _))
+    .Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
+    .Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks())
+    .Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks())
+    .Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+    app.onStateMounted(&suite->device);
+
+    EXPECT_CALL(*suite->device.mockHaptics, off()).Times(testing::AtLeast(1));
+    app.onStateDismounted(&suite->device);
+
+    EXPECT_FALSE(suite->matchManager->getCurrentMatch().has_value())
+    << "a match left ready bounces the device into a phantom match from Idle";
+}
+
+// The other half of the same rule: a state dismounting on its own leaves the match
+// alone, because it may be handing off to a sibling that needs it. Pinned on MatchState,
+// whose exits used to be enumerated by flag — the case that broke was an abort
+// winning while the press flag was set.
+inline void aMatchStateDismountLeavesTheMatchToTheApp(StateCleanupTests* suite) {
+    uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    suite->matchManager->initializeMatch(dummyMac);
+
+    MatchState matchState(suite->ctx);
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    duelState.onStateMounted(&suite->device);
-    
-    // Duel state should NOT clear button callbacks on dismount
-    // The next state (DuelPushed or DuelReceivedResult) uses them
-    EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(0);
-    EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks()).Times(0);
-    
-    duelState.onStateDismounted(&suite->device);
+    matchState.onStateMounted(&suite->device);
+
+    suite->fakeClock->advance(200);
+    suite->matchManager->getMatchButtonPush()(suite->matchManager);
+    matchState.onStateLoop(&suite->device);
+    ASSERT_TRUE(matchState.transitionToMatchPushed());
+
+    matchState.onStateDismounted(&suite->device);
+    EXPECT_TRUE(suite->matchManager->getCurrentMatch().has_value())
+    << "the match was torn down on the way into MatchPushed";
 }
 
-// Test: DuelReceivedResult state clears button callbacks on dismount
-inline void cleanupDuelReceivedResultClearsButtonCallbacks(StateCleanupTests* suite) {
+// Test: MatchReceivedResult state clears button callbacks on dismount
+inline void cleanupMatchReceivedResultClearsButtonCallbacks(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelReceivedResult receivedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+
+    MatchReceivedResult receivedState(suite->ctx);
     receivedState.onStateMounted(&suite->device);
     
     EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(1);
@@ -1370,44 +1432,44 @@ inline void cleanupDuelReceivedResultClearsButtonCallbacks(StateCleanupTests* su
     receivedState.onStateDismounted(&suite->device);
 }
 
-// Test: Duel state invalidates timer on dismount
-inline void cleanupDuelStateInvalidatesTimer(StateCleanupTests* suite) {
+// Test: MatchState invalidates timer on dismount
+inline void cleanupMatchStateInvalidatesTimer(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
 
     // Player is hunter, so OUTPUT_JACK must be connected for isConnected() to return true.
     // Without this, onStateLoop would transition to idle due to disconnection, not the timer.
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
 
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
-    
+    MatchState matchState(suite->ctx);
+
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
-    
-    duelState.onStateMounted(&suite->device);
-    
+
+    matchState.onStateMounted(&suite->device);
+
     // Advance time but not enough to timeout
     suite->fakeClock->advance(2000);
-    duelState.onStateLoop(&suite->device);
-    
+    matchState.onStateLoop(&suite->device);
+
     // Should not timeout yet
-    EXPECT_FALSE(duelState.transitionToIdle());
-    
+    EXPECT_FALSE(matchState.transitionToIdle());
+
     // Dismount (timer should be invalidated)
-    duelState.onStateDismounted(&suite->device);
-    
+    matchState.onStateDismounted(&suite->device);
+
     // Transition flags should be reset
-    EXPECT_FALSE(duelState.transitionToIdle());
-    EXPECT_FALSE(duelState.transitionToDuelPushed());
-    EXPECT_FALSE(duelState.transitionToDuelReceivedResult());
+    EXPECT_FALSE(matchState.transitionToIdle());
+    EXPECT_FALSE(matchState.transitionToMatchPushed());
+    EXPECT_FALSE(matchState.transitionToMatchReceivedResult());
 }
 
 // Test: Countdown state invalidates timer on dismount
 inline void cleanupCountdownStateInvalidatesTimer(StateCleanupTests* suite) {
-    DuelCountdown countdownState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager);
-    
+    MatchCountdown countdownState(suite->ctx);
+
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(1);
@@ -1427,33 +1489,15 @@ inline void cleanupCountdownStateInvalidatesTimer(StateCleanupTests* suite) {
     EXPECT_FALSE(countdownState.shallWeBattle());
 }
 
-// Test: OutputSendIdState clears wireless callbacks and transition flag on dismount
-inline void cleanupHandshakeClearsWirelessCallbacks(StateCleanupTests* suite) {
-    ON_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
-
-    HandshakeWirelessManager hwm;
-    hwm.initialize(suite->device.wirelessManager);
-    uint8_t peerMac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-    hwm.setMacPeer(SerialIdentifier::OUTPUT_JACK, makeHSPeer(peerMac, SerialIdentifier::OUTPUT_JACK));
-
-    OutputSendIdState outputState(&hwm);
-    outputState.onStateMounted(&suite->device);
-
-    outputState.onStateDismounted(&suite->device);
-
-    EXPECT_FALSE(outputState.transitionToConnected());
-}
-
-// Test: DuelResult state clears wireless callbacks on dismount
-inline void cleanupDuelResultClearsWirelessCallbacks(StateCleanupTests* suite) {
+inline void cleanupMatchResultResetsStateOnDismount(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     suite->matchManager->setHunterDrawTime(200);
     suite->matchManager->setBountyDrawTime(300);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
-    
-    DuelResult resultState(suite->player, suite->matchManager, suite->wirelessManager, nullptr);
+
+    MatchResult resultState(suite->ctx);
     resultState.onStateMounted(&suite->device);
     
     // Dismount should clear state
@@ -1478,183 +1522,207 @@ inline void cleanupMatchManagerClearsCurrentMatch(StateCleanupTests* suite) {
     EXPECT_FALSE(suite->matchManager->getHasPressedButton());
 }
 
-// Test: Match manager clears duel state on match clear
-inline void cleanupMatchManagerClearsDuelState(StateCleanupTests* suite) {
+// Test: Match manager clears match state on match clear
+inline void cleanupMatchManagerClearsMatchState(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
-    
-    // Set up duel state
-    suite->matchManager->setDuelLocalStartTime(5000);
+
+    // Set up match state
+    suite->matchManager->setMatchLocalStartTime(5000);
     suite->matchManager->setReceivedButtonPush();
     suite->matchManager->setReceivedDrawResult();
     suite->matchManager->setHunterDrawTime(200);
     
     // Clear match
     suite->matchManager->clearCurrentMatch();
-    
-    // All duel state should be reset
-    EXPECT_EQ(suite->matchManager->getDuelLocalStartTime(), 0);
+
+    // All match state should be reset
+    EXPECT_EQ(suite->matchManager->getMatchLocalStartTime(), 0);
     EXPECT_FALSE(suite->matchManager->getHasReceivedDrawResult());
     EXPECT_FALSE(suite->matchManager->getHasPressedButton());
 }
 
 // ============================================
-// Connection Successful State Tests
+// MatchState Callback Cleanup (new behaviours from refactor)
 // ============================================
 
-class ConnectionSuccessfulTests : public testing::Test {
-public:
-    void SetUp() override {
-        fakeClock = new FakePlatformClock();
-        SimpleTimer::setPlatformClock(fakeClock);
-        fakeClock->setTime(1000);
-
-        ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
-
-        hwm.initialize(device.wirelessManager);
-        uint8_t mac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-        Peer peer;
-        std::copy(std::begin(mac), std::end(mac), peer.macAddr.begin());
-        peer.sid = SerialIdentifier::OUTPUT_JACK;
-        peer.deviceType = DeviceType::PDN;
-        hwm.setMacPeer(SerialIdentifier::OUTPUT_JACK, peer);
-    }
-
-    void TearDown() override {
-        SimpleTimer::setPlatformClock(nullptr);
-        delete fakeClock;
-    }
-
-    MockDevice device;
-    HandshakeWirelessManager hwm;
-    FakePlatformClock* fakeClock;
-};
-
-// ============================================
-// Duel State Callback Cleanup (new behaviours from refactor)
-// ============================================
-
-// Test: Duel state removes button callbacks when transitioning to DuelReceivedResult
-inline void cleanupDuelStateClearsCallbacksWhenGoingToDuelReceivedResult(StateCleanupTests* suite) {
+// Test: MatchState removes button callbacks when transitioning to MatchReceivedResult
+inline void
+cleanupMatchStateClearsCallbacksWhenGoingToMatchReceivedResult(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
 
-    Duel duelState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator, suite->chainDuelManager, nullptr);
+    MatchState matchState(suite->ctx);
 
     EXPECT_CALL(*suite->device.mockPrimaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _)).Times(1);
     EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
 
-    duelState.onStateMounted(&suite->device);
+    matchState.onStateMounted(&suite->device);
 
-    // Simulate receiving opponent's result so transitionToDuelReceivedResult fires
+    // Simulate receiving opponent's result so transitionToMatchReceivedResult fires
     suite->matchManager->setBountyDrawTime(150);
     suite->matchManager->setReceivedDrawResult();
-    duelState.onStateLoop(&suite->device);
-    ASSERT_TRUE(duelState.transitionToDuelReceivedResult());
+    matchState.onStateLoop(&suite->device);
+    ASSERT_TRUE(matchState.transitionToMatchReceivedResult());
 
-    // Duel must now remove callbacks on dismount so DuelReceivedResult starts clean
+    // MatchState must now remove callbacks on dismount so MatchReceivedResult starts clean
     EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(1);
     EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks()).Times(1);
 
-    duelState.onStateDismounted(&suite->device);
+    matchState.onStateDismounted(&suite->device);
 }
 
-// Test: DuelPushed clears match when disconnected on dismount
-inline void pushedClearsMatchOnDisconnect(StateCleanupTests* suite) {
+// A disconnect ends the match through the app's abandon edge, not through the
+// state. MatchPushed leaves the match alone even while disconnected, because the
+// same dismount also runs on the way to MatchResult — which scores the match off
+// that match, and used to be handed an empty one on this exact path.
+inline void pushedLeavesTheMatchAloneWhenDisconnected(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     suite->matchManager->setReceivedButtonPush();
 
     ASSERT_TRUE(suite->matchManager->getCurrentMatch().has_value());
 
-    // FakeRemoteDeviceCoordinator always reports DISCONNECTED, so isConnected() == false
-    DuelPushed pushedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+    // FakeRemoteDeviceCoordinator reports DISCONNECTED, so isConnected() == false
+    MatchPushed pushedState(suite->ctx);
     pushedState.onStateMounted(&suite->device);
     pushedState.onStateDismounted(&suite->device);
 
-    EXPECT_FALSE(suite->matchManager->getCurrentMatch().has_value());
+    EXPECT_TRUE(suite->matchManager->getCurrentMatch().has_value())
+    << "the state cleared a match the app had not finished with";
 }
 
-// Test: DuelReceivedResult clears match when disconnected on dismount
-// Connection blip during a duel countdown must not abort the match: a single
-// !isConnected() tick triggered by a cable nudge previously sent the duelist
-// straight to Idle. In a shootout match this orphans the duelist (Idle's
+// Connection blip during a match countdown must not abort the match: a single
+// !isConnected() tick triggered by a cable nudge previously sent the player
+// straight to Idle. In a shootout match this orphans the player (Idle's
 // auto-trigger to ShootoutProposal is gated on !shootout->active(), which is
 // false mid-match), and the spectators wait forever for a MATCH_RESULT that
 // will never arrive.
 inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
-    DuelCountdown countdown(suite->player, suite->matchManager,
-                            &suite->device.fakeRemoteDeviceCoordinator,
-                            suite->chainDuelManager);
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    MatchCountdown countdown(suite->ctx);
 
     // Single-tick blip: should be absorbed by the debounce.
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::DISCONNECTED);
-    EXPECT_FALSE(countdown.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 
     // Recovery within the window clears the timer.
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
-    EXPECT_FALSE(countdown.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 
     // Persistent loss past the debounce window: now the abort fires.
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::DISCONNECTED);
-    EXPECT_FALSE(countdown.disconnectedBackToIdle());  // start debounce
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));  // start debounce
     suite->fakeClock->advance(2000);
-    EXPECT_TRUE(countdown.disconnectedBackToIdle());
+    EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 }
 
-// Same debounce contract on DuelPushed (between BATTLE press and result
-// arrival). A blip here threw away the duel before the grace period could
+// Same debounce contract on MatchPushed (between BATTLE press and result
+// arrival). A blip here threw away the match before the grace period could
 // resolve it.
-inline void duelPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
-    DuelPushed pushed(suite->player, suite->matchManager,
-                      &suite->device.fakeRemoteDeviceCoordinator);
+inline void matchPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    MatchPushed pushed(suite->ctx);
 
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::DISCONNECTED);
-    EXPECT_FALSE(pushed.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
-    EXPECT_FALSE(pushed.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::DISCONNECTED);
-    EXPECT_FALSE(pushed.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
     suite->fakeClock->advance(2000);
-    EXPECT_TRUE(pushed.disconnectedBackToIdle());
+    EXPECT_TRUE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
 }
 
-// Same debounce contract on DuelReceivedResult.
-inline void duelReceivedResultDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
-    DuelReceivedResult received(suite->player, suite->matchManager,
-                                &suite->device.fakeRemoteDeviceCoordinator);
+// Same debounce contract on MatchReceivedResult.
+inline void matchReceivedResultDebouncesTransientDisconnect(StateCleanupTests* suite) {
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    MatchReceivedResult received(suite->ctx);
 
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::DISCONNECTED);
-    EXPECT_FALSE(received.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::CONNECTED);
-    EXPECT_FALSE(received.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
 
-    suite->device.fakeRemoteDeviceCoordinator.setPortStatus(
-        SerialIdentifier::OUTPUT_JACK, PortStatus::DISCONNECTED);
-    EXPECT_FALSE(received.disconnectedBackToIdle());
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
     suite->fakeClock->advance(2000);
-    EXPECT_TRUE(received.disconnectedBackToIdle());
+    EXPECT_TRUE(matchReturnsToIdle(received, suite->ctx.shootoutManager));
 }
 
-inline void receivedResultClearsMatchOnDisconnect(StateCleanupTests* suite) {
+// Regression: while a shootout is live, matchReturnsToIdle must suppress the
+// idle-return AND reset the disconnect debounce. The debounce ages on wall
+// clock even when unsampled, so a run started before or during the tournament
+// would otherwise fire the instant the shootout ends; a fresh full window
+// must be required instead.
+inline void countdownFreezesDisconnectDebounceDuringShootout(StateCleanupTests* suite) {
+    ShootoutManager shootout(suite->player, suite->device.wirelessManager,
+                             &suite->device.fakeRemoteDeviceCoordinator);
+    shootout.startProposal();
+    ASSERT_TRUE(shootout.active());
+    suite->ctx.shootoutManager = &shootout;
+
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    MatchCountdown countdown(suite->ctx);
+
+    // Persistent loss during the tournament: suppressed, and the debounce must
+    // not age even as wall-clock time passes.
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    suite->fakeClock->advance(2000);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+
+    // Tournament ends. One tick does not bail; a fresh full window is still
+    // required.
+    shootout.resetToIdle();
+    ASSERT_FALSE(shootout.active());
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    suite->fakeClock->advance(2000);
+    EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+
+    // Ordering 2: the debounce starts BEFORE the tournament activates and
+    // expires on wall clock while it is live. Without the in-flight reset the
+    // first sample after the shootout ends snaps straight to Idle.
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::CONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
+                                                            JackStatus::DISCONNECTED);
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));  // start debounce
+    suite->fakeClock->advance(2000);
+
+    shootout.startProposal();
+    ASSERT_TRUE(shootout.active());
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+
+    shootout.resetToIdle();
+    ASSERT_FALSE(shootout.active());
+    EXPECT_FALSE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+    suite->fakeClock->advance(2000);
+    EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
+
+    suite->ctx.shootoutManager = nullptr;
+}
+
+inline void receivedResultLeavesTheMatchAloneWhenDisconnected(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
     suite->matchManager->setBountyDrawTime(150);
@@ -1667,21 +1735,77 @@ inline void receivedResultClearsMatchOnDisconnect(StateCleanupTests* suite) {
     EXPECT_CALL(*suite->device.mockPrimaryButton, removeButtonCallbacks()).Times(testing::AnyNumber());
     EXPECT_CALL(*suite->device.mockSecondaryButton, removeButtonCallbacks()).Times(testing::AnyNumber());
 
-    DuelReceivedResult receivedState(suite->player, suite->matchManager, &suite->device.fakeRemoteDeviceCoordinator);
+    MatchReceivedResult receivedState(suite->ctx);
     receivedState.onStateMounted(&suite->device);
     receivedState.onStateDismounted(&suite->device);
 
-    EXPECT_FALSE(suite->matchManager->getCurrentMatch().has_value());
+    EXPECT_TRUE(suite->matchManager->getCurrentMatch().has_value())
+    << "the state cleared a match the app had not finished with";
+}
+
+inline void idleEntersSymbolOnlyFromTheOutputJack(StateCleanupTests* suite) {
+    FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
+    Idle idleState(suite->ctx);
+
+    rdc.setPeerDeviceType(SerialIdentifier::INPUT_JACK, DeviceType::FDN);
+    EXPECT_FALSE(idleState.transitionToSymbol())
+    << "SymbolState only talks to an FDN on the output jack; entering from the input jack "
+       "bounces straight back to Idle";
+
+    rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::FDN);
+    EXPECT_TRUE(idleState.transitionToSymbol());
+}
+
+// A dismount that waits on the platform clock never returns under the fake clock, so in this
+// test and the next, returning is the assertion.
+inline void symbolStateLeavesForIdleWithoutBlocking(StateCleanupTests* suite) {
+    SymbolWirelessManager symbolWireless(suite->device.wirelessManager,
+                                         &suite->device.fakeRemoteDeviceCoordinator);
+    suite->ctx.symbolWirelessManager = &symbolWireless;
+    FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
+    uint8_t fdnMac[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::FDN);
+    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, fdnMac);
+    EXPECT_CALL(*suite->device.mockSecondaryButton, setButtonPress(_, _, _))
+    .Times(testing::AnyNumber());
+
+    SymbolState symbolState(suite->ctx);
+    symbolState.onStateMounted(&suite->device);
+    rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::UNKNOWN);
+    suite->fakeClock->advance(501);
+    symbolState.onStateLoop(&suite->device);
+    ASSERT_TRUE(symbolState.transitionToIdle());
+
+    symbolState.onStateDismounted(&suite->device);
+}
+
+inline void symbolMatchedLeavesForIdleWithoutBlocking(StateCleanupTests* suite) {
+    SymbolWirelessManager symbolWireless(suite->device.wirelessManager,
+                                         &suite->device.fakeRemoteDeviceCoordinator);
+    suite->ctx.symbolWirelessManager = &symbolWireless;
+    FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
+    rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::FDN);
+    EXPECT_CALL(*suite->device.mockDisplay, whiteScreen())
+    .WillRepeatedly(Return(suite->device.mockDisplay));
+    EXPECT_CALL(*suite->device.mockHaptics, setIntensity(_)).Times(testing::AnyNumber());
+    EXPECT_CALL(*suite->device.mockHaptics, off()).Times(testing::AnyNumber());
+
+    SymbolMatched symbolMatched(suite->ctx);
+    symbolMatched.onStateMounted(&suite->device);
+    rdc.setPeerDeviceType(SerialIdentifier::OUTPUT_JACK, DeviceType::UNKNOWN);
+    symbolMatched.onStateLoop(&suite->device);
+    ASSERT_TRUE(symbolMatched.transitionToIdle());
+
+    symbolMatched.onStateDismounted(&suite->device);
 }
 
 // ============================================
-// Quickdraw lifecycle — exercises ctor + dtor so the native_asan env
-// catches leaks in the members Quickdraw owns (matchManager, chainDuelManager).
-// Pre-fix: ~Quickdraw just nulled the pointers, leaking ~100 bytes per device.
-// Post-fix: deletes are issued and ASAN passes clean.
+// GameSession lifecycle — exercises ctor + dtor so the native_asan env
+// catches leaks in the managers the session owns (matchManager,
+// posseManager, shootoutManager).
 // ============================================
 
-class QuickdrawLifecycleTests : public testing::Test {
+class GameSessionLifecycleTests : public testing::Test {
 public:
     void SetUp() override {
         fakeClock = new FakePlatformClock();
@@ -1690,16 +1814,24 @@ public:
 
         ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
         ON_CALL(*device.mockPeerComms, getMacAddress()).WillByDefault(Return(mac));
+        ON_CALL(*device.mockPeerComms,
+                setPacketHandler(testing::Eq(PktType::kChainGameEvent), _, _))
+        .WillByDefault(testing::DoAll(testing::SaveArg<1>(&chainGameEventHandler),
+                                      testing::SaveArg<2>(&chainGameEventCtx)));
+
+        // Mounting a real state renders, and the display API chains, so an
+        // un-stubbed call returns null and the next link dereferences it.
+        ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
+        ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
+        ON_CALL(*device.mockDisplay, drawText(_, _, _)).WillByDefault(Return(device.mockDisplay));
+        ON_CALL(*device.mockDisplay, setGlyphMode(_)).WillByDefault(Return(device.mockDisplay));
 
         player = new Player();
         char playerId[] = "life";
         player->setUserID(playerId);
-
-        qwm = new FakeQuickdrawWirelessManager();
     }
 
     void TearDown() override {
-        delete qwm;
         delete player;
         SimpleTimer::setPlatformClock(nullptr);
         delete fakeClock;
@@ -1708,34 +1840,126 @@ public:
     MockDevice device;
     FakePlatformClock* fakeClock;
     Player* player;
-    FakeQuickdrawWirelessManager* qwm;
     uint8_t mac[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    PeerCommsInterface::PacketCallback chainGameEventHandler;
+    void* chainGameEventCtx = nullptr;
 };
 
-// Create + destroy many Quickdraw instances; under ASAN (env:native_asan) a
-// leak in ~Quickdraw's ownership of matchManager / chainDuelManager would be
+// Create + destroy many GameSession instances; under ASAN (env:native_asan) a
+// leak in the session's ownership of matchManager / posseManager would be
 // reported. Without ASAN this still catches crashes in the lifecycle path.
-inline void quickdrawCtorDtorDoesNotLeak(QuickdrawLifecycleTests* suite) {
+// The iteration between destructions is the check on the device-held slots: the tick
+// callback captures the session and the device outlives it, so a slot the
+// destructor failed to empty is called here with a freed `this`.
+inline void gameSessionCtorDtorDoesNotLeak(GameSessionLifecycleTests* suite) {
     for (int i = 0; i < 5; i++) {
-        PlayerProvider playerProvider;
-        auto* qd =
-        new Quickdraw(&playerProvider, &suite->device, suite->qwm, nullptr, nullptr);
-        delete qd;
+        GameSession* session = new GameSession(suite->player, &suite->device, nullptr);
+        delete session;
+        suite->device.loop();
     }
 }
 
-// Test: HandshakeConnectedState transitions to idle on heartbeat timeout
-inline void connectionSuccessfulTransitionsAfterThreshold(ConnectionSuccessfulTests* suite) {
-    HandshakeConnectedState connectedState(&suite->hwm, SerialIdentifier::OUTPUT_JACK, HandshakeStateId::OUTPUT_CONNECTED_STATE);
-    connectedState.onStateMounted(&suite->device);
+// The supporter-side COUNTDOWN reset, driven the way the radio drives it. Its
+// sibling in posse-manager-tests calls the manager directly, so it stays
+// green even when nothing routes the packet there; this one fails instead.
+inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* suite) {
+    suite->player->setIsHunter(true);
+    uint8_t challenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
 
-    EXPECT_FALSE(connectedState.transitionToIdle());
+    // A hunter's opponent jack is OUTPUT, and only an opponent-jack announce
+    // caches challengerMac — which is in turn what admits the game event below.
+    FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
+    rdc.setJackStatus(SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, challenger);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, true);
 
-    // Advance past the firstHeartbeatTimeout (2000ms)
-    suite->fakeClock->advance(2100);
-    connectedState.onStateLoop(&suite->device);
+    // The role cascade emits its own traffic; a catch-all keeps that off the
+    // confirm counter below.
+    int confirmsSent = 0;
+    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _)).WillRepeatedly(Return(1));
+    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, PktType::kChainConfirm, _, _))
+    .WillRepeatedly([&confirmsSent](const uint8_t*, PktType, const uint8_t*, const size_t) {
+        confirmsSent++;
+        return 1;
+    });
 
-    EXPECT_TRUE(connectedState.transitionToIdle());
+    auto* session = new GameSession(suite->player, &suite->device, nullptr);
+    PosseManager* posseManager = session->getContext().posseManager;
 
-    connectedState.onStateDismounted(&suite->device);
+    posseManager->onRoleAnnounceReceived(challenger, challenger);
+    ASSERT_TRUE(posseManager->isSupporter());
+    posseManager->sendConfirm();
+    ASSERT_EQ(confirmsSent, 1);
+
+    ASSERT_NE(suite->chainGameEventHandler, nullptr);
+    ChainGameEventPayload countdown{};
+    countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
+    countdown.seqId = 0;
+    // The frame is broadcast and the challenger it names is what admits it, so an
+    // unset challengerMac here would be dropped before the reset under test runs.
+    memcpy(countdown.challengerMac, challenger, 6);
+    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+
+    // The press is spent, so the challenger change must not resurrect it.
+    uint8_t secondChallenger[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
+    posseManager->onRoleAnnounceReceived(challenger, secondChallenger);
+    EXPECT_EQ(confirmsSent, 1);
+
+    delete session;
+}
+
+// The event's other consumer: the mounted SupporterReady, which the session finds
+// through the device instead of being handed a pointer at mount. A lookup that
+// misses arms no supporter, so the challenger plays without their boost.
+inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* suite) {
+    suite->player->setIsHunter(true);
+    uint8_t challenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+
+    FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
+    rdc.setJackStatus(SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
+    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, challenger);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, true);
+    EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _)).WillRepeatedly(Return(1));
+
+    GameSession* session = new GameSession(suite->player, &suite->device, nullptr);
+    PosseManager* posseManager = session->getContext().posseManager;
+    posseManager->onRoleAnnounceReceived(challenger, challenger);
+    ASSERT_TRUE(posseManager->isSupporter());
+
+    HubApp* hub = new HubApp(session->getContext());
+    AppConfig apps;
+    apps[StateId(HUB_APP_ID)] = hub;
+    suite->device.loadAppConfig(apps, StateId(HUB_APP_ID));
+    suite->device.setActiveApp(StateId(HUB_APP_ID), StateId(SUPPORTER_READY));
+    ASSERT_EQ(suite->device.getActiveApp()->getCurrentState()->getStateId(), SUPPORTER_READY);
+
+    ChainGameEventPayload countdown{};
+    countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
+    countdown.seqId = 0;
+    memcpy(countdown.challengerMac, challenger, 6);
+    ASSERT_NE(suite->chainGameEventHandler, nullptr);
+    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+
+    SupporterReady* supporterReady =
+    static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
+    EXPECT_TRUE(supporterReady->buttonArmed);
+
+    delete hub;
+    delete session;
+}
+
+TEST_F(MatchStateTests, pressOnGraceExpiryKeepsRecordedTime) {
+    matchManager->setBountyDrawTime(150);
+    matchManager->setReceivedDrawResult();
+    MatchReceivedResult state(ctx);
+    state.onStateMounted(&device);
+    fakeClock->advance(751);
+    matchManager->setHunterDrawTime(180);
+    matchManager->setReceivedButtonPush();
+    state.onStateLoop(&device);
+    EXPECT_TRUE(state.transitionToMatchResult());
+    EXPECT_EQ(matchManager->getCurrentMatch()->getHunterDrawTime(), 180u);
+    state.onStateDismounted(&device);
 }

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
+#include <atomic>
 #include <vector>
 #include <queue>
 #include <unordered_map>
+#include <limits>
 #include <esp_event.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
@@ -11,6 +14,7 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_timer.h>
 #include "device/drivers/logger.hpp"
 #include "device/drivers/driver-interface.hpp"
 #include "wireless/mac-functions.hpp"
@@ -18,26 +22,23 @@
 #include "esp32-driver-constants.hpp"
 
 // sendData allocates every outbound packet with MALLOC_CAP_SPIRAM, so a build
-// without PSRAM support fails here rather than at every send. A board whose PSRAM
-// fails at boot still boots (SPIRAM_IGNORE_NOTFOUND), and then every send fails
-// its allocation.
+// without PSRAM support fails here rather than at every send. A board whose
+// PSRAM fails at boot still boots (SPIRAM_IGNORE_NOTFOUND), and then every send
+// fails its allocation.
 #if !defined(CONFIG_SPIRAM)
 #error "esp-now-driver allocates with MALLOC_CAP_SPIRAM; CONFIG_SPIRAM must be enabled"
 #endif
 
 #define DEBUG_PRINT_ESP_NOW 0
 
-//Change to 1 to enable tracking rssi for peers
-//This works, but requires wifi to be in promiscuous mode
-//which likely prevents connecting to access points and
-//requires an unknown but likely high amount of processing
-//power
-#define PDN_ENABLE_RSSI_TRACKING 0
-
 //Use this mac address in order to reach all nearby devices
 constexpr uint8_t PEER_BROADCAST_ADDR[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
+// Max application payload per frame. ESP-NOW v2.0 (IDF 5.x, all-S3 targets)
+// carries up to 1470 bytes in a single frame, so every packet type fits in
+// one send — no multi-frame clustering.
 constexpr size_t MAX_PKT_DATA_SIZE = ESP_NOW_MAX_DATA_LEN_V2 - sizeof(DataPktHdr);
+
 static_assert(sizeof(FirmwareChunkHeader) + FIRMWARE_CHUNK_SIZE <= MAX_PKT_DATA_SIZE,
               "a firmware chunk must fit one ESP-NOW v2 frame");
 
@@ -45,18 +46,46 @@ static_assert(sizeof(FirmwareChunkHeader) + FIRMWARE_CHUNK_SIZE <= MAX_PKT_DATA_
 class EspNowDriver : public PeerCommsDriverInterface
 {
 public:
+    /** Creates the process-wide singleton; call once at driver registration. */
     static EspNowDriver* CreateEspNowManager(const std::string& name) {
         instance = new EspNowDriver(name);
         return instance;
     }
 
+    /** The process-wide singleton, or nullptr before CreateEspNowManager. */
     static EspNowDriver* GetInstance() {
         return instance;
     }
 
     // === PEER COMMS INTERFACE === //
 
+    /**
+     * Main-loop tick: retries a pending channel pin, drains the deferred receive
+     * queue into the per-type packet handlers, then resolves any finished send
+     * and hands the radio the next frame.
+     *
+     * Claims at most one frame per call, so a backlog drains over as many
+     * Device::loop() iterations. sendData pumps its own frame, so this is the
+     * path for frames left queued behind a busy slot, not for every send.
+     * DriverManager walks a std::map keyed by driver name, and "peer_comms"
+     * sorts ahead of "serial_in"/"serial_out".
+     */
     void exec() override {
+        // Re-pin armed by enable(): retry (paced) until the readback sticks,
+        // re-issuing the disconnect each attempt to kill whatever STA attempt
+        // is blocking the pin. Stops if an excursion takes the radio.
+        if (channelPinPending && peerCommsState == PeerCommsState::ENABLED) {
+            unsigned long now = nowMs();
+            if (now - lastChannelPinMs >= CHANNEL_PIN_RETRY_MS) {
+                lastChannelPinMs = now;
+                esp_wifi_disconnect();
+                if (pinEspNowChannel()) {
+                    channelPinPending = false;
+                    LOG_W("ENC", "channel pin recovered: on %d", ESPNOW_CHANNEL);
+                }
+            }
+        }
+
         std::queue<DeferredPacket> pending;
         xSemaphoreTake(recvMutex, portMAX_DELAY);
         std::swap(pending, recvQueue);
@@ -71,21 +100,30 @@ public:
 
         while (!pending.empty()) {
             auto& pkt = pending.front();
-            PacketCallback cb = m_pktHandlerCallbacks[(int)pkt.type].first;
+            PacketCallback cb = pktHandlerCallbacks[(int)pkt.type].first;
             if (cb) {
                 cb(pkt.srcMac, pkt.data.data(), pkt.data.size(),
-                   m_pktHandlerCallbacks[(int)pkt.type].second);
+                   pktHandlerCallbacks[(int)pkt.type].second);
             }
             pending.pop();
         }
+
+        // Order matters; applySendResult says why.
+        applySendResult();
+        startNextSend();
     }
 
-    void connect() override {
+    /**
+     * Brings the radio into ESP-NOW mode: the station stack up, the association
+     * dropped, PS_NONE, channel pinned (with exec() retry when a STA scan
+     * blocks the pin).
+     */
+    void enable() override {
         // The STA netif must exist before esp_wifi_start(): esp_netif_start() runs
         // only off WIFI_EVENT_STA_START, so a netif created after that event has
         // been posted never starts, never gets an MTU, and DHCP refuses it.
         // ESP-NOW needs no netif; the HTTP driver's WiFi excursion does. This
-        // runs first on every boot, but connect() re-runs on each return to
+        // runs first on every boot, but enable() re-runs on each return to
         // ESP-NOW mode, so the steps are guarded rather than assumed-once.
         wifi_mode_t currentMode;
         if (esp_wifi_get_mode(&currentMode) == ESP_ERR_WIFI_NOT_INIT) {
@@ -124,61 +162,95 @@ public:
         esp_wifi_start();
 
         // Drops the AP association without stopping the radio, which ESP-NOW needs
-        // left running.
+        // left running. Nothing re-dials behind us: IDF does not retry an
+        // association on its own, and the HTTP driver clears its own reconnect
+        // flag before handing the radio back.
         esp_wifi_disconnect();
+
+        // STA modem sleep defaults ON; with no AP the radio mostly sleeps and
+        // peers can't return L2 ACKs, killing the link. PS_NONE keeps it on.
+        esp_wifi_set_ps(WIFI_PS_NONE);
 
         // Settle between the mode change and the channel pin: esp_wifi_set_channel
         // fails while a connect or scan is in flight.
         static constexpr uint32_t WIFI_SETTLE_MS = 100;
         vTaskDelay(pdMS_TO_TICKS(WIFI_SETTLE_MS));
-        
-        // Set the channel using ESP-IDF API for reliability
-        esp_err_t err = esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
-        if (err != ESP_OK) {
-            LOG_E("ENC", "Failed to set channel %d: %s", ESPNOW_CHANNEL, esp_err_to_name(err));
+
+        channelPinPending = !pinEspNowChannel();
+        if (channelPinPending) {
+            // A STA connect/scan can still be in flight here (the HTTP driver's
+            // disconnect handler can re-dial once before it gives the radio
+            // back), and set_channel fails until it resolves. Without the retry,
+            // ESP-NOW runs on whatever channel the scan stopped at until the
+            // next mode switch.
+            LOG_E("ENC", "channel pin to %d failed; retrying from exec()", ESPNOW_CHANNEL);
+            lastChannelPinMs = nowMs();
         }
 
-        uint8_t primary_channel;
-        wifi_second_chan_t secondary_channel;
-        esp_wifi_get_channel(&primary_channel, &secondary_channel);
-        if (primary_channel != ESPNOW_CHANNEL) {
-            LOG_E("ENC", "Channel pin did not take: on %d, wanted %d", primary_channel, ESPNOW_CHANNEL);
-        } else {
-            LOG_I("ENC", "WiFi channel set to: %d", primary_channel);
-        }
-
-        initializeEspNow();
-        peerCommsState = PeerCommsState::CONNECTED;
-    }
-
-    void disconnect() override {
-        esp_err_t err = esp_now_deinit();
-        if(err != ESP_OK) {
-            LOG_E("ENC", "ESPNOW Error deinitializing: 0x%X\n", err);
+        if (initializeEspNow() != 0) {
+            // Leaving the state DISABLED keeps sendData refusing and lets a
+            // later enable() try again. Marking it ENABLED would accept frames
+            // the radio can never report, and the slot has no deadline.
+            LOG_E("ENC", "ESPNOW init failed; staying disabled");
+            peerCommsState = PeerCommsState::DISABLED;
             return;
         }
-
-        // Deinit drops pending send reports; a stale claimed head would block every later send.
-        clearSendQueue();
-
-        peerCommsState = PeerCommsState::DISCONNECTED;
+        peerCommsState = PeerCommsState::ENABLED;
     }
 
+    /**
+     * Tears down ESP-NOW for a WiFi excursion, releasing both the queued frames
+     * and the one the radio holds.
+     */
+    void disable() override {
+        // An excursion owns the radio now; the next enable() re-evaluates.
+        channelPinPending = false;
+        // Whatever is still queued does not go out: it would arrive after the
+        // excursion as stale traffic, and the reliable layer resends what matters
+        // once the radio is back. Nothing is handed to the radio here either —
+        // esp_now_send returns before the frame is on the air, so the deinit below
+        // would race it, and claiming a frame without first consuming a recorded
+        // verdict would throw that verdict away.
+        clearSendQueue();
+
+        esp_err_t err = esp_now_deinit();
+        if (err != ESP_OK) LOG_E("ENC", "ESPNOW Error deinitializing: 0x%X\n", err);
+
+        // Unconditional: deinit unregisters the send callback, so the completion
+        // that would clear the slot is never coming, and an occupied slot blocks
+        // every later startNextSend. Leaving the state ENABLED would stop enable()
+        // re-running. A completion that does still arrive lands on an empty slot
+        // and applySendResult drops it.
+        discardInFlight();
+        peerCommsState = PeerCommsState::DISABLED;
+    }
+
+    /** Current radio mode (ESP-NOW enabled vs disabled for WiFi). */
     PeerCommsState getPeerCommsState() override {
         return peerCommsState;
     }
 
+    /** Transitions the radio between ESP-NOW enabled and disabled states. */
     void setPeerCommsState(PeerCommsState state) override {
-        if(state == PeerCommsState::CONNECTED && peerCommsState != PeerCommsState::CONNECTED) {
-            connect();
-        }
-        else if(state == PeerCommsState::DISCONNECTED && peerCommsState != PeerCommsState::DISCONNECTED) {
-            disconnect();
+        if (state == PeerCommsState::ENABLED && peerCommsState != PeerCommsState::ENABLED) {
+            enable();
+        } else if (state == PeerCommsState::DISABLED &&
+                   peerCommsState != PeerCommsState::DISABLED) {
+            disable();
         }
     }
 
-    //Queues up data for sending, may not send right away
+    /**
+     * Queues the frame and offers it to the radio; a frame behind a busy slot
+     * waits for a later exec().
+     */
     int sendData(const uint8_t* dst, PktType packetType, const uint8_t* data, const size_t length) override {
+        // Refused rather than queued while the radio is down. A queued frame
+        // would outlive the excursion and go out afterwards as stale traffic,
+        // and an excursion long enough to matter would grow the queue by one
+        // allocation per attempt. Callers that care retry; the reliable layer
+        // has its own timer.
+        if (peerCommsState != PeerCommsState::ENABLED) return -1;
         if (length > MAX_PKT_DATA_SIZE) {
             LOG_W("ENC", "ESP-NOW: Tried to send too large of buffer: %u of max %u\n",
                   length,
@@ -186,95 +258,112 @@ public:
             return -1;
         }
 
-        auto* sendBuffer = static_cast<uint8_t*>(
-            heap_caps_malloc(sizeof(DataPktHdr) + length, MALLOC_CAP_SPIRAM));
-        if (!sendBuffer) {
-            // TODO: Return better error code once we have them
-            LOG_E("ENC", "Failed to allocate buffer for ESP-NOW send queue");
-            LOG_E("ENC", "Needed to allocate a total of %lu bytes\n", length);
+        // One frame carries the whole payload (ESP-NOW v2.0). Build header +
+        // data in a single buffer and queue it.
+        uint8_t* buf =
+        static_cast<uint8_t*>(heap_caps_malloc(sizeof(DataPktHdr) + length, MALLOC_CAP_SPIRAM));
+        if (!buf) {
+            LOG_E("ENC", "Failed to allocate %lu byte buffer for ESP-NOW send\n",
+                  sizeof(DataPktHdr) + length);
             return -1;
         }
 
-        DataPktHdr* hdr = reinterpret_cast<DataPktHdr*>(sendBuffer);
+        DataPktHdr* hdr = reinterpret_cast<DataPktHdr*>(buf);
         hdr->packetType = packetType;
-
-        memcpy(sendBuffer + sizeof(DataPktHdr), data, length);
-
-        xSemaphoreTake(sendMutex, portMAX_DELAY);
-        bool willNeedToStartSend = m_sendQueue.empty();
+        memcpy(buf + sizeof(DataPktHdr), data, length);
 
         DataSendBuffer buffer;
         memcpy(buffer.dstMac, dst, ESP_NOW_ETH_ALEN);
-        buffer.ptr = sendBuffer;
+        buffer.ptr = buf;
         buffer.len = sizeof(DataPktHdr) + length;
-        m_sendQueue.push(buffer);
 
+        xSemaphoreTake(sendMutex, portMAX_DELAY);
+        sendQueue.push(buffer);
         xSemaphoreGive(sendMutex);
 
-        if(willNeedToStartSend)
-        {
-            SendFrontPkt();
-        }
+        // Offered now rather than at the next exec(), so a send does not wait a
+        // whole tick for the radio. Every caller is on the main loop, so the slot
+        // keeps its single owner.
+        startNextSend();
         return 0;
     }
 
-    //Set the packet handler for a particular packet type
-    //Only one handler can be registered per packet type at a time, so if a new
-    //packet handler is registered for a packet type that has an existing handler,
-    //the existing handler is automatically unregistered
-    //userArg will be saved per packet type and will be passed in unmodified to
-    //packet handler for that packet type (when a packet of that type is receieved)
+    // Set the packet handler for a particular packet type
+    // Only one handler can be registered per packet type at a time, so if a new
+    // packet handler is registered for a packet type that has an existing handler,
+    // the existing handler is automatically unregistered
+    // userArg will be saved per packet type and will be passed in unmodified to
+    // packet handler for that packet type (when a packet of that type is receieved)
+    /**
+     * One handler per packet type; registering replaces any existing one.
+     * ctx is stored per type and passed back unmodified to the handler.
+     */
     void setPacketHandler(PktType packetType, PacketCallback callback, void* ctx) override {
-        m_pktHandlerCallbacks[(int)packetType].first = callback;
-        m_pktHandlerCallbacks[(int)packetType].second = ctx;
+        pktHandlerCallbacks[(int)packetType].first = callback;
+        pktHandlerCallbacks[(int)packetType].second = ctx;
     }
 
-    //Unregister packet handler for specified packet type
+    // Unregister packet handler for specified packet type
+    /** Removes the handler for a packet type. */
     void clearPacketHandler(PktType packetType) override {
-        m_pktHandlerCallbacks[(int)packetType].first = nullptr;
+        pktHandlerCallbacks[(int)packetType].first = nullptr;
+    }
+
+    /**
+     * Radio send-result handler, one per PktType. Fired on the main loop, from
+     * whichever call resolves the frame, when the send callback reports
+     * SEND_SUCCESS or a final SEND_FAIL for a packet of this type. Drives the
+     * reliable-transport ack.
+     */
+    void setSendStatusHandler(PktType packetType, const SendStatusCallback& callback,
+                              void* ctx) override {
+        sendStatusHandlers[(int)packetType].first = callback;
+        sendStatusHandlers[(int)packetType].second = ctx;
+    }
+
+    /** Removes the send-result handler for a packet type. */
+    void clearSendStatusHandler(PktType packetType) override {
+        sendStatusHandlers[(int)packetType].first = nullptr;
     }
 
     /** True when no frame is queued or awaiting its send report. */
     bool isSendQueueEmpty() override {
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        const bool empty = m_sendQueue.empty();
+        const bool empty = sendQueue.empty();
         xSemaphoreGive(sendMutex);
-        return empty;
+        return empty && inFlight.ptr == nullptr;
     }
 
     // Called by DriverManager at startup - we don't initialize ESP-NOW here
     // because WiFi must be set up first. Actual init happens in connect().
+    /** Driver-interface initialization hook; radio setup happens in connect(). */
     int initialize() override {
         // No-op: ESP-NOW initialization requires WiFi to be running first.
         // The actual initialization happens in connect() -> initializeEspNow()
         return 0;
     }
 
-    int GetRssiForPeer(const uint8_t* macAddr) {
-        uint64_t macAddr64 = MacToUInt64(macAddr);
-        if(m_rssiTracker.count(macAddr64) > 0)
-            return m_rssiTracker[macAddr64];
-        return -1;
-    }
-
+    /**
+     * Last RSSI captured for a peer from its receive callbacks; RSSI_UNKNOWN if
+     * none seen.
+     */
     int getRssiForPeer(const uint8_t* macAddr) override {
-        return GetRssiForPeer(macAddr);
-    }
-
-    // Public methods for ESP-NOW callback handling
-    // (used when re-initializing ESP-NOW in EspNowState)
-    void HandleReceivedData(const esp_now_recv_info_t *esp_now_info, const uint8_t *data, int data_len) {
-        // This simply forwards to the static callback method
-        EspNowRecvCallback(esp_now_info, data, data_len);
-    }
-
-    void HandleSendStatus(const esp_now_send_info_t *esp_now_info, esp_now_send_status_t status) {
-        // This simply forwards to the static callback method
-        EspNowSendCallback(esp_now_info, status);
+        const uint64_t macAddr64 = MacToUInt64(macAddr);
+        int rssi = RSSI_UNKNOWN;
+        xSemaphoreTake(recvMutex, portMAX_DELAY);
+        std::unordered_map<uint64_t, int>::const_iterator entry = rssiTracker.find(macAddr64);
+        if (entry != rssiTracker.end()) rssi = entry->second;
+        xSemaphoreGive(recvMutex);
+        return rssi;
     }
 
 private:
     static EspNowDriver* instance;
+
+    // What the radio's send callback recorded about the frame in the slot. The
+    // callback carries no handle for the frame it finished, so this is a verdict
+    // rather than an identity: exec() pairs it with whatever the slot holds.
+    enum class Completion : uint8_t { NONE, SUCCEEDED, FAILED };
 
     // Struct definitions must come before methods that use them
     struct DeferredPacket {
@@ -294,17 +383,13 @@ private:
         : PeerCommsDriverInterface(name)
         , recvMutex(xSemaphoreCreateMutex())
         , sendMutex(xSemaphoreCreateMutex())
-        , m_pktHandlerCallbacks((int)PktType::kNumPacketTypes, std::pair<PacketCallback, void*>(nullptr, nullptr))
-        , m_maxRetries(5)
-        , m_curRetries(0) {
-
-        wifi_promiscuous_filter_t filter = {
-            .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
-        esp_wifi_set_promiscuous_filter(&filter);
-        esp_wifi_set_promiscuous_rx_cb(EspNowDriver::WifiPromiscuousRecvCallback);
-        esp_wifi_set_promiscuous(true);
+        , pktHandlerCallbacks((int)PktType::kNumPacketTypes,
+                              std::pair<PacketCallback, void*>(nullptr, nullptr))
+        , sendStatusHandlers((int)PktType::kNumPacketTypes,
+                             std::pair<SendStatusCallback, void*>(nullptr, nullptr)) {
         // ESP-NOW initialization happens in connect() -> initializeEspNow()
-        // after WiFi has been set up
+        // after WiFi has been set up. RSSI is read directly from each receive
+        // callback (esp_now_recv_info_t::rx_ctrl), so no promiscuous mode.
     }
 
     // Actually initializes ESP-NOW - must be called after WiFi is configured
@@ -345,27 +430,6 @@ private:
         return 0;
     }
 
-    //Callback for receiving raw Wifi packets, used for rssi tracking
-    static void WifiPromiscuousRecvCallback(void *buf, wifi_promiscuous_pkt_type_t type) {
-        const wifi_promiscuous_pkt_t* pkt = (wifi_promiscuous_pkt_t*)buf;
-
-        //TODO: Filter to make sure it's an Action frame
-        
-        //ESP-NOW uses category type 127 in vendor specific action frames (a type of mgmt frame)
-        if(pkt->payload[24] != 127)
-            return;
-        
-        int rssi = pkt->rx_ctrl.rssi;
-        //2 bytes for frame control
-        //2 bytes for duration id
-        //6 bytes for first mac addr (which is receiver)
-        //=10 byte offset to get to sender
-        const uint8_t* srcMac = (pkt->payload) + 10;
-        uint64_t srcMac64 = MacToUInt64(srcMac);
-
-        EspNowDriver::GetInstance()->m_rssiTracker[srcMac64] = rssi;
-    }
-
     //ESP-NOW callbacks
     static void EspNowRecvCallback(const esp_now_recv_info_t *esp_now_info, const uint8_t *data, int data_len) {
         EspNowDriver* manager = EspNowDriver::GetInstance();
@@ -387,6 +451,14 @@ private:
         ESP_LOGD("ENC", "Packet Type: %i\n", pktHdr->packetType);
 #endif
 
+        // Shares recvMutex: the main loop reads this through getRssiForPeer.
+        if (esp_now_info->rx_ctrl != nullptr) {
+            const uint64_t srcMac64 = MacToUInt64(esp_now_info->src_addr);
+            xSemaphoreTake(manager->recvMutex, portMAX_DELAY);
+            manager->rssiTracker[srcMac64] = esp_now_info->rx_ctrl->rssi;
+            xSemaphoreGive(manager->recvMutex);
+        }
+
         manager->HandlePktCallback(pktHdr->packetType, esp_now_info->src_addr,
                                    data + sizeof(DataPktHdr), data_len - sizeof(DataPktHdr));
     }
@@ -398,106 +470,186 @@ private:
         ESP_LOGD("ENC", "ESPNOW Send Callback");
 #endif
 
-        if(status == ESP_NOW_SEND_SUCCESS)
-        {
+        // Records the verdict and returns; exec() acts on it against the slot on
+        // the main loop. That split is what makes the slot single-writer: claim,
+        // transmit, retry and release all happen on one task, so none can run
+        // underneath another.
+        //
+        // tx_info->tx_status is the forward-compatible source; the `status`
+        // parameter is documented for removal in a future IDF release. The two
+        // enums share values (ESP_NOW_SEND_SUCCESS == WIFI_SEND_SUCCESS).
+        manager->pendingCompletion.store(
+        esp_now_info->tx_status == WIFI_SEND_SUCCESS ? Completion::SUCCEEDED : Completion::FAILED,
+        std::memory_order_release);
+    }
+
+    /**
+     * Resolves a recorded completion against the slot: retry, or report and
+     * release. Main loop only, from exec().
+     *
+     * A frame the radio accepts but never reports on holds the slot for good and
+     * every later send queues behind it. Do not answer that with a timer: the
+     * callback hands over no reference to the frame it finished, so a slot
+     * released on a deadline charges the late verdict to whichever frame replaced
+     * it, turning a stall into a wrong ack.
+     */
+    void applySendResult() {
+        const Completion outcome =
+        pendingCompletion.exchange(Completion::NONE, std::memory_order_acquire);
+        if (outcome == Completion::NONE) return;
+        // Nothing in the slot means the radio owed this for a frame disconnect()
+        // already released. There is no frame to attribute it to, so drop it.
+        // What keeps a stale verdict off a successor is discardInFlight clearing it
+        // as it releases the slot, not call ordering: a stale verdict
+        // is always consumed against an empty slot before the next frame is
+        // claimed, so it can never be charged to a successor.
+        if (inFlight.ptr == nullptr) return;
+
+        if (outcome == Completion::SUCCEEDED) {
             LOG_D("ENC", "Send SUCCESS");
-            manager->MoveToNextSendPkt();
+            finishInFlight(true);
+            return;
         }
-        else
-        {
-            if(manager->m_curRetries < manager->m_maxRetries)
-            {
-                LOG_W("ENC", "Send FAILED (retry %d/%d)",
-                      manager->m_curRetries + 1, manager->m_maxRetries);
-                ++manager->m_curRetries;
-            }
-            else
-            {
-                LOG_E("ENC", "Send FAILED - giving up after %d retries",
-                      manager->m_maxRetries);
-                manager->MoveToNextSendPkt();
-            }
+        // Bounded by attempts, not wall clock. A retry is issued from exec(), so
+        // each one already costs a loop period; a millisecond ceiling on top of
+        // that would let the loop's own load decide how many attempts a frame
+        // gets, and several senders have no retry but this one.
+        if (inFlightRetries < MAX_SEND_RETRIES) {
+            ++inFlightRetries;
+            LOG_W("ENC", "Send FAILED (retry %d/%d)", inFlightRetries, MAX_SEND_RETRIES);
+            if (transmitInFlight()) return;
+            // Refused, so no completion is coming for it either.
+            finishInFlight(false);
+            return;
         }
-
-        manager->releaseTransmissionClaim();
-        manager->SendFrontPkt();
+        LOG_E("ENC", "Send FAILED after %d attempts", inFlightRetries + 1);
+        finishInFlight(false);
     }
 
-    //Attempt to send the next packet in send queue
-    int SendFrontPkt() {
+    /**
+     * Hands the radio the next waiting frame, if it is not already holding one.
+     * Main loop only.
+     *
+     * The frame outlives the attempt for this driver's sake, not the radio's: the
+     * radio copies it before esp_now_send returns (esp_now.h attention 4). A retry
+     * re-sends the same bytes and the completion reads the payload back.
+     */
+    void startNextSend() {
+        // exec() runs whatever the state, and esp_now_send must not follow a
+        // deinit.
+        if (peerCommsState != PeerCommsState::ENABLED) return;
+        if (inFlight.ptr != nullptr) return;
+
+        // The lock covers sendQueue and nothing else; the slot is this task's.
+        DataSendBuffer next{};
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        if (m_sendQueue.empty() || transmissionClaimed) {
+        if (sendQueue.empty()) {
             xSemaphoreGive(sendMutex);
-            return 0;
+            return;
         }
-        transmissionClaimed = true;
-        DataSendBuffer buffer = m_sendQueue.front();
+        next = sendQueue.front();
+        sendQueue.pop();
         xSemaphoreGive(sendMutex);
 
-        if (memcmp(buffer.dstMac, PEER_BROADCAST_ADDR, ESP_NOW_ETH_ALEN) != 0)
-            EnsurePeerIsRegistered(buffer.dstMac);
+        inFlight = next;
+        inFlightRetries = 0;
+        if (transmitInFlight()) return;
 
-        esp_err_t err;
-        do
-        {
-            err = esp_now_send(buffer.dstMac, buffer.ptr, buffer.len);
-            if(err != ESP_OK)
-            {
-                ++m_curRetries;
-                if(m_curRetries >= m_maxRetries)
-                {
-                    LOG_E("ENC", "ESPNOW Failed after max retries. Err: %i\n", err);
-                    MoveToNextSendPkt();
-                    releaseTransmissionClaim();
-                    SendFrontPkt();
-                    //TODO: Return correct error code
-                    return -1;
-                }
+        // Refused, so no completion is coming for it. Recorded rather than
+        // dispatched here: this runs from sendData as well as exec(), and reporting
+        // a result inside a caller's own send would re-enter the reliable layer
+        // while it is walking its groups. The next exec() consumes this, which also
+        // gives ESP_ERR_ESPNOW_NO_MEM the pause esp_now.h asks for.
+        pendingCompletion.store(Completion::FAILED, std::memory_order_release);
+    }
+
+    /**
+     * Hands `inFlight` to the radio. True when the radio took it and a completion
+     * is owed. Main loop only.
+     */
+    bool transmitInFlight() {
+        if (memcmp(inFlight.dstMac, PEER_BROADCAST_ADDR, ESP_NOW_ETH_ALEN) != 0)
+            EnsurePeerIsRegistered(inFlight.dstMac);
+
+        const esp_err_t err = esp_now_send(inFlight.dstMac, inFlight.ptr, inFlight.len);
+        if (err == ESP_OK) return true;
+        LOG_E("ENC", "ESPNOW send refused: 0x%X", err);
+        return false;
+    }
+
+    /**
+     * Reports the slot's frame upward and releases it. Main loop only.
+     *
+     * Reports the failure verdict even though nothing consumes it today:
+     * Both registrants drop `!success` on their first
+     * line. An outcome class is the driver's to report, not to decide against.
+     */
+    void finishInFlight(bool success) {
+        const DataSendBuffer frame = inFlight;
+        inFlight = {};
+        if (frame.ptr == nullptr) return;
+
+        // Emptied before dispatch so a handler that tears the radio down cannot
+        // double-free this frame: discardInFlight would free the slot's pointer,
+        // and the free below owns it.
+        const DataPktHdr* hdr = reinterpret_cast<const DataPktHdr*>(frame.ptr);
+        const int type = (int)hdr->packetType;
+        if (type < (int)PktType::kNumPacketTypes) {
+            SendStatusCallback cb = sendStatusHandlers[type].first;
+            if (cb) {
+                cb(frame.dstMac, frame.ptr + sizeof(DataPktHdr), frame.len - sizeof(DataPktHdr),
+                   success, sendStatusHandlers[type].second);
             }
-        } while (err != ESP_OK);
-        
-        return 0;
-    }
-
-    //Free front packet in send queue and pop it from queue
-    void MoveToNextSendPkt() {
-        xSemaphoreTake(sendMutex, portMAX_DELAY);
-        if (!m_sendQueue.empty()) {
-            free(m_sendQueue.front().ptr);
-            m_sendQueue.pop();
         }
-        xSemaphoreGive(sendMutex);
-        m_curRetries = 0;
-    }
-
-    void releaseTransmissionClaim() {
-        xSemaphoreTake(sendMutex, portMAX_DELAY);
-        transmissionClaimed = false;
-        xSemaphoreGive(sendMutex);
+        free(frame.ptr);
     }
 
     void clearSendQueue() {
         xSemaphoreTake(sendMutex, portMAX_DELAY);
-        while (!m_sendQueue.empty()) {
-            free(m_sendQueue.front().ptr);
-            m_sendQueue.pop();
+        while (!sendQueue.empty()) {
+            free(sendQueue.front().ptr);
+            sendQueue.pop();
         }
-        transmissionClaimed = false;
         xSemaphoreGive(sendMutex);
-        m_curRetries = 0;
+    }
+
+    /**
+     * Releases the slot without reporting, for a teardown where no completion
+     * will clear it. Safe even with a send outstanding: the radio copies the
+     * frame before esp_now_send returns (esp_now.h attention 4), so it holds no
+     * pointer into this buffer.
+     */
+    void discardInFlight() {
+        free(inFlight.ptr);
+        inFlight = {};
+        // Any verdict the radio recorded belongs to the frame just released.
+        // Clearing it stops the next frame being charged with it.
+        pendingCompletion.store(Completion::NONE, std::memory_order_relaxed);
     }
 
     int EnsurePeerIsRegistered(const uint8_t* mac_addr) {
-        if(esp_now_is_peer_exist(mac_addr))
-            return 0;
+        if (esp_now_is_peer_exist(mac_addr)) return 0;
 
-        esp_now_peer_num_t num_peers;
-        esp_now_get_peer_num(&num_peers);
-        if(num_peers.total_num > 19)
-        {
-            LOG_W("ENC", "ESP-NOW peer table full (20/20); cannot add new peer. "
-                          "RDC should have evicted unused peers first.");
-            return -1;
+        // Zero-initialised so a failed call reads as an empty table: that skips
+        // the eviction below and falls through to the add, which reports its own
+        // error. Returning early instead would skip the registration this was
+        // called to do and turn the send into a guaranteed NOT_FOUND.
+        esp_now_peer_num_t num_peers = {};
+        const esp_err_t countErr = esp_now_get_peer_num(&num_peers);
+        if (countErr != ESP_OK) LOG_W("ENC", "ESP-NOW peer count unavailable: 0x%X", countErr);
+        if (num_peers.total_num >= ESP_NOW_MAX_TOTAL_PEER_NUM) {
+            // Full: give up a slot so the send can go out. Which one barely
+            // matters, because whoever still wants the evicted MAC re-registers
+            // it on its next send through this same function. fetch_peer walks
+            // the radio's own list and returns only unicast entries, so the
+            // broadcast peer added at init is never a candidate — it has to
+            // outlive every unicast, since the send path never re-registers it.
+            esp_now_peer_info_t victim = {};
+            if (esp_now_fetch_peer(true, &victim) != ESP_OK) {
+                LOG_W("ENC", "ESP-NOW peer table full with no unicast peer to drop");
+                return -1;
+            }
+            esp_now_del_peer(victim.peer_addr);
         }
 
         esp_now_peer_info_t new_peer = {};
@@ -530,7 +682,9 @@ private:
     SemaphoreHandle_t sendMutex;
 
     //Storage for packet handler callbacks and their user args
-    std::vector<std::pair<PacketCallback, void*>> m_pktHandlerCallbacks;
+    std::vector<std::pair<PacketCallback, void*>> pktHandlerCallbacks;
+    // Send-result handlers, one per PktType, mirroring pktHandlerCallbacks.
+    std::vector<std::pair<SendStatusCallback, void*>> sendStatusHandlers;
 
     void HandlePktCallback(const PktType packetType, const uint8_t* srcMacAddr, const uint8_t* pktData, const size_t pktLen) {
         if((int)packetType >= (int)PktType::kNumPacketTypes)
@@ -554,47 +708,65 @@ private:
     }
 
     uint8_t* getMacAddress() override {
-        esp_read_mac(macAddress_, ESP_MAC_WIFI_STA);
-        return macAddress_;
+        esp_read_mac(macAddress, ESP_MAC_WIFI_STA);
+        return macAddress;
     }
 
     const uint8_t* getGlobalBroadcastAddress() override {
         return PEER_BROADCAST_ADDR;
     }
 
-    void removePeer(uint8_t* macAddr) override {
-        esp_now_del_peer(macAddr);
+    // True when the radio is verifiably on ESPNOW_CHANNEL. esp_wifi_set_channel
+    // ESP_FAILs while a STA connect/scan is in flight, so trust the readback,
+    // not the call's return code.
+    bool pinEspNowChannel() {
+        esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+        uint8_t primary;
+        wifi_second_chan_t secondary;
+        esp_wifi_get_channel(&primary, &secondary);
+        LOG_I("ENC", "WiFi channel set to: %d (requested: %d)", primary, ESPNOW_CHANNEL);
+        return primary == ESPNOW_CHANNEL;
     }
 
-    int addEspNowPeer(const uint8_t* macAddr) override {
-        return EnsurePeerIsRegistered(macAddr);
-    }
+    // esp_timer counts microseconds since boot in 64 bits; narrowing is what
+    // makes this wrap where a 32-bit millisecond count does.
+    static unsigned long nowMs() { return static_cast<unsigned long>(esp_timer_get_time() / 1000); }
 
-    int removeEspNowPeer(const uint8_t* macAddr) override {
-        esp_err_t err = esp_now_del_peer(macAddr);
-        if (err != ESP_OK && err != ESP_ERR_ESPNOW_NOT_FOUND) {
-            LOG_W("ENC", "Failed to remove peer: 0x%X", err);
-            return -1;
-        }
-        return 0;
-    }
+    static constexpr unsigned long CHANNEL_PIN_RETRY_MS = 100;
+    bool channelPinPending = false;
+    unsigned long lastChannelPinMs = 0;
 
-    PeerCommsState peerCommsState = PeerCommsState::DISCONNECTED;
+    PeerCommsState peerCommsState = PeerCommsState::DISABLED;
 
     //Storage for MAC address
-    uint8_t macAddress_[6];
+    uint8_t macAddress[6];
 
-    //Storage for retry handling
-    uint8_t m_maxRetries;
-    uint8_t m_curRetries;
+    static constexpr uint8_t MAX_SEND_RETRIES = 5;
+    // The frame the radio currently owns; a null ptr means it is idle. Held out of
+    // sendQueue so the queue only ever contains unclaimed frames. Main loop only —
+    // claim, transmit, retry and release — which is why it needs no lock, and the
+    // rule extends to anything that touches it. Add a lock before calling those
+    // off the main loop.
+    DataSendBuffer inFlight{};
+    uint8_t inFlightRetries = 0;
 
-    //Packet send queue
-    std::queue<DataSendBuffer> m_sendQueue;
+    // The send path's only lock-free cross-task state: what the radio said about
+    // the frame it last finished. Nothing is paired with it — the callback gets a destination
+    // and the frame's bytes but no reference to what was queued, so a verdict
+    // rejected on a mismatch would strand the slot with no way to release it.
+    std::atomic<Completion> pendingCompletion{Completion::NONE};
 
-    // Guarded by sendMutex: the main loop and the WiFi task both reach SendFrontPkt,
-    // and without the claim both can transmit the same entry.
-    bool transmissionClaimed = false;
+    // Frames nobody has claimed yet. sendData is the one entry point a caller off
+    // the main loop could reach, so the queue takes a lock even though every
+    // caller today is on it.
+    std::queue<DataSendBuffer> sendQueue;
 
-    //Storage for rssi, which is captured by wifi promiscuous callback
-    std::unordered_map<uint64_t, int> m_rssiTracker;
+    // Storage for rssi, filled from each ESP-NOW receive callback (rx_ctrl).
+    // Written on the WiFi task and read from the main loop, so it shares
+    // recvMutex with the receive queue that the same callback feeds. Uncapped: an
+    // entry costs ~40 bytes of internal DRAM — allocations this small do not reach
+    // PSRAM — and a cap would have to evict a live
+    // peer at the device count a real event reaches, leaving it reading
+    // RSSI_UNKNOWN — which the proximity tiers treat as the weakest signal.
+    std::unordered_map<uint64_t, int> rssiTracker;
 };

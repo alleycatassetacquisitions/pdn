@@ -1,10 +1,13 @@
 #include "game/match-manager.hpp"
 #include <ArduinoJson.h>
 #include "device/drivers/logger.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
+#include "wireless/match-packet.hpp"
+#include "game/posse-manager.hpp"
 #include "game/shootout-manager.hpp"
 #include "id-generator.hpp"
 #include <optional>
+#include <algorithm>
+#include <cstring>
 
 static constexpr const char* PREF_COUNT_KEY = "count";
 static constexpr const char* PREF_MATCH_KEY  = "match_";
@@ -12,25 +15,64 @@ static constexpr uint8_t     MAX_MATCHES      = 255;
 
 static const char* const MATCH_MANAGER_TAG = "MATCH_MANAGER";
 
-MatchManager::MatchManager() 
+MatchManager::MatchManager(WirelessManager* wirelessManager)
     : player(nullptr)
     , storage(nullptr)
-    , quickdrawWirelessManager(nullptr) {
+    , resender(wirelessManager)
+    , matchChannel(wirelessManager, &resender, PktType::kMatchCommand, nullptr) {
+    matchChannel.onReceive([this](const uint8_t* fromMac, const MatchPacket& p) {
+        MatchCommand command(fromMac, p.command, p.matchId, p.playerId, p.playerDrawTime,
+                             p.isHunter);
+        command.boostMs = p.boostMs;
+        listenForMatchEvents(command);
+    });
+    // Ready only on SEND_SUCCESS for the ack: the hunter's radio has then taken it.
+    matchChannel.setOnDelivered([this](uint8_t seqId, const uint8_t*) {
+        if (seqId != activeMatchState.pendingAckSeqId) {
+            return;
+        }
+        activeMatchState.pendingAckSeqId = 0;
+        activeMatchState.matchIsReady = true;
+    });
+    // No delivery report within the retransmit span: drop the match rather than
+    // count down against a hunter that may never have heard the ack.
+    resender.setAbandonCallback(
+    [this](PktType, uint8_t seqId, const uint8_t*, const uint8_t*, size_t) {
+        if (seqId != activeMatchState.pendingAckSeqId) {
+            return;
+        }
+        clearCurrentMatch();
+    });
 }
 
-MatchManager::~MatchManager() { 
-    quickdrawWirelessManager = nullptr;
+void MatchManager::sync() { resender.sync(); }
+
+uint8_t MatchManager::sendCommand(const uint8_t* mac, int command, const char* matchId,
+                                  long drawTime, unsigned long boostMs, bool isHunter) {
+    MatchPacket packet{};
+    packet.command = command;
+    packet.playerDrawTime = drawTime;
+    packet.boostMs = static_cast<uint32_t>(boostMs);
+    packet.isHunter = isHunter;
+    IdGenerator::copyId(packet.matchId, matchId);
+    IdGenerator::copyId(packet.playerId, player->getUserID().c_str());
+
+    LOG_I(MATCH_MANAGER_TAG, "Sending command %i to %s", command, MacToString(mac));
+    return matchChannel.sendReliable(mac, packet);
+}
+
+MatchManager::~MatchManager() {
     if (storage) {
         storage->end();
     }
 }
 
 void MatchManager::setBoostProvider(std::function<unsigned long()> provider) {
-    boostProvider_ = provider;
+    boostProvider = std::move(provider);
 }
 
 void MatchManager::setRemoteDeviceCoordinator(RemoteDeviceCoordinator* rdc) {
-    rdc_ = rdc;
+    remoteDeviceCoordinator = rdc;
 }
 
 void MatchManager::setShootoutManager(ShootoutManager* shootoutManager) {
@@ -41,191 +83,213 @@ ShootoutManager* MatchManager::getShootoutManager() const {
     return shootoutManager_;
 }
 
-void MatchManager::clearCurrentMatch() {
-    if (activeDuelState.match) {
-        LOG_I(MATCH_MANAGER_TAG, "Clearing current match");
-        activeDuelState.match.reset();
-        activeDuelState.hasReceivedDrawResult = false;
-        activeDuelState.hasPressedButton = false;
-        activeDuelState.duelLocalStartTime = 0;
-        activeDuelState.gracePeriodExpiredNoResult = false;
-        activeDuelState.opponentNeverPressed = false;
-        activeDuelState.buttonMasherCount = 0;
-        activeDuelState.matchIsReady = false;
-    }
+bool MatchManager::currentMatchIsShootout() const {
+    return activeMatchState.match.has_value() &&
+           strncmp(activeMatchState.match->getMatchId(), kShootoutMatchIdPrefix,
+                   sizeof(kShootoutMatchIdPrefix) - 1) == 0;
 }
 
-void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac) {
-    activeDuelState.match.emplace(matchId, player->getUserID().c_str(), player->isHunter());
-    memcpy(activeDuelState.opponentMac.data(), opponentMac, 6);
+void MatchManager::clearShootoutMatch() {
+    if (!currentMatchIsShootout()) return;
+    clearCurrentMatch();
+}
+
+void MatchManager::clearCurrentMatch() {
+    if (!activeMatchState.match) return;
+    LOG_I(MATCH_MANAGER_TAG, "Clearing current match");
+    // Keep matchChannel retrying only when a local DRAW_RESULT or NEVER_PRESSED was sent.
+    if (!activeMatchState.hasPressedButton && !activeMatchState.gracePeriodExpiredNoResult) {
+        matchChannel.cancel(activeMatchState.opponentMac.data());
+    }
+    activeMatchState = ActiveMatchState{};
+}
+
+void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter) {
+    activeMatchState.localIsHunter = localIsHunter;
+    activeMatchState.match.emplace(matchId, player->getUserID().c_str(), localIsHunter);
+    memcpy(activeMatchState.opponentMac.data(), opponentMac, 6);
 }
 
 void MatchManager::initializeMatch(uint8_t* opponentMac) {
-    if (activeDuelState.match.has_value()) {
+    if (activeMatchState.match.has_value()) {
         return;
     }
 
     auto* clock = SimpleTimer::getPlatformClock();
     LOG_D(MATCH_MANAGER_TAG, "TIMING initializeMatch T=%lu", clock ? clock->milliseconds() : 0UL);
 
-    primeMatch(IdGenerator::getInstance().generateId(), opponentMac);
-    sendMatchId();
+    primeMatch(IdGenerator::getInstance().generateId(), opponentMac, player->isHunter());
+    sendCommand(activeMatchState.opponentMac.data(), MatchCmd::SEND_MATCH_ID,
+                activeMatchState.match->getMatchId(), 0, 0, activeMatchState.localIsHunter);
 }
 
-void MatchManager::sendMatchId() {
-    QuickdrawCommand command(activeDuelState.opponentMac.data(), QDCommand::SEND_MATCH_ID, activeDuelState.match->getMatchId(), player->getUserID().c_str(), 0, player->isHunter());
-    quickdrawWirelessManager->broadcastPacket(activeDuelState.opponentMac.data(), command);
-}
-
-void MatchManager::initializeShootoutMatch(const char* matchId, uint8_t* opponentMac) {
-    if (activeDuelState.match.has_value()) return;
+void MatchManager::initializeShootoutMatch(const char* matchId, uint8_t* opponentMac,
+                                           bool localIsHunter) {
+    // A repeat MATCH_START names a match that may already be mounted; the live one
+    // wins, since re-priming would reset a draw already in progress.
+    if (activeMatchState.match.has_value()) return;
 
     auto* clock = SimpleTimer::getPlatformClock();
     LOG_D(MATCH_MANAGER_TAG, "TIMING initializeShootoutMatch T=%lu",
           clock ? clock->milliseconds() : 0UL);
 
-    primeMatch(matchId, opponentMac);
-    activeDuelState.matchIsReady = true;
+    primeMatch(matchId, opponentMac, localIsHunter);
+    activeMatchState.matchIsReady = true;
 }
 
-void MatchManager::receiveMatch(const char* matchId, const char* opponentId, bool opponentIsHunter, uint8_t* opponentMac) {
-    // Only allow one active match at a time
-    if (activeDuelState.match.has_value()) {
+void MatchManager::receiveMatch(const char* matchId, const char* opponentId, bool opponentIsHunter,
+                                uint8_t* opponentMac) {
+    if (activeMatchState.match.has_value()) {
         return;
     }
 
-    // Build the match from our own perspective, then record the opponent's ID.
-    activeDuelState.match.emplace(matchId, player->getUserID().c_str(), player->isHunter());
+    primeMatch(matchId, opponentMac, player->isHunter());
     if (opponentIsHunter) {
-        activeDuelState.match->setHunterId(opponentId);
+        activeMatchState.match->setHunterId(opponentId);
     } else {
-        activeDuelState.match->setBountyId(opponentId);
+        activeMatchState.match->setBountyId(opponentId);
     }
-    memcpy(activeDuelState.opponentMac.data(), opponentMac, 6);
 
     auto* clock = SimpleTimer::getPlatformClock();
-    LOG_D(MATCH_MANAGER_TAG, "TIMING receiveMatch-ready T=%lu", clock ? clock->milliseconds() : 0UL);
+    LOG_D(MATCH_MANAGER_TAG, "TIMING receiveMatch-ackSent T=%lu",
+          clock ? clock->milliseconds() : 0UL);
 
-    activeDuelState.matchIsReady = true;
-
-    sendMatchAck();
+    activeMatchState.pendingAckSeqId =
+    sendCommand(activeMatchState.opponentMac.data(), MatchCmd::MATCH_ID_ACK,
+                activeMatchState.match->getMatchId(), 0, 0, activeMatchState.localIsHunter);
 }
 
-
-void MatchManager::setDuelLocalStartTime(unsigned long local_start_time_ms) {
-    activeDuelState.duelLocalStartTime = local_start_time_ms;
+void MatchManager::setMatchLocalStartTime(unsigned long localStartTimeMs) {
+    activeMatchState.matchLocalStartTime = localStartTimeMs;
 }
 
-unsigned long MatchManager::getDuelLocalStartTime() {
-    return activeDuelState.duelLocalStartTime;
+unsigned long MatchManager::getMatchLocalStartTime() const {
+    return activeMatchState.matchLocalStartTime;
 }
 
-// //Pretty sure this needs to be refactored. will come back to it.
 bool MatchManager::matchResultsAreIn() {
-    if (!activeDuelState.match) {
+    if (!activeMatchState.match) {
         return false;
     }
 
-    // Final clause is the deadlock escape for both-timed-out duels where the
+    // Final clause is the deadlock escape for both-timed-out matches where the
     // opponent's NEVER_PRESSED packet drops. Gated on !hasPressedButton so a
     // button-press in the same tick as grace expiry still takes the press
     // path (clauses 1/2) — otherwise didWin() would spuriously return false.
-    return (activeDuelState.hasReceivedDrawResult && activeDuelState.hasPressedButton)
-    || (activeDuelState.opponentNeverPressed && activeDuelState.hasPressedButton)
-    || (activeDuelState.gracePeriodExpiredNoResult && !activeDuelState.hasPressedButton);
+    return (activeMatchState.hasReceivedDrawResult && activeMatchState.hasPressedButton) ||
+           (activeMatchState.opponentNeverPressed && activeMatchState.hasPressedButton) ||
+           (activeMatchState.gracePeriodExpiredNoResult && !activeMatchState.hasPressedButton);
 }
 
-void MatchManager::setNeverPressed() {
-    activeDuelState.gracePeriodExpiredNoResult = true;
+void MatchManager::setNeverPressed() { activeMatchState.gracePeriodExpiredNoResult = true; }
+
+std::array<int32_t, 2> MatchManager::shootoutTimes() const {
+    int32_t local = getHasPressedButton() ? getEffectiveDrawTime(isLocalHunter()) : INT32_MAX;
+    int32_t opponent = INT32_MIN;
+    if (getHasReceivedDrawResult())
+        opponent =
+        activeMatchState.opponentNeverPressed ? INT32_MAX : getEffectiveDrawTime(!isLocalHunter());
+    return {local, opponent};
 }
 
 bool MatchManager::didWin() {
-    if (!activeDuelState.match) {
+    if (!activeMatchState.match) {
         return false;
     }
-
-    if (activeDuelState.opponentNeverPressed) {
-        return true;
-    }
-    if (activeDuelState.gracePeriodExpiredNoResult) {
+    // An exact tie is a loss on both screens; the record still needs one winner.
+    if (activeMatchState.hasReceivedDrawResult && !activeMatchState.opponentNeverPressed &&
+        getEffectiveDrawTime(true) == getEffectiveDrawTime(false)) {
         return false;
     }
+    return isHunterWinner() == activeMatchState.localIsHunter;
+}
 
-    return player->isHunter() ?
-    activeDuelState.match->getHunterDrawTime() < activeDuelState.match->getBountyDrawTime() :
-    activeDuelState.match->getBountyDrawTime() < activeDuelState.match->getHunterDrawTime();
+bool MatchManager::isHunterWinner() const {
+    const bool localIsHunter = activeMatchState.localIsHunter;
+    if (activeMatchState.opponentNeverPressed) {
+        return localIsHunter;
+    }
+    // A boosted time below zero must not beat a result that never arrived.
+    if (activeMatchState.gracePeriodExpiredNoResult || !activeMatchState.hasReceivedDrawResult) {
+        return !localIsHunter;
+    }
+    // The record gives an exact tie to the Bounty.
+    return getEffectiveDrawTime(true) < getEffectiveDrawTime(false);
 }
 
 bool MatchManager::finalizeMatch() {
-    if (!activeDuelState.match) {
+    if (!activeMatchState.match) {
         LOG_E(MATCH_MANAGER_TAG, "Cannot finalize match - no active match or ID mismatch\n");
         return false;
     }
 
-    // Snapshot times for the result screen (before clearCurrentMatch wipes the match).
-    lastMatchDisplay_.myTimeMs = player->isHunter()
-        ? activeDuelState.match->getHunterDrawTime()
-        : activeDuelState.match->getBountyDrawTime();
-    lastMatchDisplay_.opponentTimeMs = player->isHunter()
-        ? activeDuelState.match->getBountyDrawTime()
-        : activeDuelState.match->getHunterDrawTime();
-    lastMatchDisplay_.hasData = true;
+    const long hunterTime = getEffectiveDrawTime(true);
+    const long bountyTime = getEffectiveDrawTime(false);
+    // The record keeps raw times, so it is told the winner.
+    activeMatchState.match->setWinnerIsHunter(isHunterWinner());
 
-    std::string match_id = activeDuelState.match->getMatchId();
+    // The whole result-screen snapshot is taken here, before clearCurrentMatch wipes the match.
+    lastMatchDisplay.myTimeMs = activeMatchState.localIsHunter ? hunterTime : bountyTime;
+    lastMatchDisplay.opponentTimeMs = activeMatchState.localIsHunter ? bountyTime : hunterTime;
+    lastMatchDisplay.boostMs = activeMatchState.boostMs;
+    lastMatchDisplay.penaltyMs = activeMatchState.penaltyMs;
+    lastMatchDisplay.hasData = true;
+
+    std::string matchId = activeMatchState.match->getMatchId();
 
     // Shootout matches are local-ephemeral: no save, no upload.
-    if (match_id.rfind(kShootoutMatchIdPrefix, 0) == 0) {
+    if (currentMatchIsShootout()) {
         clearCurrentMatch();
         return true;
     }
 
-    // Save to storage
-    if (appendMatchToStorage(&*activeDuelState.match)) {
-        // Update stored count
+    if (appendMatchToStorage(&*activeMatchState.match)) {
         updateStoredMatchCount(getStoredMatchCount() + 1);
         clearCurrentMatch();
-        LOG_I(MATCH_MANAGER_TAG, "Successfully finalized match %s\n", match_id.c_str());
+        LOG_I(MATCH_MANAGER_TAG, "Successfully finalized match %s\n", matchId.c_str());
         return true;
     }
 
-    LOG_E("PDN", "Failed to finalize match %s\n", match_id.c_str());
+    LOG_E("PDN", "Failed to finalize match %s\n", matchId.c_str());
     return false;
 }
 
-bool MatchManager::getHasReceivedDrawResult() {
-    return activeDuelState.hasReceivedDrawResult;
+bool MatchManager::getHasReceivedDrawResult() const {
+    return activeMatchState.hasReceivedDrawResult;
 }
 
-bool MatchManager::getHasPressedButton() {
-    return activeDuelState.hasPressedButton;
-}
+bool MatchManager::getHasPressedButton() const { return activeMatchState.hasPressedButton; }
 
-void MatchManager::setReceivedDrawResult() {
-    activeDuelState.hasReceivedDrawResult = true;
-}
+void MatchManager::setReceivedDrawResult() { activeMatchState.hasReceivedDrawResult = true; }
 
-parameterizedCallbackFunction MatchManager::getDuelButtonPush() {
-    return duelButtonPush;
-}
+parameterizedCallbackFunction MatchManager::getMatchButtonPush() { return matchButtonPush; }
 
-void MatchManager::setReceivedButtonPush() {
-    activeDuelState.hasPressedButton = true;
-}
+void MatchManager::setReceivedButtonPush() { activeMatchState.hasPressedButton = true; }
 
 bool MatchManager::setHunterDrawTime(unsigned long hunter_time_ms) {
-    if (!activeDuelState.match) {
+    if (!activeMatchState.match) {
         return false;
     }
-    activeDuelState.match->setHunterDrawTime(hunter_time_ms);
+    activeMatchState.match->setHunterDrawTime(hunter_time_ms);
     return true;
 }
 
 bool MatchManager::setBountyDrawTime(unsigned long bounty_time_ms) {
-    if (!activeDuelState.match) {
+    if (!activeMatchState.match) {
         return false;
     }
-    activeDuelState.match->setBountyDrawTime(bounty_time_ms);
+    activeMatchState.match->setBountyDrawTime(bounty_time_ms);
     return true;
+}
+
+long MatchManager::getEffectiveDrawTime(bool hunterSlot) const {
+    const Match& match = *activeMatchState.match;
+    const unsigned long rawTimeMs =
+    hunterSlot ? match.getHunterDrawTime() : match.getBountyDrawTime();
+    const unsigned long boostMs = hunterSlot == activeMatchState.localIsHunter
+                                  ? activeMatchState.boostMs
+                                  : activeMatchState.opponentBoostMs;
+    return static_cast<long>(rawTimeMs) - static_cast<long>(boostMs);
 }
 
 std::string MatchManager::toJson() {
@@ -289,8 +353,8 @@ bool MatchManager::appendMatchToStorage(const Match* match) {
     if (storage->writeUChar(MATCHES_PREFS_NAMESPACE, "test_key", 123) != 1) {
         LOG_E(MATCH_MANAGER_TAG, "NVS Preference test write failed! Potential hardware or NVS issue");
     } else {
-        uint8_t test_val = storage->readUChar(MATCHES_PREFS_NAMESPACE, "test_key", 0);
-        LOG_W(MATCH_MANAGER_TAG, "NVS test write/read successful: wrote 123, read %d", test_val);
+        uint8_t testValue = storage->readUChar(MATCHES_PREFS_NAMESPACE, "test_key", 0);
+        LOG_W(MATCH_MANAGER_TAG, "NVS test write/read successful: wrote 123, read %d", testValue);
     }
 
     // Save match JSON to preferences
@@ -338,12 +402,13 @@ parameterizedCallbackFunction MatchManager::getButtonMasher() {
     return buttonMasher;
 }
 
-void MatchManager::initialize(Player* player, StorageInterface* storage, QuickdrawWirelessManager* quickdrawWirelessManager) {
+void MatchManager::clearButtonMasherCount() { activeMatchState.buttonMasherCount = 0; }
+
+void MatchManager::initialize(Player* player, StorageInterface* storage) {
     this->player = player;
     this->storage = storage;
-    this->quickdrawWirelessManager = quickdrawWirelessManager;
 
-    duelButtonPush = [](void *ctx) {
+    matchButtonPush = [](void* ctx) {
         if (!ctx) {
             LOG_E(MATCH_MANAGER_TAG, "Button press handler received null context");
             return;
@@ -357,9 +422,8 @@ void MatchManager::initialize(Player* player, StorageInterface* storage, Quickdr
         unsigned long now = clock->milliseconds();
 
         MatchManager* matchManager = static_cast<MatchManager*>(ctx);
-        ActiveDuelState* activeDuelState = &matchManager->activeDuelState;
-        Player *player = matchManager->player;
-        QuickdrawWirelessManager* quickdrawWirelessManager = matchManager->quickdrawWirelessManager;
+        ActiveMatchState* activeMatchState = &matchManager->activeMatchState;
+        Player* player = matchManager->player;
 
         if(matchManager->getHasPressedButton()) {
             LOG_I(MATCH_MANAGER_TAG, "Button already pressed - skipping");
@@ -371,121 +435,126 @@ void MatchManager::initialize(Player* player, StorageInterface* storage, Quickdr
             return;
         }
 
-        unsigned long reactionTimeMs = now - matchManager->getDuelLocalStartTime();
+        unsigned long reactionTimeMs = now - matchManager->getMatchLocalStartTime();
 
-        if(activeDuelState->buttonMasherCount > 0) {
-            reactionTimeMs = reactionTimeMs + activeDuelState->calculateButtonMasherPenalty();
-        }
+        const unsigned long penaltyMs = activeMatchState->calculateButtonMasherPenalty();
+        reactionTimeMs += penaltyMs;
 
-        unsigned long boost = matchManager->boostProvider_ ? matchManager->boostProvider_() : 0;
-        unsigned long boostedTimeMs = (boost >= reactionTimeMs) ? 0 : (reactionTimeMs - boost);
+        // Same bound the opponent applies to the frame's boost.
+        const unsigned long boost =
+        std::min(matchManager->boostProvider ? matchManager->boostProvider() : 0UL,
+                 PosseManager::getMaxBoostMs());
 
         // Snapshot boost at press time so the result screen can display it
         // even if supporters unplug before the match finalizes.
-        matchManager->lastMatchDisplay_.boostMs = boost;
+        activeMatchState->boostMs = boost;
+        activeMatchState->penaltyMs = penaltyMs;
 
         LOG_I(MATCH_MANAGER_TAG, "Button pressed! Reaction time: %lu ms (boost %lu) for %s",
-                boostedTimeMs, boost, player->isHunter() ? "Hunter" : "Bounty");
+              reactionTimeMs, boost, activeMatchState->localIsHunter ? "Hunter" : "Bounty");
 
-        player->isHunter() ?
-        matchManager->setHunterDrawTime(boostedTimeMs)
-        : matchManager->setBountyDrawTime(boostedTimeMs);
+        activeMatchState->localIsHunter ? matchManager->setHunterDrawTime(reactionTimeMs)
+                                        : matchManager->setBountyDrawTime(reactionTimeMs);
 
         // Player stats record the raw (unboosted) reaction time — boost is a
-        // duel-time advantage, not an achievement the player actually made.
+        // match-time advantage, not an achievement the player actually made.
         player->addReactionTime(reactionTimeMs);
 
         LOG_I(MATCH_MANAGER_TAG, "Stored reaction time in MatchManager");
 
         LOG_I(MATCH_MANAGER_TAG, "Broadcasting DRAW_RESULT to opponent MAC: %s",
-                MacToString(activeDuelState->opponentMac.data()));
+              MacToString(activeMatchState->opponentMac.data()));
 
-        // Send the BOOSTED time in DRAW_RESULT so both sides agree on who won.
-        QuickdrawCommand command(activeDuelState->opponentMac.data(), QDCommand::DRAW_RESULT, matchManager->getCurrentMatch()->getMatchId(), player->getUserID().c_str(), boostedTimeMs, player->isHunter());
-
-        quickdrawWirelessManager->broadcastPacket(activeDuelState->opponentMac.data(), command);
+        // Raw time for the opponent's record, boost for its comparison.
+        matchManager->sendCommand(activeMatchState->opponentMac.data(), MatchCmd::DRAW_RESULT,
+                                  matchManager->getCurrentMatch()->getMatchId(), reactionTimeMs,
+                                  boost, activeMatchState->localIsHunter);
 
         matchManager->setReceivedButtonPush();
-        
-        LOG_I(MATCH_MANAGER_TAG, "Reaction time: %lu ms", reactionTimeMs);
     };
 
     buttonMasher = [](void *ctx) {
         MatchManager* matchManager = static_cast<MatchManager*>(ctx);
-        matchManager->activeDuelState.buttonMasherCount++;
-        LOG_I(MATCH_MANAGER_TAG, "Button masher count: %d", matchManager->activeDuelState.buttonMasherCount);
+        matchManager->activeMatchState.buttonMasherCount++;
+        LOG_I(MATCH_MANAGER_TAG, "Button masher count: %d",
+              matchManager->activeMatchState.buttonMasherCount);
     };
 }
 
-void MatchManager::sendMatchAck() {
-    QuickdrawCommand command(activeDuelState.opponentMac.data(), QDCommand::MATCH_ID_ACK, activeDuelState.match->getMatchId(), player->getUserID().c_str(), 0, player->isHunter());
-    quickdrawWirelessManager->broadcastPacket(activeDuelState.opponentMac.data(), command);
-}
-
-// Send the mismatch notification using the INCOMING command's identifiers.
-// This path fires BEFORE activeDuelState.match is populated (receiveMatch has
-// not run), so we cannot read matchId/opponentMac from activeDuelState — the
-// optional is empty and opponentMac is zero/stale. Echo the sender's data
-// instead so the rejection actually reaches them.
-void MatchManager::sendMatchRoleMismatch(const QuickdrawCommand& incoming) {
-    QuickdrawCommand reply(incoming.wifiMacAddr, QDCommand::MATCH_ROLE_MISMATCH, incoming.matchId, player->getUserID().c_str(), 0, player->isHunter());
-    quickdrawWirelessManager->broadcastPacket(incoming.wifiMacAddr, reply);
-}
-
-bool MatchManager::isFromActiveMatchOpponent(const QuickdrawCommand& command) const {
-    if (!activeDuelState.match.has_value()) return false;
-    if (memcmp(command.wifiMacAddr, activeDuelState.opponentMac.data(), 6) != 0) return false;
-    if (strcmp(command.matchId, activeDuelState.match->getMatchId()) != 0) return false;
+bool MatchManager::isFromActiveMatchOpponent(const MatchCommand& command) const {
+    if (!activeMatchState.match.has_value()) return false;
+    if (memcmp(command.wifiMacAddr, activeMatchState.opponentMac.data(), 6) != 0) return false;
+    if (strcmp(command.matchId, activeMatchState.match->getMatchId()) != 0) return false;
     return true;
 }
 
-void MatchManager::listenForMatchEvents(const QuickdrawCommand& command) {
+void MatchManager::listenForMatchEvents(const MatchCommand& command) {
     LOG_I(MATCH_MANAGER_TAG, "Received command: %d", command.command);
 
-    if(command.command == QDCommand::SEND_MATCH_ID) {
-        // Gate on RDC peering — no active match exists yet, so the sender
-        // must be authenticated via the cable-established direct peer.
-        LOG_I(MATCH_MANAGER_TAG, "Received SEND_MATCH_ID command from opponent");
-        if (!rdc_ || !rdc_->isDirectPeer(command.wifiMacAddr)) {
-            LOG_W(MATCH_MANAGER_TAG, "Rejecting SEND_MATCH_ID: sender not an RDC direct peer");
+    if (command.command == MatchCmd::SEND_MATCH_ID) {
+        if (!player || !remoteDeviceCoordinator || !command.wifiMacAddr) return;
+        const auto jack =
+        player->isHunter() ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
+        // A Connecting jack can still time out before the countdown finishes.
+        if (remoteDeviceCoordinator->getJackStatus(jack) != JackStatus::CONNECTED ||
+            remoteDeviceCoordinator->getPeerDeviceType(jack) != DeviceType::PDN)
             return;
-        }
+        const uint8_t* peer = remoteDeviceCoordinator->getPeerMac(jack);
+        if (!peer || memcmp(peer, command.wifiMacAddr, 6) != 0) return;
         bool shootoutActive = shootoutManager_ && shootoutManager_->active();
         if(!shootoutActive && player->isHunter() == command.isHunter) {
-            // Same role on both sides — not a valid hunter/bounty pairing.
-            // Shootout brackets intentionally allow same-role duels.
-            sendMatchRoleMismatch(command);
+            // Echo the sender's matchId/MAC: activeMatchState.match is still empty.
+            sendCommand(command.wifiMacAddr, MatchCmd::MATCH_ROLE_MISMATCH, command.matchId, 0, 0,
+                        player->isHunter());
             return;
         } else {
             receiveMatch(command.matchId, command.playerId, command.isHunter, const_cast<uint8_t*>(command.wifiMacAddr));
         }
-    } else if(command.command == QDCommand::MATCH_ID_ACK) {
+    } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
-        if(player->isHunter()) { activeDuelState.match->setBountyId(command.playerId); }
-        else { activeDuelState.match->setHunterId(command.playerId); }
+        if (activeMatchState.matchIsReady || activeMatchState.pendingAckSeqId != 0) return;
+        matchChannel.cancel(activeMatchState.opponentMac.data());
+        if (activeMatchState.localIsHunter) {
+            activeMatchState.match->setBountyId(command.playerId);
+        } else {
+            activeMatchState.match->setHunterId(command.playerId);
+        }
         auto* clock = SimpleTimer::getPlatformClock();
         LOG_D(MATCH_MANAGER_TAG, "TIMING matchAck-ready T=%lu", clock ? clock->milliseconds() : 0UL);
-        activeDuelState.matchIsReady = true;
-    } else if(command.command == QDCommand::MATCH_ROLE_MISMATCH) {
+        activeMatchState.matchIsReady = true;
+    } else if (command.command == MatchCmd::MATCH_ROLE_MISMATCH) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ROLE_MISMATCH command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
+        if (activeMatchState.matchIsReady || activeMatchState.pendingAckSeqId != 0) return;
         clearCurrentMatch();
         return;
-    } else if(command.command == QDCommand::DRAW_RESULT || command.command == QDCommand::NEVER_PRESSED) {
+    } else if (command.command == MatchCmd::DRAW_RESULT ||
+               command.command == MatchCmd::NEVER_PRESSED) {
         LOG_I(MATCH_MANAGER_TAG, "Received DRAW_RESULT command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
+        // A frame naming this device's own slot would overwrite the local time.
+        if (command.isHunter == activeMatchState.localIsHunter) {
+            LOG_W(MATCH_MANAGER_TAG, "Rejecting draw result: names the local draw slot");
+            return;
+        }
+        // A negative raw time would beat every honest draw.
+        if (command.playerDrawTime < 0) {
+            LOG_W(MATCH_MANAGER_TAG, "Rejecting draw result: negative draw time");
+            return;
+        }
 
-        long opponentTime = command.playerDrawTime;
+        const long opponentTime = command.playerDrawTime;
+        // No frame earns more than a full posse can give.
+        activeMatchState.opponentBoostMs = std::min(command.boostMs, PosseManager::getMaxBoostMs());
 
-        LOG_I(MATCH_MANAGER_TAG, "Opponent reaction time: %ld ms", opponentTime);
+        LOG_I(MATCH_MANAGER_TAG, "Opponent reaction time: %ld ms (boost %lu)", opponentTime,
+              activeMatchState.opponentBoostMs);
 
-        command.isHunter ?
-        setHunterDrawTime(opponentTime)
-        : setBountyDrawTime(opponentTime);
+        command.isHunter ? setHunterDrawTime(opponentTime) : setBountyDrawTime(opponentTime);
 
-        if (command.command == QDCommand::NEVER_PRESSED) {
-            activeDuelState.opponentNeverPressed = true;
+        if (command.command == MatchCmd::NEVER_PRESSED) {
+            activeMatchState.opponentNeverPressed = true;
         }
 
         setReceivedDrawResult();
@@ -495,21 +564,19 @@ void MatchManager::listenForMatchEvents(const QuickdrawCommand& command) {
 }
 
 void MatchManager::sendNeverPressed(unsigned long pityTime) {
-    if (!activeDuelState.match.has_value()) {
+    if (!activeMatchState.match.has_value()) {
         LOG_E(MATCH_MANAGER_TAG, "Cannot send NEVER_PRESSED - no active match");
         return;
     }
 
-    player->isHunter() ? setHunterDrawTime(pityTime) : setBountyDrawTime(pityTime);
+    activeMatchState.localIsHunter ? setHunterDrawTime(pityTime) : setBountyDrawTime(pityTime);
     setNeverPressed();
-    // Mirror what gets uploaded: every duel contributes a draw time to the server,
+    // Mirror what gets uploaded: every match contributes a draw time to the server,
     // so on-device "average reaction" should include pity times too.
     player->addReactionTime(pityTime);
 
-    QuickdrawCommand command(activeDuelState.opponentMac.data(), QDCommand::NEVER_PRESSED, activeDuelState.match->getMatchId(), player->getUserID().c_str(), pityTime, player->isHunter());
-    quickdrawWirelessManager->broadcastPacket(activeDuelState.opponentMac.data(), command);
+    sendCommand(activeMatchState.opponentMac.data(), MatchCmd::NEVER_PRESSED,
+                activeMatchState.match->getMatchId(), pityTime, 0, activeMatchState.localIsHunter);
 }
 
-bool MatchManager::isMatchReady() {
-    return activeDuelState.matchIsReady;
-}
+bool MatchManager::isMatchReady() const { return activeMatchState.matchIsReady; }

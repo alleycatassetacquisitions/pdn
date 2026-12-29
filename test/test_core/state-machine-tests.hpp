@@ -257,13 +257,11 @@ public:
         stateMap.push_back(terminalState);
     }
 
-    bool getTransitionReadyFlag() {
-        return stateChangeReady;
-    }
+    /** Reports whether the machine has selected a transition. */
+    bool getTransitionReadyFlag() { return pendingTransition != nullptr; }
 
-    State* getNewState() {
-        return newState;
-    }
+    /** Returns the pending transition's target, or nullptr if no transition is selected. */
+    State* getNewState() { return pendingTransition ? pendingTransition->getNextState() : nullptr; }
 };
 
 class StateMachineTestSuite : public testing::Test {

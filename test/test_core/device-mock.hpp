@@ -14,8 +14,8 @@
 #include "device/drivers/peer-comms-interface.hpp"
 #include "device/drivers/storage-interface.hpp"
 #include "device/light-manager.hpp"
-#include "wireless/quickdraw-wireless-manager.hpp"
-#include "game/chain-duel-manager.hpp"
+#include "wireless/match-packet.hpp"
+#include "game/posse-manager.hpp"
 #include <queue>
 #include <vector>
 
@@ -80,8 +80,12 @@ class FakeHWSerialWrapper : public HWSerialWrapper {
         stringCallback = callback;
     }
 
+    /** Routes RX bytes to the byte callback; see HWSerialWrapper. */
+    void setByteCallback(const SerialByteCallback& callback) override { byteCallback = callback; }
+
     deque<char> msgQueue;
     SerialStringCallback stringCallback;
+    SerialByteCallback byteCallback;
 };
 
 class FakeDevice : public Device {
@@ -108,11 +112,53 @@ public:
 
 class MockButton : public Button {
 public:
+    /** Wires default slot storage so tests can fire callbacks by ButtonInteraction. */
+    MockButton() {
+        ON_CALL(*this, setButtonPress(testing::An<callbackFunction>(), testing::_))
+        .WillByDefault(testing::Invoke([this](callbackFunction cb, ButtonInteraction type) {
+            Slot& slot = slots[static_cast<size_t>(type)];
+            slot.plain = cb;
+            slot.parameterized = nullptr;
+            slot.parameter = nullptr;
+        }));
+        ON_CALL(
+        *this, setButtonPress(testing::An<parameterizedCallbackFunction>(), testing::_, testing::_))
+        .WillByDefault(testing::Invoke(
+        [this](parameterizedCallbackFunction cb, void* param, ButtonInteraction type) {
+            Slot& slot = slots[static_cast<size_t>(type)];
+            slot.plain = nullptr;
+            slot.parameterized = cb;
+            slot.parameter = param;
+        }));
+        ON_CALL(*this, removeButtonCallbacks()).WillByDefault(testing::Invoke([this]() {
+            slots.fill(Slot{});
+        }));
+    }
+
     MOCK_METHOD(void, setButtonPress, (callbackFunction, ButtonInteraction), (override));
     MOCK_METHOD(void, setButtonPress, (parameterizedCallbackFunction, void*, ButtonInteraction), (override));
     MOCK_METHOD(void, removeButtonCallbacks, (), (override));
     MOCK_METHOD(bool, isLongPressed, (), (override));
     MOCK_METHOD(unsigned long, longPressedMillis, (), (override));
+
+    /** Fires whatever callback is currently bound to `type`, matching the hardware driver. */
+    void trigger(ButtonInteraction type) const {
+        const Slot& slot = slots[static_cast<size_t>(type)];
+        if (slot.parameterized != nullptr) {
+            slot.parameterized(slot.parameter);
+        } else if (slot.plain != nullptr) {
+            slot.plain();
+        }
+    }
+
+private:
+    struct Slot {
+        callbackFunction plain = nullptr;
+        parameterizedCallbackFunction parameterized = nullptr;
+        void* parameter = nullptr;
+    };
+    static constexpr size_t INTERACTION_COUNT = static_cast<size_t>(ButtonInteraction::RELEASE) + 1;
+    std::array<Slot, INTERACTION_COUNT> slots{};
 };
 
 class MockHaptics : public Haptics {
@@ -145,13 +191,16 @@ public:
     MOCK_METHOD(void, clearPacketHandler, (PktType), (override));
     MOCK_METHOD(const uint8_t*, getGlobalBroadcastAddress, (), (override));
     MOCK_METHOD(uint8_t*, getMacAddress, (), (override));
-    MOCK_METHOD(void, removePeer, (uint8_t*), (override));
-    MOCK_METHOD(int, addEspNowPeer, (const uint8_t*), (override));
-    MOCK_METHOD(int, removeEspNowPeer, (const uint8_t*), (override));
-    MOCK_METHOD(void, connect, (), (override));
-    MOCK_METHOD(void, disconnect, (), (override));
+    MOCK_METHOD(void, enable, (), (override));
+    MOCK_METHOD(void, disable, (), (override));
     MOCK_METHOD(void, setPeerCommsState, (PeerCommsState), (override));
     MOCK_METHOD(PeerCommsState, getPeerCommsState, (), (override));
+    /** Mocked so tests can capture the handler and replay a radio SEND_SUCCESS;
+     *  on channels with no reply packet that result IS the delivery signal. */
+    MOCK_METHOD(void, setSendStatusHandler, (PktType, const SendStatusCallback&, void*),
+                (override));
+    /** Paired with setSendStatusHandler; dropped when an owner goes away. */
+    MOCK_METHOD(void, clearSendStatusHandler, (PktType), (override));
 };
 
 class MockStorage : public StorageInterface {
@@ -167,15 +216,25 @@ public:
 
 class FakeRemoteDeviceCoordinator : public RemoteDeviceCoordinator {
 public:
-    void setPortStatus(SerialIdentifier id, PortStatus status) {
+    /** On a ring whenever a head is set. Off one by default, as the base reports. */
+    bool isInRing() const override { return ringHeadMac != std::array<uint8_t, 6>{}; }
+    /** The head a test put this device under; nullptr off a ring. */
+    const uint8_t* getHeadMac() const override {
+        return ringHeadMac == std::array<uint8_t, 6>{} ? nullptr : ringHeadMac.data();
+    }
+    std::array<uint8_t, 6> ringHeadMac{};
+
+    /** Sets the stubbed status reported for `id`. */
+    void setJackStatus(SerialIdentifier id, JackStatus status) {
         if (id == SerialIdentifier::OUTPUT_JACK) outputStatus = status;
         else if (id == SerialIdentifier::INPUT_JACK) inputStatus = status;
     }
 
-    PortStatus getPortStatus(SerialIdentifier id) override {
+    /** Returns the stubbed status for `id`. */
+    JackStatus getJackStatus(SerialIdentifier id) override {
         if (id == SerialIdentifier::OUTPUT_JACK) return outputStatus;
         if (id == SerialIdentifier::INPUT_JACK) return inputStatus;
-        return PortStatus::DISCONNECTED;
+        return JackStatus::DISCONNECTED;
     }
 
     void setPeerDeviceType(SerialIdentifier id, DeviceType type) {
@@ -187,6 +246,32 @@ public:
         if (id == SerialIdentifier::OUTPUT_JACK) return outputDeviceType;
         if (id == SerialIdentifier::INPUT_JACK) return inputDeviceType;
         return DeviceType::UNKNOWN;
+    }
+
+    /** Seeds a PDN peer profile on `id` carrying `gameRole`. */
+    void setPeerRole(SerialIdentifier id, bool isHunter) {
+        setPeerDeviceType(id, DeviceType::PDN);
+        PlayerProfile profile{};
+        profile.gameRole = isHunter ? 1 : 0;
+        if (id == SerialIdentifier::OUTPUT_JACK)
+            outputProfile = profile;
+        else if (id == SerialIdentifier::INPUT_JACK)
+            inputProfile = profile;
+    }
+
+    /** Returns the seeded peer profile on `id`, or nullptr if unset. */
+    const uint8_t* getPeerProfile(SerialIdentifier id, size_t& length) const override {
+        const std::optional<PlayerProfile>* slot = nullptr;
+        if (id == SerialIdentifier::OUTPUT_JACK)
+            slot = &outputProfile;
+        else if (id == SerialIdentifier::INPUT_JACK)
+            slot = &inputProfile;
+        if (slot == nullptr || !slot->has_value()) {
+            length = 0;
+            return nullptr;
+        }
+        length = sizeof(PlayerProfile);
+        return reinterpret_cast<const uint8_t*>(&slot->value());
     }
 
     // Stubbable direct peer MACs — tests that exercise peer-MAC gating set
@@ -201,77 +286,130 @@ public:
         }
     }
 
+    /** Stubs `mac` as a Connected PDN on `id`, as a finished context exchange leaves it. */
+    void setConnectedPdn(SerialIdentifier id, const uint8_t* mac) {
+        setPeerMac(id, mac);
+        setJackStatus(id, JackStatus::CONNECTED);
+        setPeerDeviceType(id, DeviceType::PDN);
+    }
+
     const uint8_t* getPeerMac(SerialIdentifier id) const override {
         if (id == SerialIdentifier::OUTPUT_JACK && outputPeerSet) return outputPeerMac;
         if (id == SerialIdentifier::INPUT_JACK && inputPeerSet) return inputPeerMac;
         return nullptr;
     }
 
-    // Production RDC checks activePorts() (initialized handshake apps). The fake
-    // stubs peer MACs directly without standing up handshakes, so iterate ports here.
-    bool isDirectPeer(const uint8_t* mac) const override {
-        if (!mac) return false;
-        for (SerialIdentifier port : {SerialIdentifier::INPUT_JACK, SerialIdentifier::OUTPUT_JACK}) {
-            const uint8_t* peer = getPeerMac(port);
-            if (peer && memcmp(peer, mac, 6) == 0) return true;
-        }
-        return false;
-    }
-
 private:
-    PortStatus outputStatus = PortStatus::DISCONNECTED;
-    PortStatus inputStatus = PortStatus::DISCONNECTED;
+    JackStatus outputStatus = JackStatus::DISCONNECTED;
+    JackStatus inputStatus = JackStatus::DISCONNECTED;
     DeviceType outputDeviceType = DeviceType::UNKNOWN;
     DeviceType inputDeviceType = DeviceType::UNKNOWN;
+    std::optional<PlayerProfile> outputProfile;
+    std::optional<PlayerProfile> inputProfile;
     uint8_t outputPeerMac[6] = {};
     uint8_t inputPeerMac[6] = {};
     bool outputPeerSet = false;
     bool inputPeerSet = false;
 };
 
-// Stand-in CDM for tests that flip isLoop() without standing up the full
-// handshake stack. Used by ShootoutProposal/BracketReveal debounce tests.
-class FakeChainDuelManager : public ChainDuelManager {
+// Stand-in RDC reporting a latched ring plus a head roster without driving the
+// HELLO stack. Only the chain surface ShootoutManager reads is overridden.
+class FakeRingRemoteDeviceCoordinator : public RemoteDeviceCoordinator {
 public:
-    FakeChainDuelManager(Player* p, WirelessManager* wm, RemoteDeviceCoordinator* rdc)
-        : ChainDuelManager(p, wm, rdc) {}
-    bool isLoop() const override { return isLoop_; }
-    void setIsLoop(bool v) { isLoop_ = v; }
-private:
-    bool isLoop_ = true;
+    /** The role this stand-in reports; RING by default. */
+    ChainRole getChainRole() const override { return chainRole; }
+    /** The fixture supplies a complete roster whenever it plays the head. */
+    bool ringRosterReady() const override { return chainRole == ChainRole::RING; }
+    /** The roster this stand-in serves, as a real head's RDC would. */
+    std::vector<std::array<uint8_t, 6>> getChainMembers() const override { return chainMembers; }
+    /**
+     * Membership is broader than the RING role: a device relaying another head's
+     * closure sits on a live ring with no latch of its own.
+     */
+    bool isInRing() const override {
+        return chainRole == ChainRole::RING || headMac != std::array<uint8_t, 6>{};
+    }
+
+    /** Stubbed upstream head MAC, or nullptr when unset. */
+    const uint8_t* getHeadMac() const override {
+        return headMac == std::array<uint8_t, 6>{} ? nullptr : headMac.data();
+    }
+
+    ChainRole chainRole = ChainRole::RING;
+    std::vector<std::array<uint8_t, 6>> chainMembers;
+    std::array<uint8_t, 6> headMac{};
 };
 
-// Fake QuickdrawWirelessManager that captures outbound packets instead of transmitting them.
-// Call deliverLastTo() to route the most-recently-captured packet to another manager's
-// processQuickdrawCommand(), exercising the real serialization/deserialization path.
-class FakeQuickdrawWirelessManager : public QuickdrawWirelessManager {
+class QuickdrawRadioTap {
 public:
-    FakeQuickdrawWirelessManager() : QuickdrawWirelessManager() {}
-
-    int broadcastPacket(const uint8_t* /*macAddress*/, QuickdrawCommand& command) override {
-        sentCommands.push_back(command);
-        return 0;
+    /** Call after any wildcard sendData ON_CALL and before constructing MatchManager. */
+    void attach(MockPeerComms* radio) {
+        ON_CALL(*radio, setPacketHandler(PktType::kMatchCommand, testing::_, testing::_))
+        .WillByDefault(
+        testing::Invoke([this](PktType, PeerCommsInterface::PacketCallback callback, void* ctx) {
+            receiveHandler = callback;
+            receiveContext = ctx;
+        }));
+        ON_CALL(*radio, setSendStatusHandler(PktType::kMatchCommand, testing::_, testing::_))
+        .WillByDefault(testing::Invoke(
+        [this](PktType, PeerCommsInterface::SendStatusCallback callback, void* ctx) {
+            sendStatusHandler = callback;
+            sendStatusContext = ctx;
+        }));
+        ON_CALL(*radio, sendData(testing::_, PktType::kMatchCommand, testing::_, testing::_))
+        .WillByDefault(testing::DoAll(
+        testing::Invoke([this](const uint8_t* dst, PktType, const uint8_t* data, const size_t len) {
+            if (len != sizeof(MatchPacket)) return;
+            MatchPacket p{};
+            memcpy(&p, data, sizeof(p));
+            sentFrames.push_back(p);
+            if (dst != nullptr) memcpy(lastDestination.data(), dst, 6);
+        }),
+        testing::Return(1)));
     }
 
-    void deliverLastTo(QuickdrawWirelessManager* recipient, const uint8_t* senderMac) {
-        if (sentCommands.empty()) return;
-        const QuickdrawCommand& cmd = sentCommands.back();
-
-        // Serialize into the same wire format used by the real broadcastPacket.
-        QuickdrawPacket pkt = {};
-        memcpy(pkt.matchId,  cmd.matchId,  sizeof(pkt.matchId));
-        memcpy(pkt.playerId, cmd.playerId, sizeof(pkt.playerId));
-        pkt.isHunter       = cmd.isHunter;
-        pkt.playerDrawTime = cmd.playerDrawTime;
-        pkt.command        = cmd.command;
-
-        recipient->processQuickdrawCommand(
-            senderMac,
-            reinterpret_cast<const uint8_t*>(&pkt),
-            sizeof(pkt));
+    /** The exact frame this radio last sent, for the peer's tap to replay. */
+    const MatchPacket* lastFrame() const {
+        return sentFrames.empty() ? nullptr : &sentFrames.back();
     }
 
-    std::vector<QuickdrawCommand> sentCommands;
+    /**
+     * The radio's SEND_SUCCESS for @p frame, delivered after sendData has returned as both real
+     * drivers do.
+     */
+    void confirmSend(const MatchPacket& frame) {
+        ASSERT_NE(sendStatusHandler, nullptr);
+        sendStatusHandler(lastDestination.data(), reinterpret_cast<const uint8_t*>(&frame),
+                          sizeof(frame), true, sendStatusContext);
+    }
+
+    /** confirmSend for the frame this radio last sent. */
+    void confirmLastSend() {
+        ASSERT_FALSE(sentFrames.empty());
+        confirmSend(sentFrames.back());
+    }
+
+    /** Delivers frame from senderMac into this tap's own receiveHandler. */
+    void deliverFrameFrom(const uint8_t* senderMac, const MatchPacket* frame) {
+        if (frame == nullptr) return;
+        deliverBytesTo(senderMac, reinterpret_cast<const uint8_t*>(frame), sizeof(*frame));
+    }
+
+    /** Feeds raw wire bytes into this radio's manager as the driver would. */
+    void deliverBytesTo(const uint8_t* senderMac, const uint8_t* data, size_t len) {
+        if (receiveHandler != nullptr) {
+            receiveHandler(senderMac, data, len, receiveContext);
+        }
+    }
+
+    std::vector<MatchPacket> sentFrames;
+
+private:
+    PeerCommsInterface::PacketCallback receiveHandler = nullptr;
+    void* receiveContext = nullptr;
+    PeerCommsInterface::SendStatusCallback sendStatusHandler = nullptr;
+    void* sendStatusContext = nullptr;
+    std::array<uint8_t, 6> lastDestination{};
 };
 
 // Fake light strip for LightManager
@@ -291,6 +429,8 @@ public:
 
 class MockDevice : public PDN {
 public:
+    static constexpr uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
     MockDevice() : PDN() {
         // Initialize mock pointers
         mockDisplay = new MockDisplay();
@@ -303,6 +443,10 @@ public:
         lightManager = new LightManager(fakeLightStrip);
         serialManager = new SerialManager(&outputJackSerial, &inputJackSerial);
         wirelessManager = new WirelessManager(mockPeerComms, mockHttpClient);
+        // The real driver registers a permanent broadcast peer at radio init and
+        // hands its address back here; broadcast fan-out is unreachable without it.
+        ON_CALL(*mockPeerComms, getGlobalBroadcastAddress())
+        .WillByDefault(testing::Return(BROADCAST_MAC));
     }
 
     ~MockDevice() {

@@ -15,11 +15,13 @@
 class FakeFirmwareRadio : public PeerCommsInterface {
 public:
     /** Keeps the frame unless refuseSends is set. */
-    int sendData(const uint8_t*, PktType, const uint8_t* data, const size_t length) override {
+    int sendData(const uint8_t*, PktType packetType, const uint8_t* data,
+                 const size_t length) override {
         if (refuseSends) {
             return -1;
         }
         sent.emplace_back(data, data + length);
+        lastPacketType = packetType;
         return 0;
     }
     /** Remembers the handler deliver() calls. */
@@ -35,19 +37,13 @@ public:
     /** A fixed local MAC. */
     uint8_t* getMacAddress() override { return mac; }
     /** Unused by the transport. */
-    void removePeer(uint8_t*) override {}
-    /** Unused by the transport. */
-    int addEspNowPeer(const uint8_t*) override { return 0; }
-    /** Unused by the transport. */
-    int removeEspNowPeer(const uint8_t*) override { return 0; }
-    /** Unused by the transport. */
     void setPeerCommsState(PeerCommsState) override {}
-    /** Always connected. */
-    PeerCommsState getPeerCommsState() override { return PeerCommsState::CONNECTED; }
+    /** Always enabled. */
+    PeerCommsState getPeerCommsState() override { return PeerCommsState::ENABLED; }
     /** Unused by the transport. */
-    void connect() override {}
+    void enable() override {}
     /** Unused by the transport. */
-    void disconnect() override {}
+    void disable() override {}
 
     /** Hands a frame to this radio's registered firmware handler. */
     void deliver(const std::vector<uint8_t>& frame) {
@@ -58,6 +54,7 @@ public:
     }
 
     std::vector<std::vector<uint8_t>> sent;
+    PktType lastPacketType = PktType::kNumPacketTypes;
     bool queueEmpty = true;
     bool refuseSends = false;
 
@@ -130,6 +127,14 @@ public:
         for (int i = 0; i < seconds; i++) {
             clock.advance(1000);
             receiver->sync();
+        }
+    }
+
+    /** Hears only `frame`, once a second for `seconds`, syncing the receiver each second. */
+    void hearOnlyFor(const std::vector<uint8_t>& frame, int seconds) {
+        for (int i = 0; i < seconds; i++) {
+            receiverRadio.deliver(frame);
+            hearNothingFor(1);
         }
     }
 
@@ -333,6 +338,68 @@ TEST(FirmwareTransportTest, aReceiveWithNoChunksForTooLongIsDropped) {
     EXPECT_FALSE(f.receiverStore.restarted);
 }
 
+TEST(FirmwareTransportTest, headerOnlyFramesDoNotHoldAStalledReceiveOpen) {
+    FirmwareTransportFixture f;
+    f.deliverFirstFrames(3);
+    ASSERT_EQ(f.receiverStore.beginWriteCalls, 1);
+    ASSERT_GE(f.seedRadio.sent.size(), 2U);
+    ASSERT_GT(f.seedRadio.sent[1].size(), sizeof(FirmwareChunkHeader));
+    const std::vector<uint8_t>& chunkOne = f.seedRadio.sent[1];
+    const std::vector<uint8_t> headerOnly(chunkOne.begin(),
+                                          chunkOne.begin() + sizeof(FirmwareChunkHeader));
+
+    f.hearOnlyFor(headerOnly, 20);
+
+    EXPECT_EQ(f.receiverStore.abortCalls, 1) << "header-only frames kept the receive open";
+    EXPECT_FALSE(f.receiverStore.restarted);
+}
+
+TEST(FirmwareTransportTest, aChunkPastTheEndOfTheImageIsNotWrittenAndHoldsNothingOpen) {
+    FirmwareTransportFixture f;
+    f.deliverFirstFrames(3);
+    ASSERT_EQ(f.receiverStore.beginWriteCalls, 1);
+    ASSERT_GE(f.seedRadio.sent.size(), 2U);
+    ASSERT_GT(f.seedRadio.sent[1].size(), sizeof(FirmwareChunkHeader));
+    const int writesBefore = f.receiverStore.writeCount;
+    std::vector<uint8_t> pastTheEnd = f.seedRadio.sent[1];
+    FirmwareChunkHeader header{};
+    std::memcpy(&header, pastTheEnd.data(), sizeof(header));
+    header.index = FirmwareTransportFixture::CHUNK_COUNT;
+    std::memcpy(pastTheEnd.data(), &header, sizeof(header));
+
+    f.hearOnlyFor(pastTheEnd, 20);
+
+    EXPECT_EQ(f.receiverStore.writeCount, writesBefore) << "a chunk past the image was written";
+    EXPECT_EQ(f.receiverStore.abortCalls, 1) << "a chunk past the image kept the receive open";
+    EXPECT_FALSE(f.receiverStore.restarted);
+}
+
+TEST(FirmwareTransportTest, aChunkOfTheWrongLengthIsNotWrittenAndAWholeCopyFillsIt) {
+    FirmwareTransportFixture f;
+    bool intercepted = false;
+    f.runSeed([&](size_t, const std::vector<uint8_t>& frame) {
+        if (intercepted || frame.size() <= sizeof(FirmwareChunkHeader) ||
+            FirmwareTransportFixture::chunkIndex(frame) != 3) {
+            return false;
+        }
+        intercepted = true;
+        const int writes = f.receiverStore.writeCount;
+        std::vector<uint8_t> malformed(frame.begin(), frame.end() - 1);
+        f.receiverRadio.deliver(malformed);
+        EXPECT_EQ(f.receiverStore.writeCount, writes);
+        malformed.push_back(frame.back());
+        malformed.push_back(0xEE);
+        f.receiverRadio.deliver(malformed);
+        EXPECT_EQ(f.receiverStore.writeCount, writes);
+        return true;  // Drop the original so a later pass must supply this chunk.
+    });
+
+    ASSERT_TRUE(intercepted);
+    EXPECT_EQ(f.receiverStore.slot, f.image) << "a chunk of the wrong length was written";
+    EXPECT_TRUE(f.receiverStore.bootSet);
+    EXPECT_TRUE(f.receiverStore.restarted);
+}
+
 TEST(FirmwareTransportTest, chunksOfAnotherImageAreIgnored) {
     FirmwareTransportFixture f;
     f.runSeed([&](size_t, const std::vector<uint8_t>& frame) {
@@ -376,4 +443,32 @@ TEST(FirmwareTransportTest, anUnreadableImageIsNotSeeded) {
 
     EXPECT_FALSE(f.seed->beginSeeding());
     EXPECT_FALSE(f.seed->isSeeding());
+}
+
+TEST(FirmwareTransportTest, legacyFdnContextCannotStartFirmwareWrite) {
+    FirmwareTransportFixture f;
+    // Earlier comms-rewrite builds sent a ten-byte FDN context on packet 16.
+    f.receiverRadio.deliver(std::vector<uint8_t>(10, 0xA1));
+    EXPECT_EQ(f.receiverStore.beginWriteCalls, 0);
+}
+
+// Decode chunk one at event-firmware-2026-11b offsets, independent of the current header.
+TEST(FirmwareTransportTest, aChunkFrameParsesWithTheEventFirmwareLayout) {
+    FirmwareTransportFixture f;
+    f.deliverFirstFrames(2);
+    ASSERT_EQ(f.seedRadio.sent.size(), 2U);
+    EXPECT_EQ(static_cast<uint8_t>(f.seedRadio.lastPacketType), 16);
+    EXPECT_EQ(static_cast<uint8_t>(PktType::kFdnConnectionContext), 26);
+
+    // The radio prepends the packet type. These offsets start just after that byte.
+    const std::vector<uint8_t>& chunk = f.seedRadio.sent.back();
+    ASSERT_EQ(chunk.size(), 32 + 4 + 2 + 1400);
+    uint8_t imageId[32] = {};
+    f.seedStore.getRunningImageId(imageId);
+    EXPECT_TRUE(std::equal(chunk.begin(), chunk.begin() + 32, imageId));
+    const uint32_t imageLength =
+    chunk[32] | (chunk[33] << 8) | (chunk[34] << 16) | (static_cast<uint32_t>(chunk[35]) << 24);
+    EXPECT_EQ(imageLength, FirmwareTransportFixture::IMAGE_LENGTH);
+    EXPECT_EQ(chunk[36] | (chunk[37] << 8), 1);
+    EXPECT_TRUE(std::equal(chunk.begin() + 38, chunk.end(), f.image.begin() + 1400));
 }

@@ -14,16 +14,22 @@
 #include "match-manager-tests.hpp"
 #include "integration-tests.hpp"
 #include "quickdraw-tests.hpp"
+#include "quickdraw-state-graph-tests.hpp"
 #include "quickdraw-integration-tests.hpp"
-#include "hwm-tests.hpp"
-#include "rdc-tests.hpp"
-#include "chain-duel-manager-tests.hpp"
-#include "chain-duel-multi-device-fixture.hpp"
+#include "rdc-hello-tests.hpp"
+#include "connect-state-callback-tests.hpp"
+#include "posse-manager-tests.hpp"
+#include "posse-multi-device-fixture.hpp"
 #include "shootout-manager-tests.hpp"
 #include "match-manager-concurrent.hpp"
+#include "serial-frame-parser-tests.hpp"
+#include "reliable-channel-tests.hpp"
+#include "reliable-transport-tests.hpp"
 #include "storage-tests.hpp"
-#include "crash-encoder-tests.hpp"
-#include "device-player-decoder-tests.hpp"
+#include "remote-player-tests.hpp"
+#include "symbol-wireless-tests.hpp"
+#include "crash-codec-tests.hpp"
+#include "device-player-codec-tests.hpp"
 #include "player-fetch-tests.hpp"
 #include "player-provider-tests.hpp"
 #include "quickdraw-match-codec-tests.hpp"
@@ -438,7 +444,7 @@ TEST_F(DeviceTestSuite, inactiveAppLoopCountUnchanged) {
     
     // Switch away
     device->setActiveApp(APP_TWO);
-    
+
     // Run loops on app two — app one should not receive any
     device->loop();
     device->loop();
@@ -471,6 +477,171 @@ TEST_F(DeviceTestSuite, loopExecutesDriversBeforeAppLoop) {
 }
 
 // ============================================
+// DEVICE TESTS - APP SWAPS
+// ============================================
+
+// An app is re-mounted on every swap back to it. Re-running populateStateMap
+// there appends a whole duplicate state set that nothing ever mounts and only
+// ~StateMachine frees, so a session's worth of swaps leaks one set per swap.
+TEST_F(AppSwapTestSuite, remountingAnAppDoesNotRepopulateItsStateMap) {
+    loadAllApps(APP_ONE);
+
+    ASSERT_EQ(appOne->populateCount, 1);
+    ASSERT_EQ(appOne->getStateMap().size(), 3u);
+
+    for (int swap = 0; swap < 3; swap++) {
+        device->setActiveApp(APP_TWO);
+        device->setActiveApp(APP_ONE);
+    }
+
+    ASSERT_EQ(appOne->populateCount, 1);
+    ASSERT_EQ(appOne->getStateMap().size(), 3u);
+    ASSERT_EQ(appTwo->populateCount, 1);
+    ASSERT_EQ(appTwo->getStateMap().size(), 3u);
+}
+
+// Entering an app part-way through is what a shootout's hand-off into a bracket
+// match needs; restarting the target at its boot state would replay it.
+TEST_F(AppSwapTestSuite, setActiveAppEntersAtTheNamedState) {
+    loadAllApps(APP_ONE);
+    ASSERT_EQ(appOne->getCurrentState()->getStateId(), 0);
+
+    device->setActiveApp(APP_TWO, StateId(2));
+
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 2);
+}
+
+// A swap that names no entry state boots the target at its first state, which is
+// what all ten FDN app transitions ask for — none of them names one. The second
+// half also covers re-entering an app that a previous swap entered part-way:
+// setActiveApp writes the default over whatever that swap asked for.
+TEST_F(AppSwapTestSuite, setActiveAppWithoutAnEntryStateEntersTheBootState) {
+    loadAllApps(APP_ONE);
+
+    device->setActiveApp(APP_TWO, StateId(2));
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 2);
+
+    device->setActiveApp(APP_ONE);
+    device->setActiveApp(APP_TWO);
+
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 0);
+}
+
+// loadAppConfig states its entry rather than inheriting one. Production calls it
+// once per device before any swap, so this pins the invariant rather than closing a
+// reachable hole — but the invariant is what lets the default be trusted.
+TEST_F(AppSwapTestSuite, loadAppConfigEntersTheBootStateAfterAPartWaySwap) {
+    loadAllApps(APP_ONE);
+    device->setActiveApp(APP_TWO, StateId(2));
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 2);
+
+    loadAllApps(APP_TWO);
+
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 0);
+}
+
+// Reconfiguring dismounts whatever was mounted. Skipping that leaves the outgoing
+// app holding a live currentState that nothing can ever dismount, because the
+// config that reached it has been replaced.
+TEST_F(AppSwapTestSuite, loadAppConfigDismountsWhateverWasMounted) {
+    loadAllApps(APP_ONE);
+    device->setActiveApp(APP_TWO, StateId(2));
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 2);
+
+    loadAllApps(APP_ONE);
+
+    EXPECT_EQ(appTwo->getCurrentState(), nullptr);
+    EXPECT_EQ(appOne->getCurrentState()->getStateId(), 0);
+}
+
+// A loadAppConfig whose launch id is missing leaves currentAppId naming an app the
+// config does not hold. The next swap must not index the map with it: operator[]
+// would insert a null there and dereference it on the dismount.
+TEST_F(AppSwapTestSuite, swapAfterAFailedLoadDoesNotDereferenceAMissingApp) {
+    AppConfig config;
+    config[APP_ONE] = appOne;
+    device->loadAppConfig(std::move(config), APP_THREE);
+    ASSERT_EQ(device->getActiveApp(), nullptr);
+
+    device->setActiveApp(APP_ONE);
+
+    EXPECT_EQ(device->getActiveApp(), appOne);
+    EXPECT_EQ(appOne->getCurrentState()->getStateId(), 0);
+}
+
+// An id no state in the target carries: logged and landed on the boot state
+// rather than left mounting nothing.
+TEST_F(AppSwapTestSuite, unknownEntryStateFallsBackToBootState) {
+    loadAllApps(APP_ONE);
+
+    device->setActiveApp(APP_TWO, StateId(99));
+
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 0);
+}
+
+// App and intra-machine edges share one priority list. Checking every local edge
+// first would demote every hand-off below its own state's local edges — the
+// split's Idle depends on its shootout hand-off outranking the local edge into
+// SupporterReady.
+TEST_F(AppSwapTestSuite, appTransitionDeclaredFirstOutranksALocalEdge) {
+    loadAllApps(APP_THREE);
+
+    appThree->forkState()->takeAppEdge = true;
+    appThree->forkState()->takeLocalEdge = true;
+    device->loop();
+
+    ASSERT_EQ(device->getActiveApp(), appTwo);
+    ASSERT_EQ(appTwo->getCurrentState()->getStateId(), 2);
+}
+
+TEST_F(AppSwapTestSuite, localEdgeStillFiresWhenTheAppEdgeConditionIsFalse) {
+    loadAllApps(APP_THREE);
+
+    appThree->forkState()->takeLocalEdge = true;
+    device->loop();
+
+    ASSERT_EQ(device->getActiveApp(), appThree);
+    ASSERT_EQ(appThree->getCurrentState()->getStateId(), 1);
+}
+
+// Managers shared across apps are pumped from here. Only the mounted app gets an
+// onStateLoop, so driving them from inside a state stalls them on the next swap.
+TEST_F(AppSwapTestSuite, tickCallbackRunsWhicheverAppIsMounted) {
+    int ticks = 0;
+    device->setTickCallback([&ticks]() { ticks++; });
+    loadAllApps(APP_ONE);
+
+    device->loop();
+    device->loop();
+    ASSERT_EQ(ticks, 2);
+
+    device->setActiveApp(APP_TWO);
+    device->loop();
+    device->loop();
+
+    ASSERT_EQ(ticks, 4);
+    ASSERT_EQ(device->getActiveApp(), appTwo);
+}
+
+// ============================================
+// QUICKDRAW STATE GRAPH
+// ============================================
+
+TEST(QuickdrawStateGraph, appsRegisterStatesInDeclaredOrder) {
+    quickdrawAppsRegisterStatesInDeclaredOrder();
+}
+
+TEST(QuickdrawStateGraph, appEdgesMatchPreSplitGraph) { quickdrawAppEdgesMatchPreSplitGraph(); }
+
+TEST(QuickdrawStateGraph, crossAppEdgesAreAppTransitions) {
+    quickdrawCrossAppEdgesAreAppTransitions();
+}
+
+TEST(QuickdrawStateGraph, registrationHandsOffFromWelcomeMessage) {
+    registrationHandsOffFromWelcomeMessage();
+}
+
+// ============================================
 // SERIAL TESTS
 // ============================================
 
@@ -489,6 +660,12 @@ TEST_F(SerialTestSuite, whenHeadIsEmptyReadStringStillReturnsNextString) {
 // ============================================
 // PLAYER TESTS
 // ============================================
+
+TEST_F(PlayerTestSuite, roleChangeFiresOnlyOnFlip) { playerRoleChangeFiresOnlyOnFlip(player); }
+
+TEST_F(PlayerTestSuite, profileCarriesRoleAndIdentity) {
+    playerProfileCarriesRoleAndIdentity(player);
+}
 
 TEST_F(PlayerTestSuite, statsIncrementCorrectly) {
     playerStatsIncrementCorrectly(player);
@@ -690,6 +867,10 @@ TEST_F(MatchManagerTestSuite, boostSubtractedFromHunterReactionTime) {
     matchManagerBoostSubtractedFromHunterReactionTime(this);
 }
 
+TEST_F(MatchManagerTestSuite, resultSnapshotCarriesOnlyThisMatchsPenalty) {
+    matchManagerResultSnapshotCarriesOnlyThisMatchsPenalty(this);
+}
+
 TEST_F(MatchManagerTestSuite, clearCurrentMatchResetsBoost) {
     matchManagerClearCurrentMatchResetsBoost(matchManager, player);
 }
@@ -730,12 +911,19 @@ TEST_F(MatchManagerTestSuite, bountyWinsWhenHunterNeverPressed) {
     matchManagerBountyWinsWhenHunterNeverPressed(matchManager, player);
 }
 
-TEST_F(MatchManagerTestSuite, tracksDuelState) {
-    matchManagerTracksDuelState(matchManager, player);
+TEST_F(MatchManagerTestSuite, tracksMatchState) {
+    matchManagerTracksMatchState(matchManager, player);
 }
 
 TEST_F(MatchManagerTestSuite, graceExpiredAloneFinalizes) {
     matchManagerGraceExpiredAloneFinalizes(matchManager, player);
+}
+
+TEST_F(MatchManagerTestSuite, eachMatchIsPrimedWithItsOwnDrawSlot) {
+    eachMatchIsPrimedWithItsOwnDrawSlot(this);
+}
+TEST_F(MatchManagerTestSuite, shootoutDrawSlotDecidesTheWinner) {
+    matchManagerShootoutDrawSlotDecidesTheWinner(matchManager, player);
 }
 
 TEST_F(MatchManagerTestSuite, rejectsNeverPressedFromStranger) {
@@ -766,8 +954,8 @@ TEST_F(MatchManagerTestSuite, setDrawTimesRequiresActiveMatch) {
     matchManagerSetDrawTimesRequiresActiveMatch(matchManager, player);
 }
 
-TEST_F(MatchManagerTestSuite, duelStartTimeTracking) {
-    matchManagerDuelStartTimeTracking(matchManager, player);
+TEST_F(MatchManagerTestSuite, matchStartTimeTracking) {
+    matchManagerMatchStartTimeTracking(matchManager, player);
 }
 
 TEST_F(MatchManagerTestSuite, clearCurrentMatchResetsMasherCount) {
@@ -782,12 +970,20 @@ TEST_F(MatchManagerTestSuite, hunterMatchIsReadyAfterAck) {
     matchManagerHunterMatchIsReadyAfterAck(matchManager, player);
 }
 
-TEST_F(MatchManagerTestSuite, bountyMatchIsReadyAfterReceivingMatch) {
-    matchManagerBountyMatchIsReadyAfterReceivingMatch(matchManager, player);
+TEST_F(MatchManagerTestSuite, bountyReadiesWhenItsAckIsDelivered) {
+    matchManagerBountyReadiesWhenItsAckIsDelivered(this);
+}
+
+TEST_F(MatchManagerTestSuite, bountyIgnoresDeliveryOfAnotherFrame) {
+    matchManagerBountyIgnoresDeliveryOfAnotherFrame(this);
+}
+
+TEST_F(MatchManagerTestSuite, bountyDropsTheMatchWhenItsAckIsAbandoned) {
+    matchManagerBountyDropsTheMatchWhenItsAckIsAbandoned(this);
 }
 
 TEST_F(MatchManagerTestSuite, clearMatchResetsMatchIsReadyFlag) {
-    matchManagerClearMatchResetsMatchIsReadyFlag(matchManager, player);
+    matchManagerClearMatchResetsMatchIsReadyFlag(this);
 }
 
 TEST_F(MatchManagerTestSuite, roleMismatchClearsInitiatorMatch) {
@@ -815,72 +1011,48 @@ TEST(StorageDriver, ucharRoundTripInRegisteredNamespace) {
 }
 
 // ============================================
-// CRASH ENCODER TESTS
+// CRASH CODEC TESTS
 // ============================================
 
-TEST_F(CrashEncoderTestSuite, roundTripPopulatesAllFields) {
-    encoderRoundTripPopulatesAllFields(this);
+TEST_F(CrashCodecTestSuite, roundTripPopulatesAllFields) {
+    crashCodecRoundTripPopulatesAllFields(this);
 }
 
-TEST_F(CrashEncoderTestSuite, omitsUnsetOptionalFields) {
-    encoderOmitsUnsetOptionalFields(this);
+TEST_F(CrashCodecTestSuite, omitsUnsetOptionalFields) { crashCodecOmitsUnsetOptionalFields(this); }
+
+TEST_F(CrashCodecTestSuite, keepsExceptionCauseZero) { crashCodecKeepsExceptionCauseZero(this); }
+
+TEST_F(CrashCodecTestSuite, omitsMissingExceptionCause) {
+    crashCodecOmitsMissingExceptionCause(this);
 }
 
-TEST_F(CrashEncoderTestSuite, keepsExceptionCauseZero) {
-    encoderKeepsExceptionCauseZero(this);
-}
-
-TEST_F(CrashEncoderTestSuite, omitsMissingExceptionCause) {
-    encoderOmitsMissingExceptionCause(this);
-}
-
-TEST_F(CrashEncoderTestSuite, returnsZeroWhenBufferTooSmall) {
-    encoderReturnZeroWhenBufferTooSmall(this);
+TEST_F(CrashCodecTestSuite, returnsZeroWhenBufferTooSmall) {
+    crashCodecReturnZeroWhenBufferTooSmall(this);
 }
 
 // ============================================
 // DEVICE PLAYER (PROTOBUF) TESTS
 // ============================================
 
-TEST(DevicePlayerDecoder, decodesTeamAndAffiliations) {
-    devicePlayerDecodesTeamAndAffiliations();
-}
+TEST(DevicePlayerCodec, decodesTeamAndAffiliations) { devicePlayerDecodesTeamAndAffiliations(); }
 
-TEST(DevicePlayerDecoder, decodesUnassignedPlayer) {
-    devicePlayerDecodesUnassignedPlayer();
-}
+TEST(DevicePlayerCodec, decodesUnassignedPlayer) { devicePlayerDecodesUnassignedPlayer(); }
 
-TEST(DevicePlayerDecoder, decodesMaximumLengthName) {
-    devicePlayerDecodesMaximumLengthName();
-}
+TEST(DevicePlayerCodec, decodesMaximumLengthName) { devicePlayerDecodesMaximumLengthName(); }
 
-TEST(DevicePlayerDecoder, truncatesLongDisplayNames) {
-    devicePlayerTruncatesLongDisplayNames();
-}
+TEST(DevicePlayerCodec, truncatesLongDisplayNames) { devicePlayerTruncatesLongDisplayNames(); }
 
-TEST(DevicePlayerDecoder, decodesAbsentName) {
-    devicePlayerDecodesAbsentName();
-}
+TEST(DevicePlayerCodec, decodesAbsentName) { devicePlayerDecodesAbsentName(); }
 
-TEST(DevicePlayerDecoder, decodesMaximumAffiliations) {
-    devicePlayerDecodesMaximumAffiliations();
-}
+TEST(DevicePlayerCodec, decodesMaximumAffiliations) { devicePlayerDecodesMaximumAffiliations(); }
 
-TEST(DevicePlayerDecoder, dropsAffiliationsPastLimit) {
-    devicePlayerDropsAffiliationsPastLimit();
-}
+TEST(DevicePlayerCodec, dropsAffiliationsPastLimit) { devicePlayerDropsAffiliationsPastLimit(); }
 
-TEST(DevicePlayerDecoder, rejectsWrongLengthUuids) {
-    devicePlayerRejectsWrongLengthUuids();
-}
+TEST(DevicePlayerCodec, rejectsWrongLengthUuids) { devicePlayerRejectsWrongLengthUuids(); }
 
-TEST(DevicePlayerDecoder, rejectsMissingRequiredUuids) {
-    devicePlayerRejectsMissingRequiredUuids();
-}
+TEST(DevicePlayerCodec, rejectsMissingRequiredUuids) { devicePlayerRejectsMissingRequiredUuids(); }
 
-TEST(DevicePlayerDecoder, rejectsGarbageBody) {
-    devicePlayerRejectsGarbageBody();
-}
+TEST(DevicePlayerCodec, rejectsGarbageBody) { devicePlayerRejectsGarbageBody(); }
 
 TEST_F(AlleycatApiTestSuite, playerApiQueuesDevicePlayerLookup) {
     playerApiQueuesDevicePlayerLookup(this);
@@ -1004,29 +1176,23 @@ TEST(MatchManagerConcurrent, driverExecSerializesMatchManagerAccess) {
 // INTEGRATION TESTS
 // ============================================
 
-TEST_F(DuelIntegrationTestSuite, completeDuelFlowHunterWins) {
-    completeDuelFlowHunterWins(this);
+TEST_F(MatchIntegrationTestSuite, completeMatchFlowHunterWins) {
+    completeMatchFlowHunterWins(this);
 }
 
-TEST_F(DuelIntegrationTestSuite, completeDuelFlowBountyWins) {
-    completeDuelFlowBountyWins(this);
+TEST_F(MatchIntegrationTestSuite, completeMatchFlowBountyWins) {
+    completeMatchFlowBountyWins(this);
 }
 
-TEST_F(DuelIntegrationTestSuite, matchSerializationRoundTrip) {
-    matchSerializationRoundTrip();
-}
+TEST_F(MatchIntegrationTestSuite, matchSerializationRoundTrip) { matchSerializationRoundTrip(); }
 
-TEST_F(DuelIntegrationTestSuite, playerStatsAccumulateAcrossMatches) {
+TEST_F(MatchIntegrationTestSuite, playerStatsAccumulateAcrossMatches) {
     playerStatsAccumulateAcrossMatches(hunter);
 }
 
-TEST_F(DuelIntegrationTestSuite, duelWithTiedReactionTimes) {
-    duelWithTiedReactionTimes(this);
-}
+TEST_F(MatchIntegrationTestSuite, matchWithTiedReactionTimes) { matchWithTiedReactionTimes(this); }
 
-TEST_F(DuelIntegrationTestSuite, duelWithOpponentTimeout) {
-    duelWithOpponentTimeout(this);
-}
+TEST_F(MatchIntegrationTestSuite, matchWithOpponentTimeout) { matchWithOpponentTimeout(this); }
 
 // ============================================
 // QUICKDRAW STATE TESTS - IDLE
@@ -1038,6 +1204,40 @@ TEST_F(IdleStateTests, mountRegistersButtonCallbacks) {
 
 TEST_F(IdleStateTests, doesNotTransitionWhenDisconnected) {
     idleDoesNotTransitionWhenDisconnected(this);
+}
+
+TEST_F(IdleStateTests, directDuelStartsWithoutWaitingForRingEvidence) {
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    idleState->onStateLoop(&device);
+    EXPECT_TRUE(matchManager->getCurrentMatch().has_value());
+}
+
+TEST_F(IdleStateTests, ringClosesAfterOpponentContextBeforeDuelStarts) {
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::INPUT_JACK, true);
+    const uint8_t opponent[] = {1, 2, 3, 4, 5, 6};
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, opponent);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    ASSERT_TRUE(posseManager->canInitiateMatch());
+
+    // The closing cable delivers the opponent profile before the head returns.
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    fakeClock->advance(80);
+    rdc.ringHeadMac = {2, 3, 4, 5, 6, 7};
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+
+    // Once the ring opens, a stable supported duel must still start.
+    rdc.ringHeadMac = {};
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch().has_value());
+    fakeClock->advance(1000);
+    idleState->onStateLoop(&device);
+    EXPECT_TRUE(matchManager->getCurrentMatch().has_value());
 }
 
 TEST_F(IdleStateTests, stateClearsOnDismount) {
@@ -1076,182 +1276,134 @@ TEST_F(IdleStateTests, doesNotTransitionWithMatchButNotReady) {
     idleDoesNotTransitionWithMatchButNotReady(this);
 }
 
-TEST_F(IdleStateTests, transitionsToDuelCountdownWhenMatchIsReady) {
-    idleTransitionsToDuelCountdownWhenMatchIsReady(this);
+TEST_F(IdleStateTests, transitionsToMatchCountdownWhenMatchIsReady) {
+    idleTransitionsToMatchCountdownWhenMatchIsReady(this);
 }
 
-// ============================================
-// QUICKDRAW STATE TESTS - HANDSHAKE
-// ============================================
-
-TEST_F(HandshakeStateTests, outputIdleTransitionsOnMacReceived) {
-    outputIdleTransitionsOnMacReceived(this);
-}
-
-TEST_F(HandshakeStateTests, outputIdleIgnoresUnrelatedSerial) {
-    outputIdleIgnoresUnrelatedSerial(this);
-}
-
-TEST_F(HandshakeStateTests, outputIdleClearsCallbackOnDismount) {
-    outputIdleClearsCallbackOnDismount(this);
-}
-
-TEST_F(HandshakeStateTests, outputSendIdTransitionsOnExchangeIdAck) {
-    outputSendIdTransitionsOnExchangeIdAck(this);
-}
-
-TEST_F(HandshakeStateTests, outputSendIdClearsOnDismount) {
-    outputSendIdClearsOnDismount(this);
-}
-
-TEST_F(HandshakeStateTests, inputIdleTransitionsOnExchangeId) {
-    inputIdleTransitionsOnExchangeId(this);
-}
-
-TEST_F(HandshakeStateTests, inputSendIdTransitionsOnExchangeIdAck) {
-    inputSendIdTransitionsOnExchangeIdAck(this);
-}
-
-TEST_F(HandshakeStateTests, inputSendIdClearsOnDismount) {
-    inputSendIdClearsOnDismount(this);
-}
-
-TEST_F(HandshakeStateTests, handshakeAppOutputJackTimeoutResetsToIdle) {
-    handshakeAppOutputJackTimeoutResetsToIdle(this);
-}
+TEST_F(IdleStateTests, dismountClearsUnreadyMatch) { idleDismountClearsUnreadyMatch(this); }
 
 // ============================================
 // QUICKDRAW STATE TESTS - COUNTDOWN
 // ============================================
 
-TEST_F(DuelCountdownTests, buttonMasherPenaltyIncrementsOnButtonPress) {
+TEST_F(MatchCountdownTests, buttonMasherPenaltyIncrementsOnButtonPress) {
     countdownButtonMasherPenaltyIncrementsOnButtonPress(this);
 }
 
-TEST_F(DuelCountdownTests, multipleEarlyPressesAccumulatePenalty) {
+TEST_F(MatchCountdownTests, multipleEarlyPressesAccumulatePenalty) {
     countdownMultipleEarlyPressesAccumulatePenalty(this);
 }
 
-TEST_F(DuelCountdownTests, progressesThroughStages) {
-    countdownProgressesThroughStages(this);
+TEST_F(MatchCountdownTests, bindsMasherOnPressAndResetsStaleCount) {
+    countdownBindsMasherOnPressAndResetsStaleCount(this);
 }
 
-TEST_F(DuelCountdownTests, battleTransitionSetsFlag) {
-    countdownBattleTransitionSetsFlag(this);
-}
+TEST_F(MatchCountdownTests, dismountDetachesMasher) { countdownDismountDetachesMasher(this); }
 
-TEST_F(DuelCountdownTests, cleansUpOnDismount) {
-    countdownCleansUpOnDismount(this);
-}
+TEST_F(MatchCountdownTests, progressesThroughStages) { countdownProgressesThroughStages(this); }
+
+TEST_F(MatchCountdownTests, battleTransitionSetsFlag) { countdownBattleTransitionSetsFlag(this); }
+
+TEST_F(MatchCountdownTests, cleansUpOnDismount) { countdownCleansUpOnDismount(this); }
 
 // ============================================
-// QUICKDRAW STATE TESTS - DUEL SCENARIOS
+// QUICKDRAW STATE TESTS - MATCH SCENARIOS
 // ============================================
+
+TEST_F(MatchStateTests, shootoutTimeoutForfeitsTheMatchHunter) {
+    matchShootoutTimeoutForfeitsTheMatchHunter(this);
+}
 
 // Scenario 1: DUT presses button first
-TEST_F(DuelStateTests, buttonPressTransitionsToDuelPushed) {
-    duelButtonPressTransitionsToDuelPushed(this);
+TEST_F(MatchStateTests, scoresOnButtonPressAndIgnoresClick) {
+    matchScoresOnButtonPressAndIgnoresClick(this);
 }
 
-TEST_F(DuelStateTests, buttonPressCalculatesReactionTime) {
-    duelButtonPressCalculatesReactionTime(this);
+TEST_F(MatchStateTests, buttonPressTransitionsToMatchPushed) {
+    matchButtonPressTransitionsToMatchPushed(this);
 }
 
-TEST_F(DuelStateTests, buttonPressAppliesMasherPenalty) {
-    duelButtonPressAppliesMasherPenalty(this);
+TEST_F(MatchStateTests, buttonPressCalculatesReactionTime) {
+    matchButtonPressCalculatesReactionTime(this);
 }
 
-TEST_F(DuelStateTests, buttonPressBroadcastsDrawResult) {
-    duelButtonPressBroadcastsDrawResult(this);
+TEST_F(MatchStateTests, buttonPressAppliesMasherPenalty) {
+    matchButtonPressAppliesMasherPenalty(this);
 }
 
-TEST_F(DuelStateTests, pushedWaitsForOpponentResult) {
-    duelPushedWaitsForOpponentResult(this);
+TEST_F(MatchStateTests, buttonPressBroadcastsDrawResult) {
+    matchButtonPressBroadcastsDrawResult(this);
 }
 
-TEST_F(DuelStateTests, pushedTransitionsOnResultReceived) {
-    duelPushedTransitionsOnResultReceived(this);
+TEST_F(MatchStateTests, laterCommandSupersedesEarlierRetries) {
+    matchLaterCommandSupersedesEarlierRetries(this);
+}
+
+TEST_F(MatchStateTests, pushedWaitsForOpponentResult) { matchPushedWaitsForOpponentResult(this); }
+
+TEST_F(MatchStateTests, pushedTransitionsOnResultReceived) {
+    matchPushedTransitionsOnResultReceived(this);
 }
 
 // Scenario 2: DUT receives result first
-TEST_F(DuelStateTests, receivedResultTransitionsToDuelReceivedResult) {
-    duelReceivedResultTransitionsToDuelReceivedResult(this);
+TEST_F(MatchStateTests, receivedResultTransitionsToMatchReceivedResult) {
+    matchReceivedResultTransitionsToMatchReceivedResult(this);
 }
 
-TEST_F(DuelStateTests, receivedResultWaitsForButtonPress) {
-    duelReceivedResultWaitsForButtonPress(this);
+TEST_F(MatchStateTests, receivedResultWaitsForButtonPress) {
+    matchReceivedResultWaitsForButtonPress(this);
 }
 
-TEST_F(DuelStateTests, buttonPressDuringGracePeriodTransitions) {
-    duelButtonPressDuringGracePeriodTransitions(this);
+TEST_F(MatchStateTests, buttonPressDuringGracePeriodTransitions) {
+    matchButtonPressDuringGracePeriodTransitions(this);
 }
 
 // Scenario 3: Neither presses (timeout)
-TEST_F(DuelStateTests, timeoutTransitionsToIdle) {
-    duelTimeoutTransitionsToIdle(this);
-}
+TEST_F(MatchStateTests, timeoutTransitionsToIdle) { matchTimeoutTransitionsToIdle(this); }
 
 // Scenario 4: DUT presses, opponent never responds
-TEST_F(DuelStateTests, pushedGracePeriodExpiresTransitions) {
-    duelPushedGracePeriodExpiresTransitions(this);
+TEST_F(MatchStateTests, pushedGracePeriodExpiresTransitions) {
+    matchPushedGracePeriodExpiresTransitions(this);
 }
 
-TEST_F(DuelStateTests, opponentTimeoutMeansWin) {
-    duelOpponentTimeoutMeansWin(this);
-}
+TEST_F(MatchStateTests, opponentTimeoutMeansWin) { matchOpponentTimeoutMeansWin(this); }
 
 // Scenario 5: DUT never presses, opponent does
-TEST_F(DuelStateTests, gracePeriodExpiresSetsNeverPressed) {
-    duelGracePeriodExpiresSetsNeverPressed(this);
+TEST_F(MatchStateTests, gracePeriodExpiresSetsNeverPressed) {
+    matchGracePeriodExpiresSetsNeverPressed(this);
 }
 
-TEST_F(DuelStateTests, gracePeriodExpiresSendsPityTime) {
-    duelGracePeriodExpiresSendsPityTime(this);
+TEST_F(MatchStateTests, gracePeriodExpiresSendsPityTime) {
+    matchGracePeriodExpiresSendsPityTime(this);
 }
 
-TEST_F(DuelStateTests, neverPressedMeansLose) {
-    duelNeverPressedMeansLose(this);
-}
+TEST_F(MatchStateTests, neverPressedMeansLose) { matchNeverPressedMeansLose(this); }
 
 // ============================================
-// QUICKDRAW STATE TESTS - DUEL RESULT
+// QUICKDRAW STATE TESTS - MATCH RESULT
 // ============================================
 
-TEST_F(DuelResultTests, hunterWinsWithFasterTime) {
-    resultHunterWinsWithFasterTime(this);
+TEST_F(MatchResultTests, hunterWinsWithFasterTime) { resultHunterWinsWithFasterTime(this); }
+
+TEST_F(MatchResultTests, bountyWinsWithFasterTime) { resultBountyWinsWithFasterTime(this); }
+
+TEST_F(MatchResultTests, tiedTimesFavorOpponent) { resultTiedTimesFavorOpponent(this); }
+
+TEST_F(MatchResultTests, opponentTimeoutMeansAutoWin) { resultOpponentTimeoutMeansAutoWin(this); }
+
+TEST_F(MatchResultTests, winTransitionsToWinState) { resultWinTransitionsToWinState(this); }
+
+TEST_F(MatchResultTests, shootoutLoserDoesNotClaimTheWin) {
+    resultShootoutLoserDoesNotClaimTheWin(this);
 }
 
-TEST_F(DuelResultTests, bountyWinsWithFasterTime) {
-    resultBountyWinsWithFasterTime(this);
-}
+TEST_F(MatchResultTests, loseTransitionsToLoseState) { resultLoseTransitionsToLoseState(this); }
 
-TEST_F(DuelResultTests, tiedTimesFavorOpponent) {
-    resultTiedTimesFavorOpponent(this);
-}
+TEST_F(MatchResultTests, playerStatsUpdatedOnWin) { resultPlayerStatsUpdatedOnWin(this); }
 
-TEST_F(DuelResultTests, opponentTimeoutMeansAutoWin) {
-    resultOpponentTimeoutMeansAutoWin(this);
-}
+TEST_F(MatchResultTests, playerStatsUpdatedOnLoss) { resultPlayerStatsUpdatedOnLoss(this); }
 
-TEST_F(DuelResultTests, winTransitionsToWinState) {
-    resultWinTransitionsToWinState(this);
-}
-
-TEST_F(DuelResultTests, loseTransitionsToLoseState) {
-    resultLoseTransitionsToLoseState(this);
-}
-
-TEST_F(DuelResultTests, playerStatsUpdatedOnWin) {
-    resultPlayerStatsUpdatedOnWin(this);
-}
-
-TEST_F(DuelResultTests, playerStatsUpdatedOnLoss) {
-    resultPlayerStatsUpdatedOnLoss(this);
-}
-
-TEST_F(DuelResultTests, matchFinalizedOnResult) {
-    resultMatchFinalizedOnResult(this);
-}
+TEST_F(MatchResultTests, matchFinalizedOnResult) { resultMatchFinalizedOnResult(this); }
 
 // ============================================
 // QUICKDRAW STATE TESTS - STATE CLEANUP
@@ -1265,89 +1417,97 @@ TEST_F(StateCleanupTests, countdownClearsButtonCallbacks) {
     cleanupCountdownClearsButtonCallbacks(this);
 }
 
-TEST_F(StateCleanupTests, duelStateDoesNotClearCallbacksOnDismount) {
-    cleanupDuelStateDoesNotClearCallbacksOnDismount(this);
+TEST_F(StateCleanupTests, matchAppDismountEndsTheMatch) { matchAppDismountEndsTheMatch(this); }
+
+TEST_F(StateCleanupTests, aMatchStateDismountLeavesTheMatchToTheApp) {
+    aMatchStateDismountLeavesTheMatchToTheApp(this);
 }
 
-TEST_F(StateCleanupTests, duelReceivedResultClearsButtonCallbacks) {
-    cleanupDuelReceivedResultClearsButtonCallbacks(this);
+TEST_F(StateCleanupTests, matchReceivedResultClearsButtonCallbacks) {
+    cleanupMatchReceivedResultClearsButtonCallbacks(this);
 }
 
-TEST_F(StateCleanupTests, duelStateInvalidatesTimer) {
-    cleanupDuelStateInvalidatesTimer(this);
-}
+TEST_F(StateCleanupTests, matchStateInvalidatesTimer) { cleanupMatchStateInvalidatesTimer(this); }
 
 TEST_F(StateCleanupTests, countdownStateInvalidatesTimer) {
     cleanupCountdownStateInvalidatesTimer(this);
 }
 
-TEST_F(StateCleanupTests, handshakeClearsWirelessCallbacks) {
-    cleanupHandshakeClearsWirelessCallbacks(this);
-}
-
-TEST_F(StateCleanupTests, duelResultClearsWirelessCallbacks) {
-    cleanupDuelResultClearsWirelessCallbacks(this);
+TEST_F(StateCleanupTests, matchResultResetsStateOnDismount) {
+    cleanupMatchResultResetsStateOnDismount(this);
 }
 
 TEST_F(StateCleanupTests, matchManagerClearsCurrentMatch) {
     cleanupMatchManagerClearsCurrentMatch(this);
 }
 
-TEST_F(StateCleanupTests, matchManagerClearsDuelState) {
-    cleanupMatchManagerClearsDuelState(this);
+TEST_F(StateCleanupTests, matchManagerClearsMatchState) {
+    cleanupMatchManagerClearsMatchState(this);
 }
 
-TEST_F(StateCleanupTests, duelStateClearsCallbacksWhenGoingToDuelReceivedResult) {
-    cleanupDuelStateClearsCallbacksWhenGoingToDuelReceivedResult(this);
+TEST_F(StateCleanupTests, matchStateClearsCallbacksWhenGoingToMatchReceivedResult) {
+    cleanupMatchStateClearsCallbacksWhenGoingToMatchReceivedResult(this);
 }
 
-TEST_F(StateCleanupTests, pushedClearsMatchOnDisconnect) {
-    pushedClearsMatchOnDisconnect(this);
+TEST_F(StateCleanupTests, pushedLeavesTheMatchAloneWhenDisconnected) {
+    pushedLeavesTheMatchAloneWhenDisconnected(this);
 }
 
-TEST_F(StateCleanupTests, receivedResultClearsMatchOnDisconnect) {
-    receivedResultClearsMatchOnDisconnect(this);
+TEST_F(StateCleanupTests, receivedResultLeavesTheMatchAloneWhenDisconnected) {
+    receivedResultLeavesTheMatchAloneWhenDisconnected(this);
+}
+
+TEST_F(StateCleanupTests, idleEntersSymbolOnlyFromTheOutputJack) {
+    idleEntersSymbolOnlyFromTheOutputJack(this);
+}
+
+TEST_F(StateCleanupTests, symbolStateLeavesForIdleWithoutBlocking) {
+    symbolStateLeavesForIdleWithoutBlocking(this);
+}
+
+TEST_F(StateCleanupTests, symbolMatchedLeavesForIdleWithoutBlocking) {
+    symbolMatchedLeavesForIdleWithoutBlocking(this);
 }
 
 TEST_F(StateCleanupTests, countdownDebouncesTransientDisconnect) {
     countdownDebouncesTransientDisconnect(this);
 }
 
-TEST_F(StateCleanupTests, duelPushedDebouncesTransientDisconnect) {
-    duelPushedDebouncesTransientDisconnect(this);
+TEST_F(StateCleanupTests, matchPushedDebouncesTransientDisconnect) {
+    matchPushedDebouncesTransientDisconnect(this);
 }
 
-TEST_F(StateCleanupTests, duelReceivedResultDebouncesTransientDisconnect) {
-    duelReceivedResultDebouncesTransientDisconnect(this);
+TEST_F(StateCleanupTests, matchReceivedResultDebouncesTransientDisconnect) {
+    matchReceivedResultDebouncesTransientDisconnect(this);
+}
+
+TEST_F(StateCleanupTests, countdownFreezesDisconnectDebounceDuringShootout) {
+    countdownFreezesDisconnectDebounceDuringShootout(this);
 }
 
 // ============================================
 // QUICKDRAW STATE TESTS - CONNECTION SUCCESSFUL
 // ============================================
 
-TEST_F(ConnectionSuccessfulTests, transitionsAfterThreshold) {
-    connectionSuccessfulTransitionsAfterThreshold(this);
+TEST_F(GameSessionLifecycleTests, ctorDtorDoesNotLeak) { gameSessionCtorDtorDoesNotLeak(this); }
+
+TEST_F(GameSessionLifecycleTests, countdownVoidsStandingConfirm) {
+    gameSessionCountdownVoidsStandingConfirm(this);
 }
 
-TEST_F(QuickdrawLifecycleTests, ctorDtorDoesNotLeak) {
-    quickdrawCtorDtorDoesNotLeak(this);
+TEST_F(GameSessionLifecycleTests, countdownArmsMountedSupporter) {
+    gameSessionCountdownArmsMountedSupporter(this);
 }
 
 // ============================================
 // QUICKDRAW INTEGRATION TESTS - PACKET PARSING
 // ============================================
 
-TEST_F(PacketParsingTests, drawResultInvokesCallback) {
-    packetParsingDrawResultInvokesCallback(this);
-}
-
-TEST_F(PacketParsingTests, neverPressedParsesCorrectly) {
-    packetParsingNeverPressedParsesCorrectly(this);
-}
-
 TEST_F(PacketParsingTests, rejectsMalformedPacket) {
     packetParsingRejectsMalformedPacket(this);
 }
+
+TEST_F(PacketParsingTests, suppressesRetransmit) { packetParsingSuppressesRetransmit(this); }
 
 TEST_F(PacketParsingTests, listenForMatchResultsSetsOpponentTimeHunter) {
     listenForMatchResultsSetsOpponentTimeHunter(this);
@@ -1368,10 +1528,6 @@ TEST_F(PacketParsingTests, listenForMatchResultsIgnoresUnexpectedCommands) {
 // ============================================
 // QUICKDRAW INTEGRATION TESTS - CALLBACK CHAIN
 // ============================================
-
-TEST_F(CallbackChainTests, packetToStateFlag) {
-    callbackChainPacketToStateFlag(this);
-}
 
 TEST_F(CallbackChainTests, buttonPressCalculatesTime) {
     callbackChainButtonPressCalculatesTime(this);
@@ -1405,12 +1561,12 @@ TEST_F(StateFlowIntegrationTests, opponentNeverRespondsWins) {
     stateFlowOpponentNeverRespondsWins(this);
 }
 
-TEST_F(StateFlowIntegrationTests, throughDuelResultToWin) {
-    stateFlowThroughDuelResultToWin(this);
+TEST_F(StateFlowIntegrationTests, throughMatchResultToWin) {
+    stateFlowThroughMatchResultToWin(this);
 }
 
-TEST_F(StateFlowIntegrationTests, throughDuelResultToLose) {
-    stateFlowThroughDuelResultToLose(this);
+TEST_F(StateFlowIntegrationTests, throughMatchResultToLose) {
+    stateFlowThroughMatchResultToLose(this);
 }
 
 // ============================================
@@ -1430,294 +1586,492 @@ TEST_F(TwoDeviceSimulationTests, closeRaceCorrectWinner) {
 }
 
 // ============================================
-// QUICKDRAW INTEGRATION TESTS - HANDSHAKE
+// RDC PER-JACK HELLO TESTS (#155)
 // ============================================
 
-TEST_F(HandshakeIntegrationTests, completeBountyPerspective) {
-    handshakeCompleteBountyPerspective(this);
+TEST_F(RDCHelloTests, newMacDrivesConnecting) { rdcHelloNewMacDrivesConnecting(this); }
+
+TEST_F(RDCHelloTests, rejectsSelfAndZeroSource) { rdcHelloRejectsSelfAndZeroSource(this); }
+
+TEST_F(RDCHelloTests, contextCompleteConnects) { rdcHelloContextCompleteConnects(this); }
+
+TEST_F(ConnectStateTests, mountedStateReceivesJackConnect) {
+    connectStateMountedReceivesJackConnect(this);
 }
 
-TEST_F(HandshakeIntegrationTests, completeHunterPerspective) {
-    handshakeCompleteHunterPerspective(this);
+TEST_F(ConnectStateTests, receivesDisconnect) { connectStateReceivesDisconnect(this); }
+
+TEST_F(ConnectStateTests, dismountedStopsReceiving) { connectStateDismountedStopsReceiving(this); }
+
+TEST_F(ConnectStateTests, replaysConnectedJackAtMount) {
+    connectStateReplaysConnectedJackAtMount(this);
 }
 
-TEST_F(HandshakeIntegrationTests, twoDeviceFullFlow) {
-    handshakeTwoDeviceFullFlow(this);
+TEST_F(ConnectStateTests, replaysOnlyConnectedJacks) {
+    connectStateReplaysOnlyConnectedJacks(this);
 }
 
-TEST_F(HandshakeIntegrationTests, timeoutBeforeCompletion) {
-    handshakeTimeoutBeforeCompletion(this);
+TEST_F(ConnectStateTests, peerFactsClearedOnDisconnect) {
+    connectStatePeerFactsClearedOnDisconnect(this);
 }
 
-TEST_F(HandshakeIntegrationTests, rejectsInvalidPacketData) {
-    handshakeRejectsInvalidPacketData(this);
+TEST_F(ConnectStateTests, destructorReleasesSlot) { connectStateDestructorReleasesSlot(this); }
+
+TEST_F(ConnectStateTests, constructorRegistrationCoversEveryTenure) {
+    connectStateConstructorRegistrationCoversEveryTenure(this);
 }
 
-TEST_F(HandshakeIntegrationTests, ignoresUnexpectedCommands) {
-    handshakeIgnoresUnexpectedCommands(this);
+TEST_F(ConnectStateTests, clearedHandlerStopsReceiving) {
+    connectStateClearedHandlerStopsReceiving(this);
 }
 
-TEST_F(HandshakeIntegrationTests, setsOpponentMacAddress) {
-    handshakeSetsOpponentMacAddress(this);
+TEST_F(ConnectStateTests, peerDeviceTypeIsTheCablesKind) {
+    rdcHelloPeerDeviceTypeIsTheCablesKind(this);
 }
 
-TEST_F(HandshakeIntegrationTests, matchDataPropagatedCorrectly) {
-    handshakeMatchDataPropagatedCorrectly(this);
+TEST_F(ConnectStateTests, connectCarriesPeerContext) {
+    connectStateConnectCarriesPeerContext(this);
 }
 
-// ============================================
-// HWM UNIT TESTS
-// ============================================
+TEST_F(ConnectStateTests, replayCarriesPeerContext) { connectStateReplayCarriesPeerContext(this); }
 
-TEST_F(HWMUnitTests, getMacPeerReturnsNullWhenNotSet) {
-    hwmGetMacPeerReturnsNullWhenNotSet(this);
+TEST_F(ConnectStateTests, disconnectCarriesNoContext) {
+    connectStateDisconnectCarriesNoContext(this);
 }
 
-TEST_F(HWMUnitTests, getMacPeerReturnsCorrectMac) {
-    hwmGetMacPeerReturnsCorrectMac(this);
+TEST_F(RDCHelloTests, silentLinkDisconnects) { rdcHelloSilentLinkDisconnects(this); }
+TEST_F(RDCHelloTests, watchdogFiresAcrossClockRollover) {
+    rdcHelloWatchdogFiresAcrossClockRollover(this);
 }
 
-TEST_F(HWMUnitTests, removeMacPeerClearsEntry) {
-    hwmRemoveMacPeerClearsEntry(this);
+TEST_F(RDCHelloTests, contextEvictionOrdersByAgeAcrossRollover) {
+    rdcContextEvictionOrdersByAgeAcrossRollover(this);
 }
 
-TEST_F(HWMUnitTests, sendPacketFailsWithNoPeer) {
-    hwmSendPacketFailsWithNoPeer(this);
+TEST_F(RDCHelloTests, emitProducesFramesOnBothJacks) {
+    rdcHelloEmitProducesFramesOnBothJacks(this);
 }
 
-TEST_F(HWMUnitTests, clearCallbacksRemovesAll) {
-    hwmClearCallbacksRemovesAll(this);
+TEST_F(RDCHelloTests, everyJackInitiatesContext) { rdcHelloEveryJackInitiatesContext(this); }
+
+TEST_F(RDCHelloTests, contextSendClearedBySendSuccess) { rdcContextSendClearedBySendSuccess(this); }
+
+TEST_F(RDCHelloTests, contextReceiveConnectsJack) { rdcContextReceiveConnectsJack(this); }
+
+TEST_F(RDCHelloTests, contextCompletesBothJacksForSamePeer) {
+    rdcContextCompletesBothJacksForSamePeer(this);
+}
+TEST_F(RDCHelloTests, contextBeforeConnectingIsBufferedAndApplied) {
+    rdcContextBeforeConnectingIsBufferedAndApplied(this);
+}
+TEST_F(RDCHelloTests, cachedContextCompletesBoth2NodeRingJacks) {
+    rdcCachedContextCompletesBoth2NodeRingJacks(this);
+}
+TEST_F(RDCHelloTests, contextInputJackInitiates) { rdcContextInputJackInitiates(this); }
+TEST_F(RDCHelloTests, peerSwapDropsTheOldLinkThenAdoptsNew) {
+    rdcPeerSwapDropsTheOldLinkThenAdoptsNew(this);
+}
+TEST_F(RDCHelloTests, jackDeathDropsHalfReadFrame) { rdcJackDeathDropsHalfReadFrame(this); }
+TEST_F(RDCHelloTests, connectedPeerRetryTriggersContextResend) {
+    rdcConnectedPeerRetryTriggersContextResend(this);
+}
+TEST_F(RDCHelloTests, linkDeathCancelsPendingContextSend) {
+    rdcLinkDeathCancelsPendingContextSend(this);
+}
+TEST_F(RDCHelloTests, replugAfterFailedExchangeRecovers) {
+    rdcReplugAfterFailedExchangeRecovers(this);
+}
+TEST_F(RDCHelloTests, connectedRetryResendThrottled) { rdcConnectedRetryResendThrottled(this); }
+TEST_F(RDCHelloTests, resendContextPushesCurrentProfile) {
+    rdcResendContextPushesCurrentProfile(this);
+}
+TEST_F(RDCHelloTests, resendContextSkipsUnconnectedJacks) {
+    rdcResendContextSkipsUnconnectedJacks(this);
+}
+TEST_F(RDCHelloTests, resendContextSupersedesUnackedSend) {
+    rdcResendContextSupersedesUnackedSend(this);
+}
+TEST_F(RDCHelloTests, resendContextSendsOncePerPeer) { rdcResendContextSendsOncePerPeer(this); }
+TEST_F(RDCHelloTests, connectedJackUpdatesPeerContextOnResend) {
+    rdcConnectedJackUpdatesPeerContextOnResend(this);
+}
+TEST_F(RDCHelloTests, contextCarriesOwnChainRole) { rdcContextCarriesOwnChainRole(this); }
+TEST_F(RDCHelloTests, linkDeathClearsPeerChainRole) { rdcLinkDeathClearsPeerChainRole(this); }
+TEST_F(RDCHelloTests, duplicateContextSameTickFiresCallbackOnce) {
+    rdcDuplicateContextSameTickFiresCallbackOnce(this);
 }
 
-TEST_F(HWMUnitTests, processRejectsNegativeCommand) {
-    hwmProcessRejectsNegativeCommand(this);
+TEST_F(RDCHelloTests, rosterRejectsGapsAndDuplicates) { rdcRosterRejectsGapsAndDuplicates(this); }
+TEST_F(RDCHelloTests, headDirectChildLossClearsWholeRoster) {
+    rdcHeadDirectChildLossClearsWholeRoster(this);
+}
+TEST_F(RDCHelloTests, rosterHoldsFullEventChain) { rdcRosterHoldsFullEventChain(this); }
+TEST_F(RDCHelloTests, rosterRetriesLostAddressAndAck) { rdcRosterRetriesLostAddressAndAck(this); }
+TEST_F(RDCHelloTests, rosterFollowsCableChanges) { rdcRosterFollowsCableChanges(this); }
+TEST_F(RDCHelloTests, fdnContextSyncsPdnWallClockOnlyFromCabledFdn) {
+    rdcFdnContextSyncsPdnWallClockOnlyFromCabledFdn(this);
+}
+TEST_F(RDCHelloTests, forgedFdnContextNeitherTypesACabledPdnNorSetsTheClock) {
+    rdcForgedFdnContextNeitherTypesACabledPdnNorSetsTheClock(this);
+}
+TEST_F(RDCHelloTests, invalidKindDoesNotBlockTheNextHello) {
+    rdcInvalidKindDoesNotBlockTheNextHello(this);
+}
+TEST_F(RDCHelloTests, noLossReportForHalfOpenFdn) { rdcNoLossReportForHalfOpenFdn(this); }
+TEST_F(RDCHelloTests, eachJackMatchesItsOwnHello) { rdcEachJackMatchesItsOwnHello(this); }
+TEST_F(RDCHelloTests, differentKindsUseSeparateBufferEntries) {
+    rdcDifferentKindsUseSeparateBufferEntries(this);
+}
+TEST_F(RDCHelloTests, inputHeadLinkDeathCancelsPendingContextSend) {
+    rdcInputHeadLinkDeathCancelsPendingContextSend(this);
 }
 
-// ============================================
-// REMOTE DEVICE COORDINATOR TESTS
-// ============================================
-
-TEST_F(RDCTests, defaultStateIsDisconnectedOnAllPorts) {
-    rdcDefaultStateIsDisconnectedOnAllPorts(this);
+TEST(RDCHelloStandalone, byteModeSuppressesStringAssembly) {
+    rdcHelloByteModeSuppressesStringAssembly();
 }
 
-TEST_F(RDCTests, outputPortConnectionLifecycle) {
-    rdcOutputPortConnectionLifecycle(this);
+TEST_F(RDCHelloTests, chainRoleReadsJackPresence) { rdcChainRoleReadsJackPresence(this); }
+TEST_F(RDCHelloTests, chainInheritsAndReadvertisesHead) {
+    rdcChainInheritsAndReadvertisesHead(this);
+}
+TEST_F(RDCHelloTests, chainNonLowestHeadDetectsRing) { rdcChainNonLowestHeadDetectsRing(this); }
+TEST_F(RDCHelloTests, ringClaimOverUnestablishedUpstreamIsIgnored) {
+    rdcRingClaimOverUnestablishedUpstreamIsIgnored(this);
 }
 
-TEST_F(RDCTests, truncatedMacFrameIsDropped) { rdcTruncatedMacFrameIsDropped(this); }
-
-TEST_F(RDCTests, connectedPortDisconnectsOnHeartbeatTimeout) {
-    rdcConnectedPortDisconnectsOnHeartbeatTimeout(this);
+TEST_F(RDCHelloTests, chainHeadTransferClearsInheritedHead) {
+    rdcChainHeadTransferClearsInheritedHead(this);
+}
+TEST_F(RDCHelloTests, chainPhantomHeadClearedOnSupplierLoss) {
+    rdcChainPhantomHeadClearedOnSupplierLoss(this);
+}
+TEST_F(RDCHelloTests, chainRingOpensOnInputDrop) { rdcChainRingOpensOnInputDrop(this); }
+TEST_F(RDCHelloTests, chainRingOpensOnOutputDrop) { rdcChainRingOpensOnOutputDrop(this); }
+TEST_F(RDCHelloTests, chainRingOpensWhenReturnedHeadChanges) {
+    rdcChainRingOpensWhenReturnedHeadChanges(this);
+}
+TEST_F(RDCHelloTests, ringClosesBeforeInputContext) { rdcRingClosesBeforeInputContext(this); }
+TEST_F(RDCHelloTests, chainRingLatchesOnMergeWithConnectedInput) {
+    rdcChainRingLatchesOnMergeWithConnectedInput(this);
 }
 
-TEST_F(RDCTests, chainAnnouncementFiltersSelfMac) {
-    rdcChainAnnouncementFiltersSelfMac(this);
+TEST_F(RDCHelloTests, chainSecondaryJackLossKeepsRing) { rdcChainSecondaryJackLossKeepsRing(this); }
+TEST_F(RDCHelloTests, chainPeerSwapClearsStaleRing) { rdcChainPeerSwapClearsStaleRing(this); }
+TEST(RDCHelloStandalone, chainTwoNodeRingCloses) { rdcChainTwoNodeRingCloses(); }
+TEST(RDCHelloStandalone, ringMembershipReachesEveryMember) {
+    rdcRingMembershipReachesEveryMember();
 }
 
-TEST_F(RDCTests, daisyChainCappedAtMaxPeers) {
-    rdcDaisyChainCappedAtMaxPeers(this);
+TEST(RDCHelloStandalone, chainDualLatchSettlesByLowerMac) { rdcChainDualLatchSettlesByLowerMac(); }
+TEST(RDCHelloStandalone, oneWayCableTimesOutInsteadOfGhostChild) {
+    rdcHelloOneWayCableTimesOutInsteadOfGhostChild();
 }
-
-TEST_F(RDCTests, disconnectWipesDaisyChainedPeers) {
-    rdcDisconnectWipesDaisyChainedPeers(this);
-}
-
-TEST_F(RDCTests, ignoresAnnouncementFromNonDirectPeer) {
-    rdcIgnoresAnnouncementFromNonDirectPeer(this);
-}
-
-TEST_F(RDCTests, chainChangeCallbackFiresOnDaisyAdded) {
-    rdcChainChangeCallbackFiresOnDaisyAdded(this);
-}
-
-TEST_F(RDCTests, doesNotEmitWhenOtherPortDisconnected) {
-    rdcDoesNotEmitWhenOtherPortDisconnected(this);
-}
-
-TEST_F(RDCTests, midChainEmitsForwardAndBackward) {
-    rdcMidChainEmitsForwardAndBackward(this);
-}
-
-TEST_F(RDCTests, duplicateAnnouncementDoesNotFireCallback) {
-    rdcDuplicateAnnouncementDoesNotFireCallback(this);
-}
-
-TEST_F(RDCTests, directPeerRegistrationEmitsBackwardAnnouncement) {
-    rdcDirectPeerRegistrationEmitsBackwardAnnouncement(this);
-}
-
-TEST_F(RDCTests, directPeerDropEmitsAnnouncement) {
-    rdcDirectPeerDropEmitsAnnouncement(this);
-}
-
-TEST_F(RDCTests, directPeerDropFiresPeerLostCallbackWithMac) {
-    rdcDirectPeerDropFiresPeerLostCallbackWithMac(this);
-}
-
-TEST_F(RDCTests, chainAnnouncementPacketHandlerUpdatesDaisyChain) {
-    rdcChainAnnouncementPacketHandlerUpdatesDaisyChain(this);
-}
-
-TEST_F(RDCTests, ackedAnnouncementDoesNotRetransmit) {
-    rdcAckedAnnouncementDoesNotRetransmit(this);
-}
-
-TEST_F(RDCTests, announcementAbandonedAfterMaxRetries) {
-    rdcAnnouncementAbandonedAfterMaxRetries(this);
-}
-
-// ============================================
-// CHAIN DUEL MANAGER TESTS
-// ============================================
-
-TEST_F(ChainDuelManagerTests, roleDerivationWithChampionTopology) {
-    cdmRoleDerivationWithChampionTopology(this);
-}
-
-TEST_F(ChainDuelManagerTests, canInitiateMatchFalseForBounty) {
-    cdmCanInitiateMatchFalseForBounty(this);
-}
-
-TEST_F(ChainDuelManagerTests, confirmLifecycle) {
-    cdmConfirmLifecycle(this);
-}
-
-TEST_F(ChainDuelManagerTests, onChainStateChangedClearsOnDrain) {
-    cdmOnChainStateChangedClearsOnDrain(this);
-}
-
-TEST_F(ChainDuelManagerTests, confirmFromUnknownOriginatorRejected) {
-    cdmConfirmFromUnknownOriginatorRejected(this);
-}
-
-TEST_F(ChainDuelManagerTests, isChampionFalseWithSameRoleOpponent) {
-    cdmIsChampionFalseWithSameRoleOpponent(this);
-}
-
-TEST_F(ChainDuelManagerTests, isChampionFalseInRing) {
-    cdmIsChampionFalseInRing(this);
-}
-
-TEST_F(ChainDuelManagerTests, sendConfirmTargetsChampionMac) {
-    cdmSendConfirmTargetsChampionMac(this);
-}
-
-TEST_F(ChainDuelManagerTests, sendConfirmIncrementsSeqId) {
-    cdmSendConfirmIncrementsSeqId(this);
-}
-
-TEST_F(ChainDuelManagerTests, sendConfirmNoopWhenChampionMacInvalid) {
-    cdmSendConfirmNoopWhenChampionMacInvalid(this);
-}
-
-TEST_F(ChainDuelManagerTests, roleAnnounceUpdatesChampionMac) {
-    cdmRoleAnnounceUpdatesChampionMac(this);
-}
-
-TEST_F(ChainDuelManagerTests, roleAnnounceNoCascadeIfChampionUnchanged) {
-    cdmRoleAnnounceNoCascadeIfChampionUnchanged(this);
-}
-
-TEST_F(ChainDuelManagerTests, broadcastRoleAndChampionSends) {
-    cdmBroadcastRoleAndChampionSends(this);
-}
-
-TEST_F(ChainDuelManagerTests, ackClearsPending) {
-    cdmAckClearsPending(this);
-}
-
-TEST_F(ChainDuelManagerTests, ackFromWrongMacIgnored) {
-    cdmAckFromWrongMacIgnored(this);
-}
-
-TEST_F(ChainDuelManagerTests, retryStatsRecordsLifecycle) {
-    cdmRetryStatsRecordsLifecycle(this);
-}
-
-TEST_F(ChainDuelManagerTests, retransmitAbandonsAfterMax) {
-    cdmRetransmitAbandonsAfterMax(this);
-}
-
-TEST_F(ChainDuelManagerTests, onChainStateBecomesChampionSetsSelfMac) {
-    cdmOnChainStateBecomesChampionSetsSelfMac(this);
-}
-
-TEST_F(ChainDuelManagerTests, supporterKeepsUpstreamChampionMacAfterTransition) {
-    cdmSupporterKeepsUpstreamChampionMacAfterTransition(this);
-}
-
-TEST_F(ChainDuelManagerTests, onChainStateNewSupporterTriggersBroadcast) {
-    cdmOnChainStateNewSupporterTriggersBroadcast(this);
-}
-
-TEST_F(ChainDuelManagerTests, chainDuelThreeDeviceConfirm) {
-    chainDuelThreeDeviceConfirm(this);
-}
-
-TEST_F(ChainDuelManagerTests, chainDuelReconfigRecovers) {
-    chainDuelReconfigRecovers(this);
-}
-
-TEST_F(ChainDuelManagerTests, roleAnnounceFromSupporterJackIgnoresChampionMac) {
-    cdmRoleAnnounceFromSupporterJackIgnoresChampionMac(this);
-}
-
-TEST_F(ChainDuelManagerTests, broadcastToOpponentJackPopulatesRemoteRole) {
-    cdmBroadcastToOpponentJackPopulatesRemoteRole(this);
-}
-
-TEST_F(ChainDuelManagerTests, championToSupporterClearsStaleSelfMac) {
-    cdmChampionToSupporterClearsStaleSelfMac(this);
-}
-
-TEST_F(ChainDuelManagerTests, roleAnnounceFromOppositeRoleOpponentIgnoresChampionMac) {
-    cdmRoleAnnounceFromOppositeRoleOpponentIgnoresChampionMac(this);
-}
-
-TEST_F(ChainDuelManagerTests, gameEventCountdownIsFireAndForget) {
-    cdmGameEventCountdownIsFireAndForget(this);
-}
-
-TEST_F(ChainDuelManagerTests, gameEventWinIsTrackedAndRetried) {
-    cdmGameEventWinIsTrackedAndRetried(this);
-}
-
-TEST_F(ChainDuelManagerTests, gameEventAckClearsPending) {
-    cdmGameEventAckClearsPending(this);
-}
-
-TEST_F(ChainDuelManagerTests, gameEventAbandonsAfterMax) {
-    cdmGameEventAbandonsAfterMax(this);
+TEST_F(RDCHelloTests, chainRingYieldsToHigherHeadAfterEvidenceTimeout) {
+    rdcChainRingYieldsToHigherHeadAfterEvidenceTimeout(this);
 }
 
 // ============================================
-// CHAIN DUEL MULTI-DEVICE FIXTURE TESTS
+// RDC PUBLIC API SURFACE (#159)
 // ============================================
 
-TEST_F(ChainDuelMultiDeviceFixture, chainFormsAndElectsChampion) {
-    cdmMultiDeviceChainFormsAndElectsChampion(this);
+TEST_F(RDCHelloTests, peerMacReadsHelloLink) { rdcPeerMacReadsHelloLink(this); }
+TEST_F(RDCHelloTests, peerUserIdLiftedFromContext) { rdcPeerUserIdLiftedFromContext(this); }
+TEST_F(RDCHelloTests, peerUserIdAbsentForFdnContext) { rdcPeerUserIdAbsentForFdnContext(this); }
+TEST_F(RDCHelloTests, chainRoleChangeFiresOnConnectAndLinkDeath) {
+    rdcChainRoleChangeFiresOnConnectAndLinkDeath(this);
+}
+TEST_F(RDCHelloTests, chainRoleChangeReportsRingLatch) { rdcChainRoleChangeReportsRingLatch(this); }
+TEST_F(RDCHelloTests, unprovenUpstreamIsNeverAdopted) { rdcUnprovenUpstreamIsNeverAdopted(this); }
+TEST_F(RDCHelloTests, emitHelloReadsPublishedSnapshotOnly) {
+    rdcEmitHelloReadsPublishedSnapshotOnly(this);
+}
+TEST_F(RDCHelloTests, pdnCabledOnlyToAnFdnStaysStandalone) {
+    rdcPdnCabledOnlyToAnFdnStaysStandalone(this);
+}
+TEST_F(RDCHelloTests, fdnLeavingTheOutputJackIsNotReportedToTheHead) {
+    rdcFdnLeavingTheOutputJackIsNotReportedToTheHead(this);
+}
+TEST_F(RDCHelloTests, contextOfAnotherKindDoesNotRetypeAConnectedPeer) {
+    rdcContextOfAnotherKindDoesNotRetypeAConnectedPeer(this);
+}
+TEST_F(RDCHelloTests, fdnOnTheOutputJackEndsRelayedRingMembership) {
+    rdcFdnOnTheOutputJackEndsRelayedRingMembership(this);
+}
+TEST_F(RDCHelloTests, fdnOnOneJackLetsAPdnConnectOnTheOther) {
+    rdcFdnOnOneJackLetsAPdnConnectOnTheOther(this);
+}
+TEST(RDCHelloStandalone, fdnNeverAdoptsItsPdnsChainHead) { rdcFdnNeverAdoptsItsPdnsChainHead(); }
+
+// ============================================
+// POSSE MANAGER TESTS
+// ============================================
+
+TEST_F(PosseManagerTests, roleDerivationWithChallengerTopology) {
+    posseRoleDerivationWithChallengerTopology(this);
 }
 
-TEST_F(ChainDuelMultiDeviceFixture, confirmDeliveredToChampion) {
-    cdmMultiDeviceConfirmDeliveredToChampion(this);
+TEST_F(PosseManagerTests, canInitiateMatchRequiresConnectedOpponentJack) {
+    posseCanInitiateMatchRequiresConnectedOpponentJack(this);
 }
 
-TEST_F(ChainDuelMultiDeviceFixture, shootoutFourDeviceFullTournament) {
+TEST_F(PosseManagerTests, canInitiateMatchFalseForBounty) {
+    posseCanInitiateMatchFalseForBounty(this);
+}
+
+TEST_F(PosseManagerTests, confirmLifecycle) { posseConfirmLifecycle(this); }
+
+TEST_F(PosseManagerTests, onChainStateChangedClearsOnDrain) {
+    posseOnChainStateChangedClearsOnDrain(this);
+}
+
+TEST_F(PosseManagerTests, confirmFromUnknownOriginatorRejected) {
+    posseConfirmFromUnknownOriginatorRejected(this);
+}
+
+TEST_F(PosseManagerTests, isChallengerFalseWithSameRoleOpponent) {
+    posseIsChallengerFalseWithSameRoleOpponent(this);
+}
+
+TEST_F(PosseManagerTests, isChallengerFalseInRing) { posseIsChallengerFalseInRing(this); }
+
+TEST_F(PosseManagerTests, sendConfirmTargetsChallengerMac) {
+    posseSendConfirmTargetsChallengerMac(this);
+}
+
+TEST_F(PosseManagerTests, sendConfirmIncrementsSeqId) { posseSendConfirmIncrementsSeqId(this); }
+
+TEST_F(PosseManagerTests, sendConfirmNoopWhenChallengerMacInvalid) {
+    posseSendConfirmNoopWhenChallengerMacInvalid(this);
+}
+
+TEST_F(PosseManagerTests, confirmBufferedUntilOriginatorJoinsChain) {
+    posseConfirmBufferedUntilOriginatorJoinsChain(this);
+}
+
+TEST_F(PosseManagerTests, strangerConfirmsCannotSilenceRealSupporter) {
+    posseStrangerConfirmsCannotSilenceRealSupporter(this);
+}
+
+TEST_F(PosseManagerTests, chainJoinForAnotherChallengerIsIgnored) {
+    posseChainJoinForAnotherChallengerIsIgnored(this);
+}
+
+TEST_F(PosseManagerTests, confirmResentWhenChallengerChanges) {
+    posseConfirmResentWhenChallengerChanges(this);
+}
+
+TEST_F(PosseManagerTests, countdownVoidsStandingConfirm) {
+    posseCountdownVoidsStandingConfirm(this);
+}
+
+TEST_F(PosseManagerTests, headTransferResendsStandingConfirm) {
+    posseHeadTransferResendsStandingConfirm(this);
+}
+
+TEST_F(PosseManagerTests, supporterRoleLossVoidsStandingConfirm) {
+    posseSupporterRoleLossVoidsStandingConfirm(this);
+}
+
+TEST_F(PosseManagerTests, challengerChangeWithoutPressSendsNoConfirm) {
+    posseChallengerChangeWithoutPressSendsNoConfirm(this);
+}
+
+TEST_F(PosseManagerTests, ringClosureClearsTheChallenger) {
+    posseRingClosureClearsTheChallenger(this);
+}
+TEST_F(PosseManagerTests, roleAnnounceWithNoChallengerIsRefused) {
+    posseRoleAnnounceWithNoChallengerIsRefused(this);
+}
+
+TEST_F(PosseManagerTests, roleAnnounceUpdatesChallengerMac) {
+    posseRoleAnnounceUpdatesChallengerMac(this);
+}
+
+TEST_F(PosseManagerTests, roleAnnounceNoCascadeIfChallengerUnchanged) {
+    posseRoleAnnounceNoCascadeIfChallengerUnchanged(this);
+}
+
+TEST_F(PosseManagerTests, broadcastRoleAndChallengerSends) {
+    posseBroadcastRoleAndChallengerSends(this);
+}
+
+TEST_F(PosseManagerTests, newTerminalEventSupersedesThePrevious) {
+    posseNewTerminalEventSupersedesThePrevious(this);
+}
+
+TEST_F(PosseManagerTests, reannouncesAfterSameMacReconnect) {
+    posseReannouncesAfterSameMacReconnect(this);
+}
+
+TEST_F(PosseManagerTests, challengerChangeReachesAToldSupporter) {
+    posseChallengerChangeReachesAToldSupporter(this);
+}
+
+TEST_F(PosseManagerTests, undeliveredSupporterAnnounceIsRetriedByBackstop) {
+    posseUndeliveredSupporterAnnounceIsRetriedByBackstop(this);
+}
+
+TEST_F(PosseManagerTests, announceWaitsForConnectedSupporterJack) {
+    posseAnnounceWaitsForConnectedSupporterJack(this);
+}
+
+TEST_F(PosseManagerTests, ackClearsPending) { posseAckClearsPending(this); }
+
+TEST_F(PosseManagerTests, ackFromWrongMacIgnored) { posseAckFromWrongMacIgnored(this); }
+
+TEST_F(PosseManagerTests, retryStatsRecordsLifecycle) { posseRetryStatsRecordsLifecycle(this); }
+
+TEST_F(PosseManagerTests, retransmitAbandonsWhenSpanRunsOut) {
+    posseRetransmitAbandonsWhenSpanRunsOut(this);
+}
+
+TEST_F(PosseManagerTests, onChainStateBecomesChallengerSetsSelfMac) {
+    posseOnChainStateBecomesChallengerSetsSelfMac(this);
+}
+
+TEST_F(PosseManagerTests, supporterKeepsUpstreamChallengerMacAfterTransition) {
+    posseSupporterKeepsUpstreamChallengerMacAfterTransition(this);
+}
+
+TEST_F(PosseManagerTests, onChainStateNewSupporterTriggersBroadcast) {
+    posseOnChainStateNewSupporterTriggersBroadcast(this);
+}
+
+TEST_F(PosseManagerTests, posseThreeDeviceConfirm) { posseThreeDeviceConfirm(this); }
+
+TEST_F(PosseManagerTests, posseReconfigRecovers) { posseReconfigRecovers(this); }
+
+TEST_F(PosseManagerTests, roleAnnounceFromSupporterJackIgnoresChallengerMac) {
+    posseRoleAnnounceFromSupporterJackIgnoresChallengerMac(this);
+}
+
+TEST_F(PosseManagerTests, challengerToSupporterClearsStaleSelfMac) {
+    posseChallengerToSupporterClearsStaleSelfMac(this);
+}
+
+TEST_F(PosseManagerTests, roleAnnounceFromOppositeRoleOpponentIgnoresChallengerMac) {
+    posseRoleAnnounceFromOppositeRoleOpponentIgnoresChallengerMac(this);
+}
+
+TEST_F(PosseManagerTests, gameEventCountdownIsFireAndForget) {
+    posseGameEventCountdownIsFireAndForget(this);
+}
+
+TEST_F(PosseManagerTests, gameEventWinIsTrackedAndRetried) {
+    posseGameEventWinIsTrackedAndRetried(this);
+}
+
+TEST_F(PosseManagerTests, gameEventAckClearsPending) { posseGameEventAckClearsPending(this); }
+
+TEST_F(PosseManagerTests, gameEventAbandonsWhenSpanRunsOut) {
+    posseGameEventAbandonsWhenSpanRunsOut(this);
+}
+
+// ============================================
+// POSSE MULTI-DEVICE FIXTURE TESTS
+// ============================================
+
+TEST_F(PosseMultiDeviceFixture, chainFormsAndElectsChallenger) {
+    posseMultiDeviceChainFormsAndElectsChallenger(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, confirmDeliveredToChallenger) {
+    posseMultiDeviceConfirmDeliveredToChallenger(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, boostScalesWithChainDepth) {
+    posseMultiDeviceBoostScalesWithChainDepth(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, gameEventReachesDistantSupporter) {
+    posseMultiDeviceGameEventReachesDistantSupporter(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, oneSidedHelloDropoutRecoversChain) {
+    posseMultiDeviceOneSidedHelloDropoutRecoversChain(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, liveRoleFlipAndOneSidedDropoutRecoverMatchGate) {
+    posseMultiDeviceLiveRoleFlipAndOneSidedDropoutRecoverMatchGate(this);
+}
+
+TEST_F(PosseMultiDeviceFixture, shootoutFourDeviceFullTournament) {
     shootoutFourDeviceFullTournament(this);
 }
-TEST_F(ChainDuelMultiDeviceFixture, shootoutEightDeviceFullTournament) {
+TEST_F(PosseMultiDeviceFixture, shootoutEightDeviceFullTournament) {
     shootoutEightDeviceFullTournament(this);
 }
-TEST_F(ChainDuelMultiDeviceFixture, shootoutFourDeviceConsensusAndMatchStart) {
+TEST_F(PosseMultiDeviceFixture, shootoutFourDeviceConsensusAndMatchStart) {
     shootoutFourDeviceConsensusAndMatchStart(this);
+}
+TEST_F(PosseMultiDeviceFixture, shootoutFourDeviceTwoTournamentsBackToBack) {
+    shootoutFourDeviceTwoTournamentsBackToBack(this);
 }
 
 // ============================================
 // SHOOTOUT MANAGER TESTS
 // ============================================
 
-TEST_F(ShootoutManagerTests, coordinatorIsLowestMacAmongConfirmed) { coordinatorIsLowestMacAmongConfirmed(this); }
+TEST_F(ShootoutManagerTests, coordinatorIsTheRingHeadThatDrew) {
+    coordinatorIsTheRingHeadThatDrew(this);
+}
+TEST_F(ShootoutManagerTests, ringClosedAnnouncesRosterToMembers) {
+    ringClosedAnnouncesRosterToMembers(this);
+}
+TEST_F(ShootoutManagerTests, ringClosureFromCoordinatorAnnouncesRing) {
+    ringClosureFromCoordinatorAnnouncesRing(this);
+}
+TEST_F(ShootoutManagerTests, ringClosedBroadcastPromotesOnlyItsOwnMembers) {
+    ringClosedBroadcastPromotesOnlyItsOwnMembers(this);
+}
+TEST_F(ShootoutManagerTests, openRingRefusesProposalDespiteLatchedRoster) {
+    openRingRefusesProposalDespiteLatchedRoster(this);
+}
+TEST_F(ShootoutManagerTests, ringHeadMembersComeFromRdcRoster) {
+    ringHeadMembersComeFromRdcRoster(this);
+}
+TEST_F(ShootoutManagerTests, foreignRingBracketLeavesLiveTournamentIntact) {
+    foreignRingBracketLeavesLiveTournamentIntact(this);
+}
+TEST_F(ShootoutManagerTests, onlyTheRingHeadDrawsTheBracket) {
+    onlyTheRingHeadDrawsTheBracket(this);
+}
+TEST_F(ShootoutManagerTests, memberJoinsOnlyItsRingHeadsBracket) {
+    memberJoinsOnlyItsRingHeadsBracket(this);
+}
+TEST_F(ShootoutManagerTests, headRequiresFreshVotesWhenTheRosterChanges) {
+    headRequiresFreshVotesWhenTheRosterChanges(this);
+}
+TEST_F(ShootoutManagerTests, deviceThatComesToHeadTheRingDrawsTheBracket) {
+    deviceThatComesToHeadTheRingDrawsTheBracket(this);
+}
+TEST_F(ShootoutManagerTests, deviceWaitingOnABracketStillCountsConfirms) {
+    deviceWaitingOnABracketStillCountsConfirms(this);
+}
+TEST_F(ShootoutManagerTests, memberKeepsConfirmingUntilItHoldsABracket) {
+    memberKeepsConfirmingUntilItHoldsABracket(this);
+}
+TEST_F(ShootoutManagerTests, memberTakesItsHeadsRosterDuringTheProposal) {
+    memberTakesItsHeadsRosterDuringTheProposal(this);
+}
+TEST_F(ShootoutManagerTests, followerReacksItsCoordinatorsBracketRetransmit) {
+    followerReacksItsCoordinatorsBracketRetransmit(this);
+}
+TEST_F(ShootoutManagerTests, abortedRingReclaimsWhileStillCabled) {
+    abortedRingReclaimsWhileStillCabled(this);
+}
+TEST_F(ShootoutManagerTests, anAbortRetiresTheMatchTheTournamentPrimed) {
+    anAbortRetiresTheMatchTheTournamentPrimed(this);
+}
+TEST_F(ShootoutManagerTests, aTournamentResetLeavesACableMatchAlone) {
+    aTournamentResetLeavesACableMatchAlone(this);
+}
+TEST_F(ShootoutManagerTests, ringClosedReannouncesWhileMembersUnconfirmed) {
+    ringClosedReannouncesWhileMembersUnconfirmed(this);
+}
+TEST_F(ShootoutManagerTests, laggingRosterDoesNotRunSoloTournament) {
+    laggingRosterDoesNotRunSoloTournament(this);
+}
 TEST_F(ShootoutManagerTests, bracketSizeAndByeMatchMemberCount) { bracketSizeAndByeMatchMemberCount(this); }
 TEST_F(ShootoutManagerTests, localConfirmIsRecordedAndBroadcast) { localConfirmIsRecordedAndBroadcast(this); }
 TEST_F(ShootoutManagerTests, receivingAllConfirmsAdvancesToBracketReveal) { receivingAllConfirmsAdvancesToBracketReveal(this); }
@@ -1725,24 +2079,113 @@ TEST_F(ShootoutManagerTests, confirmRebroadcastsEverySecondDuringProposal) { con
 TEST_F(ShootoutManagerTests, coordinatorBroadcastsBracketOnAdvance) { coordinatorBroadcastsBracketOnAdvance(this); }
 TEST_F(ShootoutManagerTests, bracketAckClearsPendingForThatPeer) { bracketAckClearsPendingForThatPeer(this); }
 TEST_F(ShootoutManagerTests, bracketRetriesThreeTimesThenAborts) { bracketRetriesThreeTimesThenAborts(this); }
-TEST_F(ShootoutManagerTests, matchStartGatedOnAllBracketAcks) { matchStartGatedOnAllBracketAcks(this); }
+TEST_F(ShootoutManagerTests, matchStartWaitsOutTheBracketRevealWindow) {
+    matchStartWaitsOutTheBracketRevealWindow(this);
+}
 TEST_F(ShootoutManagerTests, nonCoordinatorReceivingMatchStartIdentifiesRole) { nonCoordinatorReceivingMatchStartIdentifiesRole(this); }
-TEST_F(ShootoutManagerTests, winnerBroadcastsMatchResultAndAdvancesLocally) { winnerBroadcastsMatchResultAndAdvancesLocally(this); }
-TEST_F(ShootoutManagerTests, matchResultReceivedAdvancesLocalBracket) { matchResultReceivedAdvancesLocalBracket(this); }
-TEST_F(ShootoutManagerTests, drawWatchdogReplaysMatchStart) { drawWatchdogReplaysMatchStart(this); }
-TEST_F(ShootoutManagerTests, peerLostCoordinatorAborts) { peerLostCoordinatorAborts(this); }
-TEST_F(ShootoutManagerTests, peerLostActiveDuelistAborts) { peerLostActiveDuelistAborts(this); }
-TEST_F(ShootoutManagerTests, peerLostSpectatorAborts) { peerLostSpectatorAborts(this); }
+TEST_F(ShootoutManagerTests, pairedPlayerSubmitsBothTimesAndWaits) {
+    pairedPlayerSubmitsBothTimesAndWaits(this);
+}
+TEST_F(ShootoutManagerTests, onlyCoordinatorSnapshotsEliminateFollowers) {
+    onlyCoordinatorSnapshotsEliminateFollowers(this);
+}
+TEST_F(ShootoutManagerTests, resultBeforeTheFirstMatchStartsIsIgnored) {
+    resultBeforeTheFirstMatchStartsIsIgnored(this);
+}
+TEST_F(ShootoutManagerTests, eachMatchGetsItsOwnResultRetry) {
+    eachMatchGetsItsOwnResultRetry(this);
+}
+TEST_F(ShootoutManagerTests, staleResultDoesNotEndTheCurrentMatch) {
+    staleResultDoesNotEndTheCurrentMatch(this);
+}
+TEST_F(ShootoutManagerTests, coordinatorMissingOurResultIsRecoveredBySender) {
+    coordinatorMissingOurResultIsRecoveredBySender(this);
+}
+TEST_F(ShootoutManagerTests, matchStartRetriesToSilentMemberThenAborts) {
+    matchStartRetriesToSilentMemberThenAborts(this);
+}
+TEST_F(ShootoutManagerTests, resetCancelsInFlightFanOuts) { resetCancelsInFlightFanOuts(this); }
+TEST_F(ShootoutManagerTests, spectatorDoesNotRepaintATornDownMatch) {
+    spectatorDoesNotRepaintATornDownMatch(this);
+}
+TEST_F(ShootoutManagerTests, ackIsMatchedBySeqIdAlone) { ackIsMatchedBySeqIdAlone(this); }
+TEST_F(ShootoutManagerTests, reAnnouncedMatchIsNotReplayedOnceFinished) {
+    reAnnouncedMatchIsNotReplayedOnceFinished(this);
+}
+TEST_F(ShootoutManagerTests, abortDoesNotTearDownAFinishedTournament) {
+    abortDoesNotTearDownAFinishedTournament(this);
+}
+TEST_F(ShootoutManagerTests, abandonedMatchStartIsJudgedAgainstItsOwnMatch) {
+    abandonedMatchStartIsJudgedAgainstItsOwnMatch(this);
+}
+TEST_F(ShootoutManagerTests, silentSpectatorDoesNotAbortMatchStart) {
+    silentSpectatorDoesNotAbortMatchStart(this);
+}
 TEST_F(ShootoutManagerTests, finalMatchResultTriggersTournamentEnd) { finalMatchResultTriggersTournamentEnd(this); }
 TEST_F(ShootoutManagerTests, startProposalClearsAllPriorTournamentState) { startProposalClearsAllPriorTournamentState(this); }
 TEST_F(ShootoutManagerTests, tournamentEndRetriesUntilAcked) { tournamentEndRetriesUntilAcked(this); }
 TEST_F(ShootoutManagerTests, matchResultRetriesUntilAcked) { matchResultRetriesUntilAcked(this); }
 TEST_F(ShootoutManagerTests, duplicateMatchResultDoesNotDoubleAdvance) { duplicateMatchResultDoesNotDoubleAdvance(this); }
 TEST_F(ShootoutManagerTests, confirmRecordsPeerName) { confirmRecordsPeerName(this); }
-TEST_F(ShootoutManagerTests, isHunterRestoredAfterTournament) { isHunterRestoredAfterTournament(this); }
-TEST_F(ShootoutManagerTests, localRDCDisconnectIsIdempotent) { localRDCDisconnectIsIdempotent(this); }
-TEST_F(ShootoutManagerTests, shootoutProposalDebouncesTransientLoopBreak) { shootoutProposalDebouncesTransientLoopBreak(this); }
-TEST_F(ShootoutManagerTests, shootoutBracketRevealDebouncesTransientLoopBreak) { shootoutBracketRevealDebouncesTransientLoopBreak(this); }
+TEST_F(ShootoutManagerTests, shootoutLeavesStandingRoleAlone) {
+    shootoutLeavesStandingRoleAlone(this);
+}
+TEST_F(ShootoutManagerTests, aLateResultDoesNotReopenACrownedTournament) {
+    aLateResultDoesNotReopenACrownedTournament(this);
+}
+TEST_F(ShootoutManagerTests, endingSurvivesTheTerminalScreenExit) {
+    endingSurvivesTheTerminalScreenExit(this);
+}
+TEST_F(ShootoutManagerTests, anAbortSurvivesTheAbortedScreenExit) {
+    anAbortSurvivesTheAbortedScreenExit(this);
+}
+TEST_F(ShootoutManagerTests, theEndingOutlivesAReProposal) { theEndingOutlivesAReProposal(this); }
+TEST_F(ShootoutManagerTests, aBracketDoesNotReopenAnEndedTournament) {
+    aBracketDoesNotReopenAnEndedTournament(this);
+}
+TEST_F(ShootoutManagerTests, aLocalWinDoesNotWalkBackAnAbortedTournament) {
+    aLocalWinDoesNotWalkBackAnAbortedTournament(this);
+}
+TEST_F(ShootoutManagerTests, conflictingReportsCannotEliminateBothPlayers) {
+    conflictingReportsCannotEliminateBothPlayers(this);
+}
+TEST_F(ShootoutManagerTests, frameFromANonCoordinatorIsRefused) {
+    frameFromANonCoordinatorIsRefused(this);
+}
+TEST_F(ShootoutManagerTests, admittedFrameWithBadContentIsStillAcked) {
+    admittedFrameWithBadContentIsStillAcked(this);
+}
+TEST_F(ShootoutManagerTests, settledRingBreakAbortsALiveTournament) {
+    settledRingBreakAbortsALiveTournament(this);
+}
+TEST_F(ShootoutManagerTests, abortIsAckedByItsRecipient) { abortIsAckedByItsRecipient(this); }
+TEST_F(ShootoutManagerTests, transientRingBreakDoesNotAbortATournament) {
+    transientRingBreakDoesNotAbortATournament(this);
+}
+TEST_F(ShootoutManagerTests, aFreshTournamentGetsAFullGraceWindow) {
+    aFreshTournamentGetsAFullGraceWindow(this);
+}
+TEST_F(ShootoutManagerTests, abortRuleReachesEveryStateThatDeclaresIt) {
+    abortRuleReachesEveryStateThatDeclaresIt(this);
+}
+TEST_F(ShootoutManagerTests, bracketFanOutIsOneFrameBeyondPeerTable) {
+    bracketFanOutIsOneFrameBeyondPeerTable(this);
+}
+TEST_F(ShootoutManagerTests, bracketRetryIsOneFramePerRound) {
+    bracketRetryIsOneFramePerRound(this);
+}
+TEST_F(ShootoutManagerTests, foreignBracketIsNeitherAdoptedNorAcked) {
+    foreignBracketIsNeitherAdoptedNorAcked(this);
+}
+TEST_F(ShootoutManagerTests, strayRingCommandsLeaveTournamentUntouched) {
+    strayRingCommandsLeaveTournamentUntouched(this);
+}
+TEST_F(ShootoutManagerTests, matchIndexAdvancesMonotonicallyAcrossRounds) {
+    matchIndexAdvancesMonotonicallyAcrossRounds(this);
+}
+TEST_F(ShootoutManagerTests, resultRetryIsReturnedByTournamentReset) {
+    resultRetryIsReturnedByTournamentReset(this);
+}
 
 // ============================================
 // MAIN

@@ -14,6 +14,7 @@
  */
 class NativePrefsDriver : public StorageDriverInterface {
 public:
+    /** Registers the namespaces this driver will accept; any other throws. */
     NativePrefsDriver(const std::string& name, std::initializer_list<const char*> namespaces)
         : StorageDriverInterface(name) {
         for (const char* ns : namespaces) {
@@ -21,59 +22,69 @@ public:
         }
     }
 
+    /** Nothing owned: both maps clean themselves up. */
     ~NativePrefsDriver() override = default;
 
+    /** Always succeeds; there is no backing store to open. */
     int initialize() override { return 0; }
+    /** No periodic work. */
     void exec() override {}
 
+    /** Stores a string under a registered namespace; returns its length. */
     size_t write(const std::string& ns, const std::string& key, const std::string& value) override {
         requireRegisteredNamespace(ns);
-        stringStorage_[compositeKey(ns, key)] = value;
+        stringStorage[compositeKey(ns, key)] = value;
         return value.size();
     }
 
+    /** Reads a string back, or `defaultValue` when the key is unset. */
     std::string read(const std::string& ns, const std::string& key, const std::string& defaultValue) override {
         requireRegisteredNamespace(ns);
-        auto it = stringStorage_.find(compositeKey(ns, key));
-        return it != stringStorage_.end() ? it->second : defaultValue;
+        auto it = stringStorage.find(compositeKey(ns, key));
+        return it != stringStorage.end() ? it->second : defaultValue;
     }
 
+    /** Drops both the string and byte entries for one key. */
     bool remove(const std::string& ns, const std::string& key) override {
         requireRegisteredNamespace(ns);
         const std::string composite = compositeKey(ns, key);
         bool removed = false;
-        if (stringStorage_.erase(composite) > 0) {
+        if (stringStorage.erase(composite) > 0) {
             removed = true;
         }
-        if (ucharStorage_.erase(composite) > 0) {
+        if (ucharStorage.erase(composite) > 0) {
             removed = true;
         }
         return removed;
     }
 
+    /** Drops every entry in one namespace. */
     bool clear(const std::string& ns) override {
         requireRegisteredNamespace(ns);
         const std::string prefix = ns + "/";
-        for (auto it = stringStorage_.begin(); it != stringStorage_.end(); ) {
-            it = it->first.rfind(prefix, 0) == 0 ? stringStorage_.erase(it) : ++it;
+        for (auto it = stringStorage.begin(); it != stringStorage.end();) {
+            it = it->first.rfind(prefix, 0) == 0 ? stringStorage.erase(it) : ++it;
         }
-        for (auto it = ucharStorage_.begin(); it != ucharStorage_.end(); ) {
-            it = it->first.rfind(prefix, 0) == 0 ? ucharStorage_.erase(it) : ++it;
+        for (auto it = ucharStorage.begin(); it != ucharStorage.end();) {
+            it = it->first.rfind(prefix, 0) == 0 ? ucharStorage.erase(it) : ++it;
         }
         return true;
     }
 
+    /** No backing store to flush or close. */
     void end() override {}
 
+    /** Reads one byte back, or `defaultValue` when the key is unset. */
     uint8_t readUChar(const std::string& ns, const std::string& key, uint8_t defaultValue) override {
         requireRegisteredNamespace(ns);
-        auto it = ucharStorage_.find(compositeKey(ns, key));
-        return it != ucharStorage_.end() ? it->second : defaultValue;
+        auto it = ucharStorage.find(compositeKey(ns, key));
+        return it != ucharStorage.end() ? it->second : defaultValue;
     }
 
+    /** Stores one byte under a registered namespace; throws if it is not one. */
     size_t writeUChar(const std::string& ns, const std::string& key, uint8_t value) override {
         requireRegisteredNamespace(ns);
-        ucharStorage_[compositeKey(ns, key)] = value;
+        ucharStorage[compositeKey(ns, key)] = value;
         return 1;
     }
 
@@ -84,11 +95,11 @@ private:
 
     void requireRegisteredNamespace(const std::string& ns) const {
         if (registeredNamespaces.find(ns) == registeredNamespaces.end()) {
-            throw UnknownStorageNamespaceException(ns);
+            throw UnknownStorageNamespaceException(ns);  // catastrophic: unregistered namespace
         }
     }
 
     std::set<std::string> registeredNamespaces;
-    std::map<std::string, std::string> stringStorage_;
-    std::map<std::string, uint8_t> ucharStorage_;
+    std::map<std::string, std::string> stringStorage;
+    std::map<std::string, uint8_t> ucharStorage;
 };

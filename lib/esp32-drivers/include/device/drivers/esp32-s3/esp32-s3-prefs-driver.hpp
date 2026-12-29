@@ -22,6 +22,7 @@
  */
 class Esp32S3PrefsDriver : public StorageDriverInterface {
 public:
+    /** Registers one NVS handle slot per namespace; any other name throws. */
     Esp32S3PrefsDriver(const std::string& name, std::initializer_list<const char*> namespaces)
         : StorageDriverInterface(name) {
         for (const char* ns : namespaces) {
@@ -29,10 +30,12 @@ public:
         }
     }
 
+    /** Closes every namespace handle this driver opened. */
     ~Esp32S3PrefsDriver() override {
         endAllNamespaces();
     }
 
+    /** Begins each namespace read-write. Non-zero when one refuses to open. */
     int initialize() override {
         // nvs_flash_init() is the platform's job, in main before any driver. It
         // is idempotent, so the cost of calling it twice is nil; the reason it
@@ -47,8 +50,10 @@ public:
         return 0;
     }
 
+    /** No periodic work. */
     void exec() override {}
 
+    /** Stores a string under `ns`; returns the number of bytes written. */
     size_t write(const std::string& ns, const std::string& key, const std::string& value) override {
         nvs_handle_t handle = requireHandle(ns);
         if (nvs_set_str(handle, key.c_str(), value.c_str()) != ESP_OK) {
@@ -62,6 +67,7 @@ public:
         return value.size();
     }
 
+    /** Reads a string back, or `defaultValue` when the key is unset. */
     std::string read(const std::string& ns, const std::string& key, const std::string& defaultValue) override {
         nvs_handle_t handle = requireHandle(ns);
         size_t length = 0;
@@ -75,6 +81,7 @@ public:
         return std::string(buffer.data());
     }
 
+    /** Drops one key from `ns`. */
     bool remove(const std::string& ns, const std::string& key) override {
         nvs_handle_t handle = requireHandle(ns);
         if (nvs_erase_key(handle, key.c_str()) != ESP_OK) {
@@ -83,6 +90,7 @@ public:
         return nvs_commit(handle) == ESP_OK;
     }
 
+    /** Drops every key in `ns`. */
     bool clear(const std::string& ns) override {
         nvs_handle_t handle = requireHandle(ns);
         if (nvs_erase_all(handle) != ESP_OK) {
@@ -91,10 +99,12 @@ public:
         return nvs_commit(handle) == ESP_OK;
     }
 
+    /** Closes every namespace handle; the driver is unusable afterwards. */
     void end() override {
         endAllNamespaces();
     }
 
+    /** Reads one byte back, or `defaultValue` when the key is unset. */
     uint8_t readUChar(const std::string& ns, const std::string& key, uint8_t defaultValue) override {
         nvs_handle_t handle = requireHandle(ns);
         uint8_t value = 0;
@@ -104,6 +114,7 @@ public:
         return value;
     }
 
+    /** Stores one byte under `ns`. */
     size_t writeUChar(const std::string& ns, const std::string& key, uint8_t value) override {
         nvs_handle_t handle = requireHandle(ns);
         if (nvs_set_u8(handle, key.c_str(), value) != ESP_OK) {
@@ -119,7 +130,7 @@ private:
     nvs_handle_t requireHandle(const std::string& ns) {
         auto it = namespaceHandles.find(ns);
         if (it == namespaceHandles.end()) {
-            throw UnknownStorageNamespaceException(ns);
+            throw UnknownStorageNamespaceException(ns);  // catastrophic: unregistered namespace
         }
         return it->second;
     }
