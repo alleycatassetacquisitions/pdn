@@ -94,7 +94,7 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
 }
 
 static void setup() {
-    const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
+    const CrashLogger::BootContext boot = CrashLogger::takeBootContext();
 
     // Construct platform drivers first — logging and timers depend on these.
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);
@@ -106,7 +106,7 @@ static void setup() {
     // Remaining drivers (safe to log now)
     displayDriver = new SSD1309U8G2Driver(
         DISPLAY_DRIVER_NAME, fdnDisplayCS, fdnDisplayDC, fdnDisplayRST);
-    StorageBoot::initialize(*displayDriver, fdnPrimaryButtonPin, fdnSecondaryButtonPin);
+    StorageBoot::initialize(*displayDriver, fdnPrimaryButtonPin, fdnSecondaryButtonPin, boot);
     primaryButtonDriver   = new Esp32S31ButtonDriver(PRIMARY_BUTTON_DRIVER_NAME,   fdnPrimaryButtonPin);
     secondaryButtonDriver = new Esp32S31ButtonDriver(SECONDARY_BUTTON_DRIVER_NAME, fdnSecondaryButtonPin);
     tertiaryButtonDriver  = new Esp32S31ButtonDriver(TERTIARY_BUTTON_DRIVER_NAME,  fdnTertiaryButtonPin);
@@ -155,7 +155,7 @@ static void setup() {
     setupEspNow(peerCommsDriver);
 
     crashLogger = new CrashLogger(storageDriver, fdn->getWirelessManager());
-    crashLogger->capture(crashedBootUptimeMs);
+    crashLogger->capture(boot);
     crashLogger->transmitPending();
     // After transmitPending(): a broadcast in flight when ESP-NOW shuts down wedges its send queue.
     remotePlayerManager->StartBroadcastingPlayerInfo(&fdnPlayer, PLAYER_BROADCAST_INTERVAL_MS);

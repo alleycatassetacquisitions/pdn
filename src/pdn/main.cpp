@@ -93,7 +93,7 @@ void setupEspNow(RemoteDebugManager* remoteDebugManager, PeerCommsInterface* pee
 }
 
 static void setup() {
-    const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
+    const CrashLogger::BootContext boot = CrashLogger::takeBootContext();
 
     // Construct drivers FIRST (before anything that might use logging or timers)
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);
@@ -107,7 +107,7 @@ static void setup() {
 
     // Now construct remaining drivers (safe to use logging and timers now)
     displayDriver = new SSD1306U8G2Driver(DISPLAY_DRIVER_NAME, displayCS, displayDC, displayRST);
-    StorageBoot::initialize(*displayDriver, primaryButtonPin, secondaryButtonPin);
+    StorageBoot::initialize(*displayDriver, primaryButtonPin, secondaryButtonPin, boot);
     primaryButtonDriver = new Esp32S31ButtonDriver(PRIMARY_BUTTON_DRIVER_NAME, primaryButtonPin);
     secondaryButtonDriver = new Esp32S31ButtonDriver(SECONDARY_BUTTON_DRIVER_NAME, secondaryButtonPin);
     lightDriver = new WS2812BLedStripDriver(LIGHT_DRIVER_NAME, displayLightsPin, gripLightsPin,
@@ -160,7 +160,7 @@ static void setup() {
     setupEspNow(remoteDebugManager, peerCommsDriver);
 
     crashLogger = new CrashLogger(storageDriver, pdn->getWirelessManager());
-    crashLogger->capture(crashedBootUptimeMs);
+    crashLogger->capture(boot);
     crashLogger->transmitPending();
 
     gameSession = new GameSession(playerProvider->getPlayer(), pdn, symbolWirelessManager);
