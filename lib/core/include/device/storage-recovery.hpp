@@ -5,15 +5,17 @@
 /** One decision per prompt. A held button must not carry into the next prompt. */
 class StorageRecovery {
 public:
+    enum class Screen { REBOOT_ONLY, OFFER_RESET, CONFIRM };
     enum class Action { WAIT, RESTART, CONFIRM, CANCEL, ERASE };
 
     /** A new prompt starts disarmed, including when buttons are down at power-on. */
-    explicit StorageRecovery(bool confirming, uint32_t now)
-        : confirming(confirming)
+    explicit StorageRecovery(Screen screen, uint32_t now)
+        : screen(screen)
         , openedAt(now) {}
 
     /** Poll with the number of pressed recovery buttons and monotonic milliseconds. */
     Action sample(unsigned pressed, uint32_t now) {
+        const bool confirming = screen == Screen::CONFIRM;
         if (confirming && now - openedAt >= CONFIRM_WINDOW_MS) return Action::CANCEL;
         if (pressed != previous) {
             previous = pressed;
@@ -31,7 +33,8 @@ public:
         if (pressed == 2) {
             // Releasing an interrupted chord one button at a time is not a tap.
             gesture = Gesture::CHORD;
-            if (elapsed >= (confirming ? CONFIRM_HOLD_MS : RESET_HOLD_MS)) {
+            const uint32_t required = confirming ? CONFIRM_HOLD_MS : RESET_HOLD_MS;
+            if (screen != Screen::REBOOT_ONLY && elapsed >= required) {
                 return confirming ? Action::ERASE : Action::CONFIRM;
             }
         }
@@ -44,7 +47,7 @@ private:
     static constexpr uint32_t RESET_HOLD_MS = 10000;
     static constexpr uint32_t CONFIRM_HOLD_MS = 2000;
     static constexpr uint32_t CONFIRM_WINDOW_MS = 20000;
-    const bool confirming;
+    const Screen screen;
     const uint32_t openedAt;
     Gesture gesture = Gesture::LOCKED;
     unsigned previous = 0;

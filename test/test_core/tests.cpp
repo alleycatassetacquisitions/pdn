@@ -995,21 +995,37 @@ TEST_F(MatchManagerTestSuite, roleMismatchClearsInitiatorMatch) {
 // STORAGE / NVS NAMESPACE TESTS
 // ============================================
 
+TEST(StorageRecoveryTest, rebootOnlyIgnoresResetHoldsButAcceptsTheNextTap) {
+    using Action = StorageRecovery::Action;
+    StorageRecovery prompt(StorageRecovery::Screen::REBOOT_ONLY, 0);
+    prompt.sample(0, 100);
+    prompt.sample(2, 200);
+    EXPECT_EQ(prompt.sample(2, 30200), Action::WAIT);
+    prompt.sample(0, 30300);
+    EXPECT_EQ(prompt.sample(0, 30400), Action::WAIT);
+    prompt.sample(1, 30500);
+    prompt.sample(1, 30600);
+    prompt.sample(0, 30700);
+    EXPECT_EQ(prompt.sample(0, 30800), Action::RESTART);
+}
+
 TEST(StorageRecoveryTest, singleTapRestartsOrCancelsOnlyOnRelease) {
     using Action = StorageRecovery::Action;
-    for (bool confirming : {false, true}) {
-        StorageRecovery prompt(confirming, 0);
+    using Screen = StorageRecovery::Screen;
+    for (Screen screen : {Screen::OFFER_RESET, Screen::CONFIRM}) {
+        StorageRecovery prompt(screen, 0);
         prompt.sample(0, 100);
         prompt.sample(1, 200);
         EXPECT_EQ(prompt.sample(1, 300), Action::WAIT);
         EXPECT_EQ(prompt.sample(0, 400), Action::WAIT);
-        EXPECT_EQ(prompt.sample(0, 500), confirming ? Action::CANCEL : Action::RESTART);
+        const Action expected = screen == Screen::CONFIRM ? Action::CANCEL : Action::RESTART;
+        EXPECT_EQ(prompt.sample(0, 500), expected);
     }
 }
 
 TEST(StorageRecoveryTest, interruptedHoldAndStaggeredReleaseDoNotRestartOrArmReset) {
     using Action = StorageRecovery::Action;
-    StorageRecovery prompt(false, 0);
+    StorageRecovery prompt(StorageRecovery::Screen::OFFER_RESET, 0);
     prompt.sample(0, 100);
     prompt.sample(1, 200);
     prompt.sample(1, 300);
@@ -1026,8 +1042,9 @@ TEST(StorageRecoveryTest, interruptedHoldAndStaggeredReleaseDoNotRestartOrArmRes
 
 TEST(StorageRecoveryTest, heldAtBootOrAcrossConfirmationRequiresFreshPress) {
     using Action = StorageRecovery::Action;
-    for (bool confirming : {false, true}) {
-        StorageRecovery prompt(confirming, 0);
+    using Screen = StorageRecovery::Screen;
+    for (Screen screen : {Screen::OFFER_RESET, Screen::CONFIRM}) {
+        StorageRecovery prompt(screen, 0);
         prompt.sample(2, 10);
         EXPECT_EQ(prompt.sample(2, 11000), Action::WAIT);
         prompt.sample(0, 11200);
@@ -1038,7 +1055,7 @@ TEST(StorageRecoveryTest, heldAtBootOrAcrossConfirmationRequiresFreshPress) {
 
 TEST(StorageRecoveryTest, confirmRequiresTwoContinuousSecondsAfterRelease) {
     using Action = StorageRecovery::Action;
-    StorageRecovery prompt(true, 0);
+    StorageRecovery prompt(StorageRecovery::Screen::CONFIRM, 0);
     prompt.sample(2, 10);
     prompt.sample(0, 200);
     prompt.sample(0, 300);
@@ -1052,7 +1069,7 @@ TEST(StorageRecoveryTest, confirmRequiresTwoContinuousSecondsAfterRelease) {
 
 TEST(StorageRecoveryTest, timeoutWinsOverConfirmationEvenAcrossClockWrap) {
     constexpr uint32_t START = UINT32_MAX - 500;
-    StorageRecovery prompt(true, START);
+    StorageRecovery prompt(StorageRecovery::Screen::CONFIRM, START);
     prompt.sample(0, START + 100);
     prompt.sample(2, START + 18000);
     EXPECT_EQ(prompt.sample(2, START + 20000), StorageRecovery::Action::CANCEL);

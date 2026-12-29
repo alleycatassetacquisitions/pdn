@@ -100,10 +100,7 @@ public:
     /** Call every loop() pass. */
     static void noteUptime();
 
-    /**
-     * Records the last reset if it was not a clean one. Runs once; safe to
-     * call before the radio exists, since it only touches storage.
-     */
+    /** Captures the original reset once if abnormal or accompanied by a core dump. */
     void capture(const BootContext& boot) {
         if (hasCaptured) return;
         hasCaptured = true;

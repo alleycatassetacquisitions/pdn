@@ -34,7 +34,8 @@ inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t s
     // Keep a pending OTA image watched without running the normal loop that confirms it.
     const bool watched = esp_task_wdt_status(nullptr) == ESP_OK;
     PlatformClock* clock = SimpleTimer::getPlatformClock();
-    enum class Screen { REBOOT_ONLY, OFFER_RESET, CONFIRM };
+    using Action = StorageRecovery::Action;
+    using Screen = StorageRecovery::Screen;
     Screen screen = Screen::REBOOT_ONLY;
     if (status == ESP_ERR_NVS_NO_FREE_PAGES || status == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         screen = Screen::OFFER_RESET;
@@ -62,26 +63,25 @@ inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t s
             continue;
         }
 
-        StorageRecovery prompt(confirming, clock->milliseconds());
-        StorageRecovery::Action action;
+        StorageRecovery prompt(screen, clock->milliseconds());
+        Action action;
         do {
             vTaskDelay(pdMS_TO_TICKS(10));
             if (watched) esp_task_wdt_reset();
             const unsigned pressed =
             inputReady ? !gpio_get_level(primary) + !gpio_get_level(secondary) : 0;
             action = prompt.sample(pressed, clock->milliseconds());
-        } while (action == StorageRecovery::Action::WAIT);
+        } while (action == Action::WAIT);
 
-        if (action == StorageRecovery::Action::RESTART) boot.restartBeforeCapture();
-        if (screen == Screen::REBOOT_ONLY) continue;
-        if (action == StorageRecovery::Action::ERASE) {
+        if (action == Action::RESTART) boot.restartBeforeCapture();
+        if (action == Action::ERASE) {
             const esp_err_t result = nvs_flash_erase();
             if (result == ESP_OK) boot.restartBeforeCapture();
             LOG_E("NVS", "nvs_flash_erase failed: %s", esp_err_to_name(result));
             title = "Erase failed";
             screen = Screen::REBOOT_ONLY;
         } else {
-            screen = confirming ? Screen::OFFER_RESET : Screen::CONFIRM;
+            screen = action == Action::CONFIRM ? Screen::CONFIRM : Screen::OFFER_RESET;
         }
     }
 }

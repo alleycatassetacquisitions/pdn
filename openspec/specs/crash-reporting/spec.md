@@ -47,7 +47,7 @@ At boot, after non-volatile storage is initialized, the device SHALL inspect the
 - **THEN** the application logs the error and stops at a recovery screen before gameplay, radio startup or crash capture, without inspecting or erasing the core dump
 - **AND** tapping either primary or secondary button restarts without requesting an erase; restarting a pending OTA image still follows the normal rollback policy
 - **AND** only `ESP_ERR_NVS_NO_FREE_PAGES` and `ESP_ERR_NVS_NEW_VERSION_FOUND` offer a reset
-- **AND** a software restart from recovery carries the original reset reason and uptime through RTC memory for capture on the next successful boot; a new fault or loss of power supersedes that context
+- **AND** a software restart from recovery carries the original reset reason and uptime through RTC memory for compatible firmware to capture on the next successful boot; a new fault, power loss or rollback to older firmware can lose that context
 
 #### Scenario: Operator resets storage after an initialization failure
 - **WHEN** reset is available and the operator holds the primary and secondary buttons together for 10 seconds
