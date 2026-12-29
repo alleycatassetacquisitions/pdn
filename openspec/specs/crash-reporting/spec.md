@@ -42,6 +42,11 @@ At boot, after non-volatile storage is initialized, the device SHALL inspect the
 - Every crash record SHALL include the firmware commit hash (up to `8` ASCII characters, or `"unknown"` when built without commit metadata).
 - After inspecting a core-dump summary, the device SHALL erase the core-dump flash partition so that a subsequent clean reset cannot re-ingest the same core dump.
 
+#### Scenario: Default NVS initialization fails at boot
+- **WHEN** default NVS initialization fails on a PDN or FDN
+- **THEN** the application logs the error without requesting a partition erase or retry
+- **AND** skips crash capture on that boot without inspecting or erasing the core dump
+
 #### Scenario: Deliberate software restart without core dump is ignored
 - **WHEN** the device restarts for an OTA firmware switch or deliberate reboot and no core-dump summary exists in flash
 - **THEN** no crash record is created and `crash_sequence_number` is unchanged
