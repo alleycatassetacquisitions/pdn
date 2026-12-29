@@ -29,7 +29,7 @@ inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t s
     const bool inputReady = gpio_config(&buttons) == ESP_OK;
     if (!inputReady) LOG_E("NVS", "Recovery buttons unavailable");
     display.initialize();
-    display.setGlyphMode(FontMode::TEXT_INVERTED_SMALL);
+    display.useRecoveryFont();
 
     // Keep a pending OTA image watched without running the normal loop that confirms it.
     const bool watched = esp_task_wdt_status(nullptr) == ESP_OK;
@@ -43,18 +43,18 @@ inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t s
     const char* title = "Storage error";
     for (;;) {
         const bool confirming = screen == Screen::CONFIRM;
-        display.invalidateScreen()->drawCenteredText(confirming ? "Wipe data?" : title, 12);
+        display.invalidateScreen()->drawCenteredText(confirming ? "Erase all data?" : title, 11);
         if (!inputReady) {
             display.drawCenteredText("Power cycle", 42);
         } else if (confirming) {
-            display.drawCenteredText("Release 1+2", 28);
-            display.drawCenteredText("Hold 2s: yes", 44);
-            display.drawCenteredText("Tap: cancel", 60);
+            display.drawCenteredText("Release both", 27);
+            display.drawCenteredText("Hold both 2 sec", 43);
+            display.drawCenteredText("Tap to cancel", 60);
         } else {
-            display.drawCenteredText("Tap: reboot", 28);
+            display.drawCenteredText("Tap to restart", 26);
             if (screen == Screen::OFFER_RESET) {
-                display.drawCenteredText("Reset NVS:", 44);
-                display.drawCenteredText("1+2: hold 10s", 60);
+                display.drawCenteredText("Hold both buttons", 45);
+                display.drawCenteredText("10 sec to erase", 60);
             }
         }
         display.render();

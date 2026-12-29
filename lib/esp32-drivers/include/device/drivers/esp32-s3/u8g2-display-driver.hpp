@@ -115,6 +115,9 @@ public:
 
     int getWidth() override { return 128; }
 
+    /** Keep recovery instructions distinct from the game's stylized text. */
+    void useRecoveryFont() { u8g2_SetFont(&screen, u8g2_font_helvB10_tr); }
+
     Display* setGlyphMode(FontMode mode) override {
         switch (mode) {
             case FontMode::TEXT:
