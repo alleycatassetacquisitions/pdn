@@ -49,6 +49,11 @@ public:
         return 0;
     }
 
+    /** A failed SPI setup or transfer means the operator may not have seen a prompt. */
+    bool hasTransferError() const {
+        return context.dmaScratch == nullptr || context.transferFailed;
+    }
+
     void exec() override {
         // Display updates happen on render(), no periodic execution needed
     }

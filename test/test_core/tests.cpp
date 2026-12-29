@@ -26,6 +26,7 @@
 #include "reliable-channel-tests.hpp"
 #include "reliable-transport-tests.hpp"
 #include "storage-tests.hpp"
+#include "device/storage-recovery.hpp"
 #include "remote-player-tests.hpp"
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
@@ -993,6 +994,69 @@ TEST_F(MatchManagerTestSuite, roleMismatchClearsInitiatorMatch) {
 // ============================================
 // STORAGE / NVS NAMESPACE TESTS
 // ============================================
+
+TEST(StorageRecoveryTest, singleTapRestartsOrCancelsOnlyOnRelease) {
+    using Action = StorageRecovery::Action;
+    for (bool confirming : {false, true}) {
+        StorageRecovery prompt(confirming, 0);
+        prompt.sample(0, 100);
+        prompt.sample(1, 200);
+        EXPECT_EQ(prompt.sample(1, 300), Action::WAIT);
+        EXPECT_EQ(prompt.sample(0, 400), Action::WAIT);
+        EXPECT_EQ(prompt.sample(0, 500), confirming ? Action::CANCEL : Action::RESTART);
+    }
+}
+
+TEST(StorageRecoveryTest, interruptedHoldAndStaggeredReleaseDoNotRestartOrArmReset) {
+    using Action = StorageRecovery::Action;
+    StorageRecovery prompt(false, 0);
+    prompt.sample(0, 100);
+    prompt.sample(1, 200);
+    prompt.sample(1, 300);
+    prompt.sample(2, 400);
+    EXPECT_EQ(prompt.sample(2, 10399), Action::WAIT);
+    prompt.sample(1, 10400);
+    prompt.sample(1, 10500);
+    prompt.sample(0, 10600);
+    EXPECT_EQ(prompt.sample(0, 10700), Action::WAIT);
+    prompt.sample(2, 10800);
+    EXPECT_EQ(prompt.sample(2, 10900), Action::WAIT);
+    EXPECT_EQ(prompt.sample(2, 20800), Action::CONFIRM);
+}
+
+TEST(StorageRecoveryTest, heldAtBootOrAcrossConfirmationRequiresFreshPress) {
+    using Action = StorageRecovery::Action;
+    for (bool confirming : {false, true}) {
+        StorageRecovery prompt(confirming, 0);
+        prompt.sample(2, 10);
+        EXPECT_EQ(prompt.sample(2, 11000), Action::WAIT);
+        prompt.sample(0, 11200);
+        prompt.sample(2, 11210);
+        EXPECT_EQ(prompt.sample(2, 14000), Action::WAIT);
+    }
+}
+
+TEST(StorageRecoveryTest, confirmRequiresTwoContinuousSecondsAfterRelease) {
+    using Action = StorageRecovery::Action;
+    StorageRecovery prompt(true, 0);
+    prompt.sample(2, 10);
+    prompt.sample(0, 200);
+    prompt.sample(0, 300);
+    prompt.sample(2, 400);
+    EXPECT_EQ(prompt.sample(2, 2399), Action::WAIT);
+    prompt.sample(1, 2400);
+    prompt.sample(2, 2500);
+    EXPECT_EQ(prompt.sample(2, 4499), Action::WAIT);
+    EXPECT_EQ(prompt.sample(2, 4500), Action::ERASE);
+}
+
+TEST(StorageRecoveryTest, timeoutWinsOverConfirmationEvenAcrossClockWrap) {
+    constexpr uint32_t START = UINT32_MAX - 500;
+    StorageRecovery prompt(true, START);
+    prompt.sample(0, START + 100);
+    prompt.sample(2, START + 18000);
+    EXPECT_EQ(prompt.sample(2, START + 20000), StorageRecovery::Action::CANCEL);
+}
 
 TEST(StorageDriver, unknownNamespaceThrowsOnWrite) {
     storageUnknownNamespaceThrowsOnWrite();

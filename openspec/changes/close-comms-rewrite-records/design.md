@@ -22,4 +22,4 @@
 ## Decisions
 
 - **Beacon trigger over cable-only** (owner ruling). Crash records from PDNs never plugged into an FDN still arrive. Without tags (record authentication, #486), a device posing as an FDN can make PDNs retire records; the gate covers this. An FDN-side direct-peer check is possible later.
-- **Default NVS initialization failure at boot:** Neither device requests a partition erase or retries initialization. A full or incompatible partition may still contain pending records. Crash capture is skipped on that boot.
+- **Default NVS initialization failure at boot:** Stop before crash capture and gameplay. Pending records may still be recoverable. Never automatically erase them; offer an explicit NVS reset only for a missing spare page or incompatible format.

@@ -1,7 +1,5 @@
-#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <nvs_flash.h>
 
 // How long the splash screen stays up before the first app mounts.
 constexpr unsigned long SPLASH_HOLD_MS = 2000;
@@ -16,6 +14,7 @@ constexpr unsigned long SPLASH_HOLD_MS = 2000;
 #include "device/drivers/esp32-s3/esp32-s3-http-client-driver.hpp"
 #include "device/drivers/esp32-s3/esp-now-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
+#include "device/drivers/esp32-s3/storage-boot.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
 
 #include "fdn-constants.hpp"
@@ -96,13 +95,6 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
 
 static void setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
-    // Before any driver, because two of them need it and neither can bring it
-    // up for the other: esp_wifi_init() fails with ESP_ERR_NVS_NOT_INITIALIZED
-    // and the preferences driver cannot open a namespace.
-    const esp_err_t nvsStatus = nvs_flash_init();
-    if (nvsStatus != ESP_OK) {
-        ESP_LOGE("FDN", "nvs_flash_init failed: %s", esp_err_to_name(nvsStatus));
-    }
 
     // Construct platform drivers first — logging and timers depend on these.
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);
@@ -114,6 +106,7 @@ static void setup() {
     // Remaining drivers (safe to log now)
     displayDriver = new SSD1309U8G2Driver(
         DISPLAY_DRIVER_NAME, fdnDisplayCS, fdnDisplayDC, fdnDisplayRST);
+    StorageBoot::initialize(*displayDriver, fdnPrimaryButtonPin, fdnSecondaryButtonPin);
     primaryButtonDriver   = new Esp32S31ButtonDriver(PRIMARY_BUTTON_DRIVER_NAME,   fdnPrimaryButtonPin);
     secondaryButtonDriver = new Esp32S31ButtonDriver(SECONDARY_BUTTON_DRIVER_NAME, fdnSecondaryButtonPin);
     tertiaryButtonDriver  = new Esp32S31ButtonDriver(TERTIARY_BUTTON_DRIVER_NAME,  fdnTertiaryButtonPin);
@@ -162,10 +155,7 @@ static void setup() {
     setupEspNow(peerCommsDriver);
 
     crashLogger = new CrashLogger(storageDriver, fdn->getWirelessManager());
-    // Capture can discard the core dump even when storage cannot save the record.
-    if (nvsStatus == ESP_OK) {
-        crashLogger->capture(crashedBootUptimeMs);
-    }
+    crashLogger->capture(crashedBootUptimeMs);
     crashLogger->transmitPending();
     // After transmitPending(): a broadcast in flight when ESP-NOW shuts down wedges its send queue.
     remotePlayerManager->StartBroadcastingPlayerInfo(&fdnPlayer, PLAYER_BROADCAST_INTERVAL_MS);
