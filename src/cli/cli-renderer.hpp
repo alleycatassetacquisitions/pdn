@@ -204,7 +204,7 @@ private:
      */
     void renderDevicePanel(DeviceInstance& device, bool isSelected = false) {
         int stateId = device.getCurrentStateId();
-        
+
         // Update state history
         device.updateStateHistory(stateId);
         
