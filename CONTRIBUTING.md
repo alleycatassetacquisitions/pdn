@@ -23,6 +23,22 @@ Before contributing, please ensure that you follow these steps:
 
 ### Architecture in Practice
 
+#### Common activity lifecycle
+
+Use this sequence as a guide when designing a PDN activity:
+
+**Idle → Connection → Countdown → Match → Results → Idle**
+
+| Phase | Responsibility |
+| --- | --- |
+| Idle | Detect an opportunity to participate. |
+| Connection | Identify participants, negotiate roles and confirm readiness. |
+| Countdown | Show players when to act. |
+| Match | Run the activity and collect player input. |
+| Results | Resolve the outcome, show feedback and return to idle. |
+
+These phases describe responsibilities, not required screens or states. Skip, combine, repeat or subdivide them to fit the activity. For example, a tournament can repeat Countdown and Match for each pairing before showing final standings. Express that flow in the existing state machine rather than adding empty states or a separate phase tracker.
+
 #### Behavior follows lifecycle
 
 Before adding a manager, a flag, or a `getCurrentState()` check, ask which existing state owns the action. The state machine selects the active state and handles transitions. Let that state decide how to respond while it is mounted.
