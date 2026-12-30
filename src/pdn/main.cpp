@@ -92,8 +92,9 @@ void setupEspNow(RemoteDebugManager* remoteDebugManager, PeerCommsInterface* pee
     remoteDebugManager);
 }
 
-static void setup() {
+static bool setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
+    if (!StorageBoot::initialize()) return false;
 
     // Construct drivers FIRST (before anything that might use logging or timers)
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);
@@ -194,6 +195,7 @@ static void setup() {
     {StateId(SYMBOL_APP_ID), symbolApp},
     };
     pdn->loadAppConfig(apps, StateId(PLAYER_FETCH_APP_ID));
+    return true;
 }
 
 void loop() {
@@ -210,8 +212,7 @@ void loop() {
 }
 
 extern "C" void app_main() {
-    if (!StorageBoot::initialize()) return;
-    setup();
+    if (!setup()) return;
     for (;;) {
         loop();
     }

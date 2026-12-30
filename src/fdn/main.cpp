@@ -93,8 +93,9 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
         fdnConnectWirelessManager);
 }
 
-static void setup() {
+static bool setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
+    if (!StorageBoot::initialize()) return false;
 
     // Construct platform drivers first — logging and timers depend on these.
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);
@@ -181,6 +182,7 @@ static void setup() {
     {StateId(IDLE_APP_ID), idleApp},
     };
     fdn->loadAppConfig(apps, StateId(SYMBOL_MATCH_APP_ID));
+    return true;
 }
 
 void loop() {
@@ -197,8 +199,7 @@ void loop() {
 }
 
 extern "C" void app_main() {
-    if (!StorageBoot::initialize()) return;
-    setup();
+    if (!setup()) return;
     for (;;) {
         loop();
     }
