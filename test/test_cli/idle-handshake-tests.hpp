@@ -1,9 +1,6 @@
 #pragma once
 
-// A bounty takes a hunter's match handshake only on its idle screen (spec
-// quickdraw-match: "an idle Bounty challenger"). Elsewhere it cannot play, so a
-// hunter that plugs in must not be counted down, given a loss, or store a duel
-// the bounty never saw (#527).
+// An off-idle bounty must not ACK a handshake: the hunter would count down alone (#527).
 
 #include <gtest/gtest.h>
 
@@ -20,11 +17,9 @@ public:
     unsigned long now = 1000;
 };
 
-// Hunter 0 and bounty 1 fight the first duel while hunter 2 waits idle and
-// uncabled. Time moves 5 ms a tick and every player presses as its draw opens.
 class IdleHandshakeTests : public CliSimulationTestSuite {
 public:
-    /** Adds hunter 2 and puts all three PDNs on the stepped clock. */
+    /** Adds hunter 2 and switches SimpleTimer to the stepped clock. */
     void SetUp() override {
         CliSimulationTestSuite::SetUp();
         // cli-main seeds this at boot; a hunter draws the match id from it.
@@ -33,7 +28,7 @@ public:
         SimpleTimer::setPlatformClock(&clock);
     }
 
-    /** Hands the PDNs back to the real clock before they are destroyed. */
+    /** Restores the fixture's timer clock for teardown. */
     void TearDown() override {
         SimpleTimer::setPlatformClock(&globalClock);
         CliSimulationTestSuite::TearDown();
