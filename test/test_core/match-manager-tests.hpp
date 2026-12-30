@@ -380,15 +380,13 @@ TEST(MatchManagerAdmission, absentHandlerDoesNotAcknowledgeConnectedHunter) {
     MockDevice device;
     QuickdrawRadioTap radio;
     radio.attach(device.mockPeerComms);
-    FakeRemoteDeviceCoordinator coordinator;
     const uint8_t* peer = MatchManagerTestSuite::INPUT_MAC;
-    coordinator.setConnectedPdn(SerialIdentifier::INPUT_JACK, peer);
+    device.fakeRemoteDeviceCoordinator.setConnectedPdn(SerialIdentifier::INPUT_JACK, peer);
     Player bounty;
     bounty.setIsHunter(false);
-    MockStorage storage;
     MatchManager manager(device.wirelessManager);
-    manager.initialize(&bounty, &storage);
-    manager.setRemoteDeviceCoordinator(&coordinator);
+    manager.initialize(&bounty, device.getStorage());
+    manager.setRemoteDeviceCoordinator(&device.fakeRemoteDeviceCoordinator);
 
     manager.listenForMatchEvents(
     MatchCommand(peer, MatchCmd::SEND_MATCH_ID, "duel", "hunt", 0, true));

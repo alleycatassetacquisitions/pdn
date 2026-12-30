@@ -513,7 +513,7 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
                         player->isHunter());
             return;
         }
-        // An ACK starts the hunter's countdown. Wait for a fresh initiation if we cannot join.
+        // An ACK can let the hunter count down alone if we cannot join.
         if (!canAcceptDuel || !canAcceptDuel()) return;
         receiveMatch(command.matchId, command.playerId, command.isHunter,
                      const_cast<uint8_t*>(command.wifiMacAddr));

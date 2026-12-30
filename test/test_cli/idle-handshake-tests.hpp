@@ -1,7 +1,5 @@
 #pragma once
 
-// An off-idle bounty must not ACK a handshake: the hunter would count down alone (#527).
-
 #include <gtest/gtest.h>
 
 #include <functional>
@@ -12,26 +10,17 @@ class SteppedClock : public PlatformClock {
 public:
     /** Milliseconds since an arbitrary origin, moved only by the test. */
     unsigned long milliseconds() override { return now; }
-    /** UTC milliseconds, moving with milliseconds(). */
-    int64_t unixMilliseconds() override { return 1763200000000LL + now; }
     unsigned long now = 1000;
 };
 
 class IdleHandshakeTests : public CliSimulationTestSuite {
 public:
-    /** Adds hunter 2 and switches SimpleTimer to the stepped clock. */
+    /** The second hunter can challenge the bounty during its first duel's cooldown. */
     void SetUp() override {
-        CliSimulationTestSuite::SetUp();
         // cli-main seeds this at boot; a hunter draws the match id from it.
         IdGenerator::initialize(42);
+        setUpDevices(clock);
         devices.push_back(cli::DeviceFactory::createDevice(2, true));
-        SimpleTimer::setPlatformClock(&clock);
-    }
-
-    /** Restores the fixture's timer clock for teardown. */
-    void TearDown() override {
-        SimpleTimer::setPlatformClock(&globalClock);
-        CliSimulationTestSuite::TearDown();
     }
 
     /** The id of the state PDN @p index shows. */
@@ -45,7 +34,7 @@ public:
         return devices[index].gameSession->getContext().matchManager;
     }
 
-    /** One simulator tick. */
+    /** Advances 5 ms and presses the draw button for each waiting duelist. */
     void step() {
         clock.now += 5;
         cli::advanceSimulation(devices);
