@@ -44,6 +44,8 @@ public:
     GameContext getContext();
 
 private:
+    bool canAcceptDuel() const;
+
     /**
      * The mounted SupporterReady, or null when another state holds the device.
      * Read from the mounted app rather than published into the session: which

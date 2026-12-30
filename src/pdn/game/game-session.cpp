@@ -25,13 +25,7 @@ GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* sym
     , wirelessManager(pdn->getWirelessManager())
     , remoteDeviceCoordinator(pdn->getRemoteDeviceCoordinator())
     , symbolWirelessManager(symbolWirelessManager)
-    , matchManager(new MatchManager(wirelessManager,
-                                    [this]() {
-                                        State* state = this->pdn->getCurrentState();
-                                        return state && state->getStateId() == IDLE &&
-                                               !this->player->isHunter() &&
-                                               posseManager->isChallenger();
-                                    }))
+    , matchManager(new MatchManager(wirelessManager, [this]() { return canAcceptDuel(); }))
     , posseManager(new PosseManager(player, wirelessManager, remoteDeviceCoordinator))
     , shootoutManager(new ShootoutManager(player, wirelessManager, remoteDeviceCoordinator)) {
     this->shootoutManager->setMatchManager(matchManager);
@@ -97,6 +91,12 @@ GameContext GameSession::getContext() {
     context.symbolWirelessManager = symbolWirelessManager;
     context.wirelessManager = wirelessManager;
     return context;
+}
+
+bool GameSession::canAcceptDuel() const {
+    State* state = pdn->getCurrentState();
+    return state && state->getStateId() == IDLE && !player->isHunter() &&
+           posseManager->isChallenger();
 }
 
 SupporterReady* GameSession::getMountedSupporterReady() {
