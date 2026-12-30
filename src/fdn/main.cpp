@@ -97,7 +97,7 @@ static bool setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
     if (!StorageBoot::initialize()) {
         SSD1309U8G2Driver display(DISPLAY_DRIVER_NAME, fdnDisplayCS, fdnDisplayDC, fdnDisplayRST);
-        display.showBootError("Storage error");
+        StorageBoot::showError(display);
         return false;
     }
 
