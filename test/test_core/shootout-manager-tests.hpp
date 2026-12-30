@@ -153,7 +153,7 @@ public:
     using Mac = std::array<uint8_t, 6>;
     const Mac self{1}, coordinator{2}, rival{3};
     MockStorage drawStorage;
-    MatchManager drawTiming{nullptr, []() { return false; }};
+    MatchManager drawTiming{nullptr, [] { return false; }};
 
     /** Attach a real draw so finishing without pressing is an explicit forfeit. */
     void attachTiming() {
