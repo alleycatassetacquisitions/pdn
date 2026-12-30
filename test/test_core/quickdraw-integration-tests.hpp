@@ -122,7 +122,7 @@ private:
         deviceWirelessManager = new WirelessManager(&peerComms, &httpClient);
         wirelessManager = new QuickdrawRadioTap();
         wirelessManager->attach(&peerComms);
-        matchManager = new MatchManager(deviceWirelessManager, []() { return true; });
+        matchManager = new MatchManager(deviceWirelessManager);
         matchManager->initialize(player, &storage);
         matchManager->setRemoteDeviceCoordinator(&fakeRdc);
 
@@ -227,7 +227,7 @@ private:
         hunterDeviceWirelessManager = new WirelessManager(&hunterPeerComms, &hunterHttpClient);
         hunterWirelessManager = new QuickdrawRadioTap();
         hunterWirelessManager->attach(&hunterPeerComms);
-        hunterMatchManager = new MatchManager(hunterDeviceWirelessManager, []() { return false; });
+        hunterMatchManager = new MatchManager(hunterDeviceWirelessManager);
         hunterMatchManager->initialize(hunter, &hunterStorage);
         hunterMatchManager->setRemoteDeviceCoordinator(&hunterFakeRdc);
     }
@@ -241,7 +241,8 @@ private:
         bountyDeviceWirelessManager = new WirelessManager(&bountyPeerComms, &bountyHttpClient);
         bountyWirelessManager = new QuickdrawRadioTap();
         bountyWirelessManager->attach(&bountyPeerComms);
-        bountyMatchManager = new MatchManager(bountyDeviceWirelessManager, []() { return true; });
+        bountyMatchManager = new MatchManager(bountyDeviceWirelessManager);
+        bountyMatchManager->setDuelInvitationHandler([]() { return true; });
         bountyMatchManager->initialize(bounty, &bountyStorage);
         bountyMatchManager->setRemoteDeviceCoordinator(&bountyFakeRdc);
     }

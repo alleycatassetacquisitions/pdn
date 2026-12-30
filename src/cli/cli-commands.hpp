@@ -253,7 +253,9 @@ private:
         }
         if (targetDevice >= 0 && targetDevice < static_cast<int>(devices.size())) {
             auto& dev = devices[targetDevice];
-            result.message = dev.deviceId + ": " + getStateName(dev.getCurrentStateId());
+            State* currentState = dev.getCurrentState();
+            int stateId = currentState ? currentState->getStateId() : -1;
+            result.message = dev.deviceId + ": " + getStateName(stateId);
         } else {
             result.message = "Invalid device";
         }

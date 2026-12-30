@@ -34,13 +34,14 @@ public:
 
         hunterWirelessManager = new QuickdrawRadioTap();
         hunterWirelessManager->attach(hunterDevice.mockPeerComms);
-        hunterMatchManager = new MatchManager(hunterDevice.wirelessManager, []() { return false; });
+        hunterMatchManager = new MatchManager(hunterDevice.wirelessManager);
         hunterMatchManager->initialize(hunter, &hunterStorage);
         hunterMatchManager->setRemoteDeviceCoordinator(&hunterFakeRdc);
 
         bountyWirelessManager = new QuickdrawRadioTap();
         bountyWirelessManager->attach(bountyDevice.mockPeerComms);
-        bountyMatchManager = new MatchManager(bountyDevice.wirelessManager, []() { return true; });
+        bountyMatchManager = new MatchManager(bountyDevice.wirelessManager);
+        bountyMatchManager->setDuelInvitationHandler([]() { return true; });
         bountyMatchManager->initialize(bounty, &bountyStorage);
         bountyMatchManager->setRemoteDeviceCoordinator(&bountyFakeRdc);
     }

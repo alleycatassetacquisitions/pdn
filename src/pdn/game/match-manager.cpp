@@ -16,9 +16,8 @@ static constexpr uint8_t     MAX_MATCHES      = 255;
 
 static const char* const MATCH_MANAGER_TAG = "MATCH_MANAGER";
 
-MatchManager::MatchManager(WirelessManager* wirelessManager, std::function<bool()> canAcceptDuel)
+MatchManager::MatchManager(WirelessManager* wirelessManager)
     : player(nullptr)
-    , canAcceptDuel(std::move(canAcceptDuel))
     , storage(nullptr)
     , resender(wirelessManager)
     , matchChannel(wirelessManager, &resender, PktType::kMatchCommand, nullptr) {
@@ -67,6 +66,10 @@ MatchManager::~MatchManager() {
     if (storage) {
         storage->end();
     }
+}
+
+void MatchManager::setDuelInvitationHandler(std::function<bool()> handler) {
+    canAcceptDuel = std::move(handler);
 }
 
 void MatchManager::setBoostProvider(std::function<unsigned long()> provider) {

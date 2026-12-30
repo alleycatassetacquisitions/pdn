@@ -153,7 +153,7 @@ public:
     using Mac = std::array<uint8_t, 6>;
     const Mac self{1}, coordinator{2}, rival{3};
     MockStorage drawStorage;
-    MatchManager drawTiming{nullptr, [] { return false; }};
+    MatchManager drawTiming{nullptr};
 
     /** Attach a real draw so finishing without pressing is an explicit forfeit. */
     void attachTiming() {
@@ -1458,7 +1458,7 @@ inline void shootoutLeavesStandingRoleAlone(ShootoutManagerTests* suite) {
     .WillByDefault(testing::Return(1));
 
     MockStorage storage;
-    MatchManager matchManager(nullptr, []() { return false; });
+    MatchManager matchManager(nullptr);
     matchManager.initialize(&suite->player, &storage);
     suite->followRingHead(opMac);
     suite->shootout->setMatchManager(&matchManager);
@@ -1505,7 +1505,7 @@ inline void anAbortRetiresTheMatchTheTournamentPrimed(ShootoutManagerTests* suit
     .WillByDefault(testing::Return(1));
 
     MockStorage storage;
-    MatchManager matchManager(nullptr, []() { return false; });
+    MatchManager matchManager(nullptr);
     matchManager.initialize(&suite->player, &storage);
     suite->shootout->setMatchManager(&matchManager);
 
@@ -1537,7 +1537,7 @@ inline void aTournamentResetLeavesACableMatchAlone(ShootoutManagerTests* suite) 
     ON_CALL(*suite->device.mockPeerComms, getMacAddress()).WillByDefault(testing::Return(selfMac));
 
     MockStorage storage;
-    MatchManager matchManager(nullptr, []() { return false; });
+    MatchManager matchManager(nullptr);
     matchManager.initialize(&suite->player, &storage);
     suite->shootout->setMatchManager(&matchManager);
 
@@ -2383,7 +2383,7 @@ TEST_F(ShootoutRecovery, oldWinCannotResolveAnotherPair) {
 
 TEST_F(ShootoutRecovery, oldWinCannotResolveAnotherLocalDraw) {
     MockStorage storage;
-    MatchManager matches(nullptr, []() { return false; });
+    MatchManager matches(nullptr);
     matches.initialize(&player, &storage);
     shootout->setMatchManager(&matches);
     shootout->onMatchStartReceived(head.data(), me.data(), head.data(), 0, 2, 0);
@@ -2402,7 +2402,7 @@ TEST_F(ShootoutRecovery, oldWinCannotResolveAnotherLocalDraw) {
 
 TEST_F(ShootoutRecovery, newerStartEndsOneSidedGraceImmediately) {
     MockStorage storage;
-    MatchManager timing(device.wirelessManager, []() { return false; });
+    MatchManager timing(device.wirelessManager);
     timing.initialize(&player, &storage);
     timing.setShootoutManager(shootout);
     shootout->setMatchManager(&timing);

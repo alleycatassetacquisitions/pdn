@@ -66,9 +66,12 @@ struct ActiveMatchState {
 
 class MatchManager {
 public:
-    /** Requires a live eligibility check for incoming standalone duels. */
-    explicit MatchManager(WirelessManager* wirelessManager, std::function<bool()> canAcceptDuel);
+    /** Claims the kMatchCommand channel on wirelessManager (may be nullptr in tests). */
+    explicit MatchManager(WirelessManager* wirelessManager);
     ~MatchManager();
+
+    /** Only a mounted handler can accept an invitation. Clear it on dismount. */
+    void setDuelInvitationHandler(std::function<bool()> handler);
 
     /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
     void initializeMatch(uint8_t* opponentMac);

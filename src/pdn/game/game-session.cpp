@@ -1,5 +1,5 @@
 #include "game/game-session.hpp"
-#include "state/state.hpp"
+#include "state/state-machine.hpp"
 #include "device/drivers/peer-comms-types.hpp"
 #include "device/drivers/logger.hpp"
 #include <array>
@@ -25,7 +25,7 @@ GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* sym
     , wirelessManager(pdn->getWirelessManager())
     , remoteDeviceCoordinator(pdn->getRemoteDeviceCoordinator())
     , symbolWirelessManager(symbolWirelessManager)
-    , matchManager(new MatchManager(wirelessManager, [this]() { return canAcceptDuel(); }))
+    , matchManager(new MatchManager(wirelessManager))
     , posseManager(new PosseManager(player, wirelessManager, remoteDeviceCoordinator))
     , shootoutManager(new ShootoutManager(player, wirelessManager, remoteDeviceCoordinator)) {
     this->shootoutManager->setMatchManager(matchManager);
@@ -65,7 +65,8 @@ GameSession::~GameSession() {
     if (player) player->setOnRoleChanged(nullptr);
     if (remoteDeviceCoordinator) remoteDeviceCoordinator->setSelfProfileProvider(nullptr);
     player = nullptr;
-    // The boost and handshake callbacks belong to matchManager, deleted below.
+    // setBoostProvider is the one install with no clear: matchManager owns that slot
+    // and is deleted below.
     remoteDeviceCoordinator = nullptr;
     for (const PacketRoute& route : packetRoutes()) {
         wirelessManager->clearEspNowPacketHandler(route.type);
@@ -93,14 +94,11 @@ GameContext GameSession::getContext() {
     return context;
 }
 
-bool GameSession::canAcceptDuel() const {
-    State* state = pdn->getCurrentState();
-    return state && state->getStateId() == IDLE && !player->isHunter() &&
-           posseManager->isChallenger();
-}
-
 SupporterReady* GameSession::getMountedSupporterReady() {
-    State* current = pdn->getCurrentState();
+    if (pdn == nullptr) return nullptr;
+    StateMachine* activeApp = pdn->getActiveApp();
+    if (activeApp == nullptr) return nullptr;
+    State* current = activeApp->getCurrentState();
     if (current == nullptr || current->getStateId() != SUPPORTER_READY) return nullptr;
     return static_cast<SupporterReady*>(current);
 }

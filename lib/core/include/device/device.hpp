@@ -20,7 +20,6 @@
 #include "device-type.hpp"
 #include "driver-names.hpp"
 
-class State;
 class StateMachine;
 class FirmwareUpdateManager;
 
@@ -52,9 +51,6 @@ public:
 
     /** The mounted app, or null before loadAppConfig. */
     StateMachine* getActiveApp();
-
-    /** The active app's current state, or null when no state is mounted. */
-    State* getCurrentState();
 
     /**
      * Runs every tick between the drivers and the mounted app's loop, so work

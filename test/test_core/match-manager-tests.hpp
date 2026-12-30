@@ -23,7 +23,8 @@ public:
         using ::testing::_;
         radioTap.attach(device.mockPeerComms);
 
-        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
+        matchManager = new MatchManager(device.wirelessManager);
+        matchManager->setDuelInvitationHandler([]() { return true; });
         player = new Player();
         char playerId[] = "test";
         player->setUserID(playerId);
@@ -375,7 +376,7 @@ inline void matchManagerSendMatchIdRejectsUnknownPeer(MatchManager* mm, Player* 
     EXPECT_FALSE(mm->getCurrentMatch().has_value());
 }
 
-TEST(MatchManagerAdmission, emptyProviderDoesNotAcknowledgeConnectedHunter) {
+TEST(MatchManagerAdmission, absentHandlerDoesNotAcknowledgeConnectedHunter) {
     MockDevice device;
     QuickdrawRadioTap radio;
     radio.attach(device.mockPeerComms);
@@ -385,7 +386,7 @@ TEST(MatchManagerAdmission, emptyProviderDoesNotAcknowledgeConnectedHunter) {
     Player bounty;
     bounty.setIsHunter(false);
     MockStorage storage;
-    MatchManager manager(device.wirelessManager, {});
+    MatchManager manager(device.wirelessManager);
     manager.initialize(&bounty, &storage);
     manager.setRemoteDeviceCoordinator(&coordinator);
 

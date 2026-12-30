@@ -115,10 +115,12 @@ struct DeviceInstance {
     std::deque<int> stateHistory;
     int lastStateId = -1;
 
-    /** State ID for CLI output, or -1 before a state is available. */
-    int getCurrentStateId() const {
-        State* state = pdn ? pdn->getCurrentState() : nullptr;
-        return state ? state->getStateId() : -1;
+    /**
+     * State the device is actually running, from whichever app is mounted.
+     */
+    State* getCurrentState() const {
+        StateMachine* app = pdn ? pdn->getActiveApp() : nullptr;
+        return app ? app->getCurrentState() : nullptr;
     }
 
     /**
