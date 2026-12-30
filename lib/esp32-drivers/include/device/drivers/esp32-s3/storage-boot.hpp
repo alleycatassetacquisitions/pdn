@@ -1,12 +1,12 @@
 #pragma once
 
 #include <driver/gpio.h>
+#include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
 
-#include "device/crash/crash-logger.hpp"
 #include "device/drivers/esp32-s3/u8g2-display-driver.hpp"
 #include "device/storage-recovery.hpp"
 #include "utils/simple-timer.hpp"
@@ -14,8 +14,7 @@
 namespace StorageBoot {
 
 /** Returns only after default NVS initialization succeeds. */
-inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t secondaryPin,
-                       const CrashLogger::BootContext& boot) {
+inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t secondaryPin) {
     const esp_err_t status = nvs_flash_init();
     if (status == ESP_OK) return;
     LOG_E("NVS", "nvs_flash_init failed: %s", esp_err_to_name(status));
@@ -73,10 +72,10 @@ inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t s
             action = prompt.sample(pressed, clock->milliseconds());
         } while (action == Action::WAIT);
 
-        if (action == Action::RESTART) boot.restartBeforeCapture();
+        if (action == Action::RESTART) esp_restart();
         if (action == Action::ERASE) {
             const esp_err_t result = nvs_flash_erase();
-            if (result == ESP_OK) boot.restartBeforeCapture();
+            if (result == ESP_OK) esp_restart();
             LOG_E("NVS", "nvs_flash_erase failed: %s", esp_err_to_name(result));
             title = "Erase failed";
             screen = Screen::REBOOT_ONLY;

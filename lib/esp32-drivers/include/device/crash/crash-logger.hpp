@@ -86,26 +86,22 @@ public:
         this);
     }
 
-    struct BootContext {
-        esp_reset_reason_t reason;
-        uint32_t uptimeMs;
-
-        /** Pass the interrupted boot's evidence through an operator-requested software restart. */
-        [[noreturn]] void restartBeforeCapture() const;
-    };
-
-    /** Call first in setup() to consume the previous boot's RTC marker. */
-    static BootContext takeBootContext();
+    /** Call first in setup(): returns the uptime the last boot noted, and clears it. */
+    static uint32_t takeCrashedBootUptime();
 
     /** Call every loop() pass. */
     static void noteUptime();
 
-    /** Captures the original reset once if abnormal or accompanied by a core dump. */
-    void capture(const BootContext& boot) {
+    /**
+     * Records the last reset if it was not a clean one. Runs once; safe to
+     * call before the radio exists, since it only touches storage.
+     * `crashedBootUptimeMs` comes from takeCrashedBootUptime().
+     */
+    void capture(uint32_t crashedBootUptimeMs) {
         if (hasCaptured) return;
         hasCaptured = true;
 
-        const esp_reset_reason_t reason = boot.reason;
+        esp_reset_reason_t reason = esp_reset_reason();
 
         bool hadCoreDumpSummary = false;
         esp_core_dump_summary_t summary{};
@@ -121,7 +117,7 @@ public:
 
         CrashRecord rec{};
         rec.resetReason = static_cast<uint8_t>(reason);
-        rec.timestamp = boot.uptimeMs;
+        rec.timestamp = crashedBootUptimeMs;
 
         // A summary can hold placeholders: no task when the dump stopped before the
         // note pointing at the crashed task or skipped that task's TCB, and a fake PC

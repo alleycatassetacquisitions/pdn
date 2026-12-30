@@ -10,30 +10,17 @@ namespace {
 struct CrashedBootUptime {
     uint32_t marker;
     uint32_t uptimeMs;
-    esp_reset_reason_t reason;
 };
 constexpr uint32_t CRASHED_BOOT_UPTIME_MARKER = 0x55505449;
-constexpr uint32_t RECOVERY_RESTART_MARKER = 0x52454356;
 RTC_NOINIT_ATTR CrashedBootUptime crashedBootUptime;
 
 }  // namespace
 
-CrashLogger::BootContext CrashLogger::takeBootContext() {
-    BootContext boot{esp_reset_reason(), 0};
-    if (crashedBootUptime.marker == CRASHED_BOOT_UPTIME_MARKER) {
-        boot.uptimeMs = crashedBootUptime.uptimeMs;
-    } else if (crashedBootUptime.marker == RECOVERY_RESTART_MARKER && boot.reason == ESP_RST_SW) {
-        boot = {crashedBootUptime.reason, crashedBootUptime.uptimeMs};
-    }
+uint32_t CrashLogger::takeCrashedBootUptime() {
+    const uint32_t uptimeMs =
+        crashedBootUptime.marker == CRASHED_BOOT_UPTIME_MARKER ? crashedBootUptime.uptimeMs : 0;
     crashedBootUptime.marker = 0;
-    return boot;
-}
-
-void CrashLogger::BootContext::restartBeforeCapture() const {
-    crashedBootUptime.uptimeMs = uptimeMs;
-    crashedBootUptime.reason = reason;
-    crashedBootUptime.marker = RECOVERY_RESTART_MARKER;
-    esp_restart();
+    return uptimeMs;
 }
 
 void CrashLogger::noteUptime() {
