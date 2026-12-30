@@ -66,8 +66,9 @@ struct ActiveMatchState {
 
 class MatchManager {
 public:
-    /** Claims the kMatchCommand channel on wirelessManager (may be nullptr in tests). */
-    explicit MatchManager(WirelessManager* wirelessManager);
+    /** GameSession supplies live duel eligibility; standalone managers have no mounted app. */
+    explicit MatchManager(WirelessManager* wirelessManager,
+                          std::function<bool()> canAcceptDuel = {});
     ~MatchManager();
 
     /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
@@ -190,6 +191,7 @@ private:
     Player* player;
 
     std::function<unsigned long()> boostProvider;
+    std::function<bool()> canAcceptDuel;
     RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
     ShootoutManager* shootoutManager_ = nullptr;
 

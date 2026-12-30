@@ -17,6 +17,11 @@ const std::array<GameSession::PacketRoute, 4>& GameSession::packetRoutes() {
     return ROUTES;
 }
 
+static State* mountedState(Device* device) {
+    StateMachine* app = device ? device->getActiveApp() : nullptr;
+    return app ? app->getCurrentState() : nullptr;
+}
+
 // The initializer list is in declaration order, which is also dependency order:
 // both managers read the two device-owned managers pulled off the PDN above them.
 GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* symbolWirelessManager)
@@ -25,7 +30,13 @@ GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* sym
     , wirelessManager(pdn->getWirelessManager())
     , remoteDeviceCoordinator(pdn->getRemoteDeviceCoordinator())
     , symbolWirelessManager(symbolWirelessManager)
-    , matchManager(new MatchManager(wirelessManager))
+    , matchManager(new MatchManager(wirelessManager,
+                                    [this]() {
+                                        State* state = mountedState(this->pdn);
+                                        return state && state->getStateId() == IDLE &&
+                                               !this->player->isHunter() &&
+                                               posseManager->isChallenger();
+                                    }))
     , posseManager(new PosseManager(player, wirelessManager, remoteDeviceCoordinator))
     , shootoutManager(new ShootoutManager(player, wirelessManager, remoteDeviceCoordinator)) {
     this->shootoutManager->setMatchManager(matchManager);
@@ -65,8 +76,7 @@ GameSession::~GameSession() {
     if (player) player->setOnRoleChanged(nullptr);
     if (remoteDeviceCoordinator) remoteDeviceCoordinator->setSelfProfileProvider(nullptr);
     player = nullptr;
-    // setBoostProvider is the one install with no clear: matchManager owns that slot
-    // and is deleted below.
+    // The boost and handshake callbacks belong to matchManager, deleted below.
     remoteDeviceCoordinator = nullptr;
     for (const PacketRoute& route : packetRoutes()) {
         wirelessManager->clearEspNowPacketHandler(route.type);
@@ -95,10 +105,7 @@ GameContext GameSession::getContext() {
 }
 
 SupporterReady* GameSession::getMountedSupporterReady() {
-    if (pdn == nullptr) return nullptr;
-    StateMachine* activeApp = pdn->getActiveApp();
-    if (activeApp == nullptr) return nullptr;
-    State* current = activeApp->getCurrentState();
+    State* current = mountedState(pdn);
     if (current == nullptr || current->getStateId() != SUPPORTER_READY) return nullptr;
     return static_cast<SupporterReady*>(current);
 }
