@@ -938,7 +938,7 @@ public:
 // Test: Mock HTTP fetch transitions device from FetchUserData to WelcomeMessage
 void cliDeviceMockHttpFetchTransitions(CliCommandTestSuite* suite) {
     ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    State* state = suite->device.getCurrentState();
+    State* state = suite->device.pdn->getCurrentState();
     ASSERT_NE(state, nullptr);
     ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 
@@ -949,7 +949,7 @@ void cliDeviceMockHttpFetchTransitions(CliCommandTestSuite* suite) {
 
     // Should have transitioned to WelcomeMessage, still inside the registration app
     ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    state = suite->device.getCurrentState();
+    state = suite->device.pdn->getCurrentState();
     ASSERT_NE(state, nullptr);
     ASSERT_EQ(state->getStateId(), PlayerFetchStateId::WELCOME);
 }
@@ -960,7 +960,7 @@ void cliCommandRebootResetsState(CliCommandTestSuite* suite) {
     for (int i = 0; i < 10; i++) {
         suite->device.pdn->loop();
     }
-    State* state = suite->device.getCurrentState();
+    State* state = suite->device.pdn->getCurrentState();
     ASSERT_NE(state, nullptr);
     ASSERT_NE(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 
@@ -973,7 +973,7 @@ void cliCommandRebootResetsState(CliCommandTestSuite* suite) {
 
     // Should be back at FetchUserData within the registration app
     ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    state = suite->device.getCurrentState();
+    state = suite->device.pdn->getCurrentState();
     ASSERT_NE(state, nullptr);
     ASSERT_EQ(state->getStateId(), PlayerFetchStateId::FETCH_USER);
 }
@@ -985,7 +985,7 @@ void cliCommandRebootFromLaterState(CliCommandTestSuite* suite) {
         suite->device.pdn->loop();
     }
 
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
+    ASSERT_EQ(suite->device.getCurrentStateId(), PlayerFetchStateId::WELCOME);
 
     // Reboot
     suite->device.httpClientDriver->setMockServerEnabled(true);
@@ -995,14 +995,14 @@ void cliCommandRebootFromLaterState(CliCommandTestSuite* suite) {
     cliSkipQuickdrawToFetchUser(suite->device);
 
     ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_EQ(suite->device.getCurrentStateId(), PlayerFetchStateId::FETCH_USER);
 
     // Run loops again — should transition to WelcomeMessage again
     for (int i = 0; i < 10; i++) {
         suite->device.pdn->loop();
     }
 
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::WELCOME);
+    ASSERT_EQ(suite->device.getCurrentStateId(), PlayerFetchStateId::WELCOME);
 }
 
 // ============================================
@@ -1185,5 +1185,5 @@ void cliCommandRebootClearsHistory(CliCommandTestSuite* suite) {
 
     // Device should be at FetchUserData within the registration app
     ASSERT_EQ(suite->device.pdn->getActiveApp(), suite->device.playerFetchApp);
-    ASSERT_EQ(suite->device.getCurrentState()->getStateId(), PlayerFetchStateId::FETCH_USER);
+    ASSERT_EQ(suite->device.getCurrentStateId(), PlayerFetchStateId::FETCH_USER);
 }

@@ -35,7 +35,7 @@ public:
     }
 
     /** The id of the state PDN @p index shows. */
-    int stateOf(size_t index) { return devices[index].getCurrentState()->getStateId(); }
+    int stateOf(size_t index) { return devices[index].getCurrentStateId(); }
 
     /** The match manager for one simulated PDN. */
     MatchManager* manager(size_t index) {

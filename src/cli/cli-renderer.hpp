@@ -203,8 +203,7 @@ private:
      * @param isSelected Whether this device is currently selected (affects header color)
      */
     void renderDevicePanel(DeviceInstance& device, bool isSelected = false) {
-        State* currentState = device.getCurrentState();
-        int stateId = currentState ? currentState->getStateId() : -1;
+        int stateId = device.getCurrentStateId();
         
         // Update state history
         device.updateStateHistory(stateId);

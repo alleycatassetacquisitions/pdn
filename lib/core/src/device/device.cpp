@@ -56,6 +56,11 @@ StateMachine* Device::getActiveApp() {
     return app != appConfig.end() ? app->second : nullptr;
 }
 
+State* Device::getCurrentState() {
+    StateMachine* app = getActiveApp();
+    return app ? app->getCurrentState() : nullptr;
+}
+
 void Device::setTickCallback(std::function<void()> tickCallback) {
     this->tickCallback = std::move(tickCallback);
 }

@@ -1,5 +1,5 @@
 #include "game/game-session.hpp"
-#include "state/state-machine.hpp"
+#include "state/state.hpp"
 #include "device/drivers/peer-comms-types.hpp"
 #include "device/drivers/logger.hpp"
 #include <array>
@@ -17,11 +17,6 @@ const std::array<GameSession::PacketRoute, 4>& GameSession::packetRoutes() {
     return ROUTES;
 }
 
-static State* mountedState(Device* device) {
-    StateMachine* app = device ? device->getActiveApp() : nullptr;
-    return app ? app->getCurrentState() : nullptr;
-}
-
 // The initializer list is in declaration order, which is also dependency order:
 // both managers read the two device-owned managers pulled off the PDN above them.
 GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* symbolWirelessManager)
@@ -32,7 +27,7 @@ GameSession::GameSession(Player* player, Device* pdn, SymbolWirelessManager* sym
     , symbolWirelessManager(symbolWirelessManager)
     , matchManager(new MatchManager(wirelessManager,
                                     [this]() {
-                                        State* state = mountedState(this->pdn);
+                                        State* state = this->pdn->getCurrentState();
                                         return state && state->getStateId() == IDLE &&
                                                !this->player->isHunter() &&
                                                posseManager->isChallenger();
@@ -105,7 +100,7 @@ GameContext GameSession::getContext() {
 }
 
 SupporterReady* GameSession::getMountedSupporterReady() {
-    State* current = mountedState(pdn);
+    State* current = pdn->getCurrentState();
     if (current == nullptr || current->getStateId() != SUPPORTER_READY) return nullptr;
     return static_cast<SupporterReady*>(current);
 }
