@@ -23,9 +23,34 @@ Before contributing, please ensure that you follow these steps:
 
 ### Architecture in Practice
 
-- **`AppConfig` only contains Quickdraw.** Chain Duel, Shootout, and Symbol-Match are sub-states of Quickdraw, not sibling apps. See `Quickdraw::populateStateMap()`.
-- **RDC owns physical-connection detection on serial.** A `HandshakeApp` per jack (`src/apps/handshake/`) exchanges MAC + `DeviceType`. Use `getPeerMac()` / `getPeerDeviceType()`; don't write your own serial protocol.
-- **`SerialManager` callbacks are single-slot per jack, owned by RDC.** `setOnStringReceivedCallback()` overwrites. Calling it from game code breaks the handshake; use ESP-NOW for application messages.
+#### Common activity lifecycle
+
+Use this sequence as a guide when designing a PDN activity:
+
+**Idle → Connection → Countdown → Match → Results → Idle**
+
+| Phase | Responsibility |
+| --- | --- |
+| Idle | Detect an opportunity to participate. |
+| Connection | Identify participants, negotiate roles and confirm readiness. |
+| Countdown | Show players when to act. |
+| Match | Run the activity and collect player input. |
+| Results | Resolve the outcome, show feedback and return to idle. |
+
+These phases describe responsibilities, not required screens or states. Skip, combine, repeat or subdivide them to fit the activity. For example, a tournament can repeat Countdown and Match for each pairing before showing final standings. Express that flow in the existing state machine rather than adding empty states or a separate phase tracker.
+
+#### Behavior follows lifecycle
+
+Before adding a manager, a flag, or a `getCurrentState()` check, ask which existing state owns the action. The state machine selects the active state and handles transitions. Let that state decide how to respond while it is mounted.
+
+For example, a duel invitation can reach the radio while a player is viewing results. Keep the radio listener running, but let `Idle` register for invitations in `onStateMounted` and unregister in `onStateDismounted`. With no subscriber, do not accept the duel. The protocol can still reject an invalid invitation.
+
+- **States** own gameplay actions and request transitions through the state map. Do not mirror the active state in a manager.
+- **Domain managers** own shared facts and rules, such as whether the player is a posse challenger. Keep peer and packet validation separate from the decision to participate.
+- **Device and transport** provide hardware access and message delivery. `RemoteDeviceCoordinator` owns jack detection and topology. Use its peer information rather than replacing its serial byte callbacks.
+- **`GameSession`** wires shared managers together and keeps them alive across app transitions. If work must outlive a state, explain which transitions it spans and which component stops it.
+
+For each state-specific action, test the same valid event before mount, while mounted, after dismount, and after remount. Expect no action outside the state and exactly one action per event while mounted, including after remount. Check the observable effect, not just whether a callback was registered.
 
 ### Contribution Workflow
 
