@@ -1053,10 +1053,13 @@ public:
 class CliSimulationTestSuite : public testing::Test {
 public:
     /** A hunter and a bounty on a real clock, uncabled. */
-    void SetUp() override {
+    void SetUp() override { setUpDevices(globalClock); }
+
+    /** Device creation arms timers, so select the clock before mounting either app. */
+    void setUpDevices(PlatformClock& clock) {
         globalLogger.setSuppressOutput(true);
         g_logger = &globalLogger;
-        SimpleTimer::setPlatformClock(&globalClock);
+        SimpleTimer::setPlatformClock(&clock);
         devices.push_back(cli::DeviceFactory::createDevice(0, true));
         devices.push_back(cli::DeviceFactory::createDevice(1, false));
     }

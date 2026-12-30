@@ -1102,6 +1102,7 @@ inline void resultBountyWinsWithFasterTime(MatchResultTests* suite) {
                                                               hunterMac);
     MatchCommand sendMatchCmd(hunterMac, MatchCmd::SEND_MATCH_ID, "test-match-id-000000000000000",
                               "5678", 0, true);
+    suite->matchManager->setDuelInvitationHandler([]() { return true; });
     suite->matchManager->listenForMatchEvents(sendMatchCmd);
     suite->matchManager->setHunterDrawTime(250);
     suite->matchManager->setBountyDrawTime(150);

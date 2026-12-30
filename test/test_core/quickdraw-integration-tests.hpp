@@ -242,6 +242,7 @@ private:
         bountyWirelessManager = new QuickdrawRadioTap();
         bountyWirelessManager->attach(&bountyPeerComms);
         bountyMatchManager = new MatchManager(bountyDeviceWirelessManager);
+        bountyMatchManager->setDuelInvitationHandler([]() { return true; });
         bountyMatchManager->initialize(bounty, &bountyStorage);
         bountyMatchManager->setRemoteDeviceCoordinator(&bountyFakeRdc);
     }

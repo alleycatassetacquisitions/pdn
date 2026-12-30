@@ -8,6 +8,7 @@
 #include <optional>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 static constexpr const char* PREF_COUNT_KEY = "count";
 static constexpr const char* PREF_MATCH_KEY  = "match_";
@@ -65,6 +66,10 @@ MatchManager::~MatchManager() {
     if (storage) {
         storage->end();
     }
+}
+
+void MatchManager::setDuelInvitationHandler(std::function<bool()> handler) {
+    canAcceptDuel = std::move(handler);
 }
 
 void MatchManager::setBoostProvider(std::function<unsigned long()> provider) {
@@ -507,9 +512,11 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
             sendCommand(command.wifiMacAddr, MatchCmd::MATCH_ROLE_MISMATCH, command.matchId, 0, 0,
                         player->isHunter());
             return;
-        } else {
-            receiveMatch(command.matchId, command.playerId, command.isHunter, const_cast<uint8_t*>(command.wifiMacAddr));
         }
+        // An ACK can let the hunter count down alone if we cannot join.
+        if (!canAcceptDuel || !canAcceptDuel()) return;
+        receiveMatch(command.matchId, command.playerId, command.isHunter,
+                     const_cast<uint8_t*>(command.wifiMacAddr));
     } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;

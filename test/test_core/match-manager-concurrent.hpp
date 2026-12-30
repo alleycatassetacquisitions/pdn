@@ -38,6 +38,7 @@ inline void matchManagerConcurrentDriverVsReader() {
     // Declared before mm so wireless outlives mm's matchChannel destructor.
     WirelessManager wireless(&driver, nullptr);
     MatchManager mm(&wireless);
+    mm.setDuelInvitationHandler([]() { return true; });
     using ::testing::_;
     ON_CALL(storage, write(_, _, _))
         .WillByDefault([](const std::string&, const std::string&, const std::string& value) {

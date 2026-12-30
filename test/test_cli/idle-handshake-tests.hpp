@@ -1,0 +1,115 @@
+#pragma once
+
+#include <gtest/gtest.h>
+
+#include <functional>
+
+#include "native-driver-tests.hpp"
+
+class SteppedClock : public PlatformClock {
+public:
+    /** Milliseconds since an arbitrary origin, moved only by the test. */
+    unsigned long milliseconds() override { return now; }
+    unsigned long now = 1000;
+};
+
+class IdleHandshakeTests : public CliSimulationTestSuite {
+public:
+    /** The second hunter can challenge the bounty during its first duel's cooldown. */
+    void SetUp() override {
+        // cli-main seeds this at boot; a hunter draws the match id from it.
+        IdGenerator::initialize(42);
+        setUpDevices(clock);
+        devices.push_back(cli::DeviceFactory::createDevice(2, true));
+    }
+
+    /** The id of the state PDN @p index shows. */
+    int stateOf(size_t index) {
+        State* state = devices[index].getCurrentState();
+        return state ? state->getStateId() : -1;
+    }
+
+    /** The match manager for one simulated PDN. */
+    MatchManager* manager(size_t index) {
+        return devices[index].gameSession->getContext().matchManager;
+    }
+
+    /** Advances 5 ms and presses the draw button for each waiting duelist. */
+    void step() {
+        clock.now += 5;
+        cli::advanceSimulation(devices);
+        for (size_t index = 0; index < devices.size(); index++) {
+            if (stateOf(index) == MATCH && !manager(index)->getHasPressedButton()) {
+                devices[index].primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
+            }
+        }
+    }
+
+    /** Ticks until @p done or @p maxTicks; @return whether @p done came true. */
+    bool stepUntil(const std::function<bool()>& done, int maxTicks) {
+        for (int tick = 0; tick < maxTicks; tick++) {
+            if (done()) return true;
+            step();
+        }
+        return done();
+    }
+
+    /** Cables hunter 0 to the bounty and runs their duel until both have stored it. */
+    void playFirstDuel() {
+        ASSERT_TRUE(cli::SerialCableBroker::getInstance().connect(0, 1));
+        ASSERT_TRUE(stepUntil(
+        [this]() {
+            return manager(0)->getStoredMatchCount() == 1 && manager(1)->getStoredMatchCount() == 1;
+        },
+        20000));
+        ASSERT_EQ(stateOf(2), IDLE);
+        ASSERT_EQ(manager(2)->getStoredMatchCount(), 0u);
+    }
+
+    /** Hunter 0 unplugs from the bounty and hunter 2 plugs in. */
+    void swapHuntersAndWaitForIdle() {
+        ASSERT_TRUE(cli::SerialCableBroker::getInstance().disconnect(0, 1));
+        ASSERT_TRUE(cli::SerialCableBroker::getInstance().connect(2, 1));
+        ASSERT_TRUE(stepUntil(
+        [this]() {
+            return stateOf(1) == IDLE || manager(1)->getCurrentMatch().has_value() ||
+                   stateOf(2) == MATCH_COUNTDOWN;
+        },
+        40000));
+        ASSERT_EQ(stateOf(1), IDLE);
+        // Successful uploads clear stored matches, so check the player's total.
+        EXPECT_EQ(devices[2].player->getMatchesPlayed(), 0);
+    }
+
+    SteppedClock clock;
+};
+
+TEST_F(IdleHandshakeTests, resultScreenIgnoresNewHunter) {
+    ASSERT_NO_FATAL_FAILURE(playFirstDuel());
+    ASSERT_TRUE(stateOf(1) == MATCH_RESULT || stateOf(1) == WIN || stateOf(1) == LOSE);
+    ASSERT_NO_FATAL_FAILURE(swapHuntersAndWaitForIdle());
+}
+
+TEST_F(IdleHandshakeTests, sleepingBountyTakesRetryOnceIdle) {
+    ASSERT_NO_FATAL_FAILURE(playFirstDuel());
+    ASSERT_TRUE(stepUntil([this]() { return stateOf(1) == SLEEP; }, 4000));
+    // A fresh cable may still be connecting. Exercise Sleep with the established peer first.
+    RemoteDeviceCoordinator* coordinator = devices[1].pdn->getRemoteDeviceCoordinator();
+    const SerialIdentifier jack = SerialIdentifier::INPUT_JACK;
+    ASSERT_EQ(coordinator->getJackStatus(jack), JackStatus::CONNECTED);
+    const uint8_t* peer = coordinator->getPeerMac(jack);
+    ASSERT_NE(peer, nullptr);
+    manager(1)->listenForMatchEvents(
+    MatchCommand(peer, MatchCmd::SEND_MATCH_ID, "sleep", "0010", 0, true));
+    ASSERT_FALSE(manager(1)->getCurrentMatch().has_value());
+    ASSERT_NO_FATAL_FAILURE(swapHuntersAndWaitForIdle());
+
+    ASSERT_TRUE(stepUntil([this]() { return stateOf(1) == MATCH_COUNTDOWN; }, 2400));
+    ASSERT_TRUE(stepUntil([this]() { return stateOf(2) == MATCH_COUNTDOWN; }, 3));
+    EXPECT_TRUE(stepUntil(
+    [this]() {
+        return devices[1].player->getMatchesPlayed() == 2 &&
+               devices[2].player->getMatchesPlayed() == 1;
+    },
+    20000));
+}

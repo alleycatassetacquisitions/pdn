@@ -70,6 +70,9 @@ public:
     explicit MatchManager(WirelessManager* wirelessManager);
     ~MatchManager();
 
+    /** Only a mounted handler can accept an invitation. Clear it on dismount. */
+    void setDuelInvitationHandler(std::function<bool()> handler);
+
     /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
     void initializeMatch(uint8_t* opponentMac);
 
@@ -190,6 +193,7 @@ private:
     Player* player;
 
     std::function<unsigned long()> boostProvider;
+    std::function<bool()> canAcceptDuel;
     RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
     ShootoutManager* shootoutManager_ = nullptr;
 

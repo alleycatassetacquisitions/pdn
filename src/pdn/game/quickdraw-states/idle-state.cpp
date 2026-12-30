@@ -25,6 +25,9 @@ Idle::~Idle() {
 }
 
 void Idle::onStateMounted(PDN* pdn) {
+    matchManager->setDuelInvitationHandler([player = player, posseManager = posseManager]() {
+        return !player->isHunter() && posseManager->isChallenger();
+    });
     pdn->getWirelessManager()->enablePeerCommsMode();
 
     AnimationConfig config;
@@ -93,6 +96,7 @@ void Idle::onStateLoop(PDN* pdn) {
 }
 
 void Idle::onStateDismounted(PDN* pdn) {
+    matchManager->setDuelInvitationHandler(nullptr);
     ShootoutManager* shMgr = matchManager->getShootoutManager();
     if (!matchManager->isMatchReady() || (shMgr && shMgr->shouldEnterProposal())) {
         matchManager->clearCurrentMatch();
