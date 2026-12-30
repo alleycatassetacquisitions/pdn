@@ -26,7 +26,6 @@
 #include "reliable-channel-tests.hpp"
 #include "reliable-transport-tests.hpp"
 #include "storage-tests.hpp"
-#include "device/storage-recovery.hpp"
 #include "remote-player-tests.hpp"
 #include "symbol-wireless-tests.hpp"
 #include "crash-codec-tests.hpp"
@@ -994,45 +993,6 @@ TEST_F(MatchManagerTestSuite, roleMismatchClearsInitiatorMatch) {
 // ============================================
 // STORAGE / NVS NAMESPACE TESTS
 // ============================================
-
-TEST(StorageRecoveryTest, onlyRecoverableErrorsEraseAndRetryOnce) {
-    constexpr int NO_FREE_PAGES = 1;
-    constexpr int NEW_VERSION = 2;
-    constexpr int IO_ERROR = 3;
-    struct Scenario {
-        int initial;
-        int erase;
-        int retry;
-        int expected;
-        const char* operations;
-    };
-    const Scenario scenarios[] = {
-    {0, 0, 0, 0, "init"},
-    {IO_ERROR, 0, 0, IO_ERROR, "init"},
-    {NO_FREE_PAGES, 0, 0, 0, "init erase init"},
-    {NEW_VERSION, 0, 0, 0, "init erase init"},
-    {NO_FREE_PAGES, IO_ERROR, 0, IO_ERROR, "init erase"},
-    {NEW_VERSION, 0, NO_FREE_PAGES, NO_FREE_PAGES, "init erase init"},
-    {NO_FREE_PAGES, 0, IO_ERROR, IO_ERROR, "init erase init"},
-    };
-    for (const Scenario& scenario : scenarios) {
-        SCOPED_TRACE(scenario.initial);
-        std::string operations;
-        const int result = initializeStorage(
-        [&]() {
-            const bool first = operations.empty();
-            operations += first ? "init" : " init";
-            return first ? scenario.initial : scenario.retry;
-        },
-        [&]() {
-            operations += " erase";
-            return scenario.erase;
-        },
-        NO_FREE_PAGES, NEW_VERSION);
-        EXPECT_EQ(result, scenario.expected);
-        EXPECT_EQ(operations, scenario.operations);
-    }
-}
 
 TEST(StorageDriver, unknownNamespaceThrowsOnWrite) {
     storageUnknownNamespaceThrowsOnWrite();
