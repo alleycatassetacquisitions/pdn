@@ -1,7 +1,5 @@
-#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <nvs_flash.h>
 
 // How long the splash screen stays up before the first app mounts.
 constexpr unsigned long SPLASH_HOLD_MS = 2000;
@@ -16,6 +14,7 @@ constexpr unsigned long SPLASH_HOLD_MS = 2000;
 #include "device/drivers/esp32-s3/esp32-s3-http-client-driver.hpp"
 #include "device/drivers/esp32-s3/esp-now-driver.hpp"
 #include "device/drivers/esp32-s3/ssd1309-u8g2-driver.hpp"
+#include "device/drivers/esp32-s3/storage-boot.hpp"
 #include "device/drivers/esp32-s3/esp32-s3-prefs-driver.hpp"
 
 #include "fdn-constants.hpp"
@@ -94,18 +93,12 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
         fdnConnectWirelessManager);
 }
 
-static void setup() {
+static bool setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
-    // Before any driver, because two of them need it and neither can bring it
-    // up for the other: esp_wifi_init() fails with ESP_ERR_NVS_NOT_INITIALIZED
-    // and the preferences driver cannot open a namespace.
-    esp_err_t nvsStatus = nvs_flash_init();
-    if (nvsStatus == ESP_ERR_NVS_NO_FREE_PAGES || nvsStatus == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvsStatus = nvs_flash_init();
-    }
-    if (nvsStatus != ESP_OK) {
-        ESP_LOGE("FDN", "nvs_flash_init failed: %s", esp_err_to_name(nvsStatus));
+    if (!StorageBoot::initialize()) {
+        SSD1309U8G2Driver display(DISPLAY_DRIVER_NAME, fdnDisplayCS, fdnDisplayDC, fdnDisplayRST);
+        StorageBoot::showError(display);
+        return false;
     }
 
     // Construct platform drivers first — logging and timers depend on these.
@@ -193,6 +186,7 @@ static void setup() {
     {StateId(IDLE_APP_ID), idleApp},
     };
     fdn->loadAppConfig(apps, StateId(SYMBOL_MATCH_APP_ID));
+    return true;
 }
 
 void loop() {
@@ -209,7 +203,7 @@ void loop() {
 }
 
 extern "C" void app_main() {
-    setup();
+    if (!setup()) return;
     for (;;) {
         loop();
     }
