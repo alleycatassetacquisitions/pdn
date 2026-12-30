@@ -46,7 +46,7 @@ At boot, after non-volatile storage is initialized, the device SHALL inspect the
 - **WHEN** default NVS initialization fails on a PDN or FDN
 - **THEN** only a missing spare page or incompatible format triggers an automatic erase of default NVS and one retry after a successful erase
 - **AND** if the erase fails or NVS remains unavailable, the device logs the error and stops before crash capture, radio startup or gameplay, leaving the core dump untouched
-- **AND** if NVS remains unavailable, a PDN running an unconfirmed OTA image restarts for rollback; all other devices remain stopped
+- **AND** if NVS remains unavailable, a PDN running an unconfirmed OTA image restarts for rollback; all other devices display “Storage error” and “Return to staff” and remain stopped
 - **AND** if the retry succeeds, startup continues normally
 
 #### Scenario: Deliberate software restart without core dump is ignored

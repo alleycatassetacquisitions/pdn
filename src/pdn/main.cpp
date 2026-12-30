@@ -97,6 +97,8 @@ static bool setup() {
     if (!StorageBoot::initialize()) {
         // Let the bootloader roll back an unconfirmed image without reboot-looping a confirmed one.
         if (Esp32S3FirmwareStore::isImagePending()) esp_restart();
+        SSD1306U8G2Driver display(DISPLAY_DRIVER_NAME, displayCS, displayDC, displayRST);
+        display.showBootError("Storage error");
         return false;
     }
 

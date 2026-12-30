@@ -95,7 +95,11 @@ static void setupEspNow(PeerCommsInterface* peerComms) {
 
 static bool setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
-    if (!StorageBoot::initialize()) return false;
+    if (!StorageBoot::initialize()) {
+        SSD1309U8G2Driver display(DISPLAY_DRIVER_NAME, fdnDisplayCS, fdnDisplayDC, fdnDisplayRST);
+        display.showBootError("Storage error");
+        return false;
+    }
 
     // Construct platform drivers first — logging and timers depend on these.
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);

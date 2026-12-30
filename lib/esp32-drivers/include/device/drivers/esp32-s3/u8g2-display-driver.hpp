@@ -49,6 +49,15 @@ public:
         return 0;
     }
 
+    /** The panel retains the message after the boot task releases the SPI bus. */
+    void showBootError(const char* message) {
+        initialize();
+        u8g2_SetFont(&screen, u8g2_font_helvB10_tr);
+        drawCenteredText(message, 24);
+        drawCenteredText("Return to staff", 49);
+        render();
+    }
+
     void exec() override {
         // Display updates happen on render(), no periodic execution needed
     }
