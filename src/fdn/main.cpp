@@ -106,7 +106,6 @@ static void setup() {
     // Remaining drivers (safe to log now)
     displayDriver = new SSD1309U8G2Driver(
         DISPLAY_DRIVER_NAME, fdnDisplayCS, fdnDisplayDC, fdnDisplayRST);
-    StorageBoot::initialize(*displayDriver, fdnPrimaryButtonPin, fdnSecondaryButtonPin);
     primaryButtonDriver   = new Esp32S31ButtonDriver(PRIMARY_BUTTON_DRIVER_NAME,   fdnPrimaryButtonPin);
     secondaryButtonDriver = new Esp32S31ButtonDriver(SECONDARY_BUTTON_DRIVER_NAME, fdnSecondaryButtonPin);
     tertiaryButtonDriver  = new Esp32S31ButtonDriver(TERTIARY_BUTTON_DRIVER_NAME,  fdnTertiaryButtonPin);
@@ -198,6 +197,7 @@ void loop() {
 }
 
 extern "C" void app_main() {
+    if (!StorageBoot::initialize()) return;
     setup();
     for (;;) {
         loop();

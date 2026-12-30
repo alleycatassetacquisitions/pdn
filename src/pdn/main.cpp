@@ -107,7 +107,6 @@ static void setup() {
 
     // Now construct remaining drivers (safe to use logging and timers now)
     displayDriver = new SSD1306U8G2Driver(DISPLAY_DRIVER_NAME, displayCS, displayDC, displayRST);
-    StorageBoot::initialize(*displayDriver, primaryButtonPin, secondaryButtonPin);
     primaryButtonDriver = new Esp32S31ButtonDriver(PRIMARY_BUTTON_DRIVER_NAME, primaryButtonPin);
     secondaryButtonDriver = new Esp32S31ButtonDriver(SECONDARY_BUTTON_DRIVER_NAME, secondaryButtonPin);
     lightDriver = new WS2812BLedStripDriver(LIGHT_DRIVER_NAME, displayLightsPin, gripLightsPin,
@@ -211,6 +210,7 @@ void loop() {
 }
 
 extern "C" void app_main() {
+    if (!StorageBoot::initialize()) return;
     setup();
     for (;;) {
         loop();

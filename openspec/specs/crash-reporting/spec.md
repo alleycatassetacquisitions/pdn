@@ -44,15 +44,8 @@ At boot, after non-volatile storage is initialized, the device SHALL inspect the
 
 #### Scenario: Default NVS initialization fails at boot
 - **WHEN** default NVS initialization fails on a PDN or FDN
-- **THEN** the application logs the error and stops at a recovery screen before gameplay, radio startup or crash capture, without inspecting or erasing the core dump
-- **AND** tapping either primary or secondary button restarts without requesting an erase; restarting a pending OTA image still follows the normal rollback policy
-- **AND** only `ESP_ERR_NVS_NO_FREE_PAGES` and `ESP_ERR_NVS_NEW_VERSION_FOUND` offer a reset
-
-#### Scenario: Operator resets storage after an initialization failure
-- **WHEN** reset is available and the operator holds the primary and secondary buttons together for 10 seconds
-- **THEN** the device asks for confirmation; tapping either button or waiting 20 seconds cancels
-- **AND** only after releasing both buttons and holding both again for 2 seconds does the device erase default NVS, losing stored records but leaving firmware, OTA metadata and the core dump partition outside the erase
-- **AND** a successful erase restarts the device; a failed erase displays the failure and offers reboot only
+- **THEN** only a missing spare page or incompatible format triggers an automatic erase of default NVS and one retry after a successful erase
+- **AND** if the erase fails or NVS remains unavailable, the device logs the error and stops before crash capture, radio startup or gameplay, leaving the core dump untouched
 
 #### Scenario: Deliberate software restart without core dump is ignored
 - **WHEN** the device restarts for an OTA firmware switch or deliberate reboot and no core-dump summary exists in flash

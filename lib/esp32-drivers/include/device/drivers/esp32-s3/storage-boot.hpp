@@ -1,88 +1,19 @@
 #pragma once
 
-#include <driver/gpio.h>
-#include <esp_system.h>
-#include <esp_task_wdt.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
+#include <esp_log.h>
 #include <nvs_flash.h>
 
-#include "device/drivers/esp32-s3/u8g2-display-driver.hpp"
 #include "device/storage-recovery.hpp"
-#include "utils/simple-timer.hpp"
 
 namespace StorageBoot {
 
-/** Returns only after default NVS initialization succeeds. */
-inline void initialize(U8g2DisplayDriver& display, uint8_t primaryPin, uint8_t secondaryPin) {
-    const esp_err_t status = nvs_flash_init();
-    if (status == ESP_OK) return;
-    LOG_E("NVS", "nvs_flash_init failed: %s", esp_err_to_name(status));
-
-    const gpio_num_t primary = static_cast<gpio_num_t>(primaryPin);
-    const gpio_num_t secondary = static_cast<gpio_num_t>(secondaryPin);
-    gpio_config_t buttons = {};
-    buttons.pin_bit_mask = (1ULL << primaryPin) | (1ULL << secondaryPin);
-    buttons.mode = GPIO_MODE_INPUT;
-    buttons.pull_up_en = GPIO_PULLUP_ENABLE;
-    const bool inputReady = gpio_config(&buttons) == ESP_OK;
-    if (!inputReady) LOG_E("NVS", "Recovery buttons unavailable");
-    display.initialize();
-    display.useRecoveryFont();
-
-    // Keep a pending OTA image watched without running the normal loop that confirms it.
-    const bool watched = esp_task_wdt_status(nullptr) == ESP_OK;
-    PlatformClock* clock = SimpleTimer::getPlatformClock();
-    using Action = StorageRecovery::Action;
-    using Screen = StorageRecovery::Screen;
-    Screen screen = Screen::REBOOT_ONLY;
-    if (status == ESP_ERR_NVS_NO_FREE_PAGES || status == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        screen = Screen::OFFER_RESET;
-    }
-    const char* title = "Storage error";
-    for (;;) {
-        const bool confirming = screen == Screen::CONFIRM;
-        display.invalidateScreen()->drawCenteredText(confirming ? "Erase all data?" : title, 11);
-        if (!inputReady) {
-            display.drawCenteredText("Power cycle", 42);
-        } else if (confirming) {
-            display.drawCenteredText("Release both", 27);
-            display.drawCenteredText("Hold both 2 sec", 43);
-            display.drawCenteredText("Tap to cancel", 60);
-        } else {
-            display.drawCenteredText("Tap to restart", 26);
-            if (screen == Screen::OFFER_RESET) {
-                display.drawCenteredText("Hold both buttons", 45);
-                display.drawCenteredText("10 sec to erase", 60);
-            }
-        }
-        display.render();
-        if (screen != Screen::REBOOT_ONLY && display.hasTransferError()) {
-            screen = Screen::REBOOT_ONLY;
-            continue;
-        }
-
-        StorageRecovery prompt(screen, clock->milliseconds());
-        Action action;
-        do {
-            vTaskDelay(pdMS_TO_TICKS(10));
-            if (watched) esp_task_wdt_reset();
-            const unsigned pressed =
-            inputReady ? !gpio_get_level(primary) + !gpio_get_level(secondary) : 0;
-            action = prompt.sample(pressed, clock->milliseconds());
-        } while (action == Action::WAIT);
-
-        if (action == Action::RESTART) esp_restart();
-        if (action == Action::ERASE) {
-            const esp_err_t result = nvs_flash_erase();
-            if (result == ESP_OK) esp_restart();
-            LOG_E("NVS", "nvs_flash_erase failed: %s", esp_err_to_name(result));
-            title = "Erase failed";
-            screen = Screen::REBOOT_ONLY;
-        } else {
-            screen = action == Action::CONFIRM ? Screen::CONFIRM : Screen::OFFER_RESET;
-        }
-    }
+/** Preferences and the radio both require default NVS before driver setup. */
+[[nodiscard]] inline bool initialize() {
+    const esp_err_t status = initializeStorage(
+    nvs_flash_init, nvs_flash_erase, ESP_ERR_NVS_NO_FREE_PAGES, ESP_ERR_NVS_NEW_VERSION_FOUND);
+    if (status == ESP_OK) return true;
+    ESP_LOGE("NVS", "Storage startup failed: %s", esp_err_to_name(status));
+    return false;
 }
 
 }  // namespace StorageBoot

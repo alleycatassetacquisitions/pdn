@@ -35,7 +35,6 @@ struct U8g2Esp32SpiContext {
     spi_host_device_t host;
     spi_device_handle_t device;
     uint8_t* dmaScratch;
-    bool transferFailed = false;
 };
 
 constexpr const char* U8G2_HAL_TAG = "U8g2Hal";
@@ -74,7 +73,6 @@ inline uint8_t u8g2Esp32SpiByteCallback(u8x8_t* u8x8, uint8_t msg, uint8_t argIn
             transaction.length = static_cast<size_t>(argInt) * 8;
             transaction.tx_buffer = context->dmaScratch;
             if (spi_device_polling_transmit(context->device, &transaction) != ESP_OK) {
-                context->transferFailed = true;
                 LOG_E(U8G2_HAL_TAG, "polling transmit of %u bytes failed", (unsigned)argInt);
                 return 0;
             }
@@ -162,7 +160,7 @@ inline uint8_t u8g2Esp32GpioAndDelayCallback(u8x8_t* u8x8, uint8_t msg, uint8_t 
             control.mode = GPIO_MODE_OUTPUT;
             control.pin_bit_mask = (1ULL << context->pins.cs) | (1ULL << context->pins.dc) |
                                    (1ULL << context->pins.reset);
-            if (gpio_config(&control) != ESP_OK) context->transferFailed = true;
+            gpio_config(&control);
             gpio_set_level(context->pins.cs, u8x8->display_info->chip_disable_level);
             gpio_set_level(context->pins.dc, 0);
             break;

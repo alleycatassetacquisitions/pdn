@@ -995,84 +995,43 @@ TEST_F(MatchManagerTestSuite, roleMismatchClearsInitiatorMatch) {
 // STORAGE / NVS NAMESPACE TESTS
 // ============================================
 
-TEST(StorageRecoveryTest, rebootOnlyIgnoresResetHoldsButAcceptsTheNextTap) {
-    using Action = StorageRecovery::Action;
-    StorageRecovery prompt(StorageRecovery::Screen::REBOOT_ONLY, 0);
-    prompt.sample(0, 100);
-    prompt.sample(2, 200);
-    EXPECT_EQ(prompt.sample(2, 30200), Action::WAIT);
-    prompt.sample(0, 30300);
-    EXPECT_EQ(prompt.sample(0, 30400), Action::WAIT);
-    prompt.sample(1, 30500);
-    prompt.sample(1, 30600);
-    prompt.sample(0, 30700);
-    EXPECT_EQ(prompt.sample(0, 30800), Action::RESTART);
-}
-
-TEST(StorageRecoveryTest, singleTapRestartsOrCancelsOnlyOnRelease) {
-    using Action = StorageRecovery::Action;
-    using Screen = StorageRecovery::Screen;
-    for (Screen screen : {Screen::OFFER_RESET, Screen::CONFIRM}) {
-        StorageRecovery prompt(screen, 0);
-        prompt.sample(0, 100);
-        prompt.sample(1, 200);
-        EXPECT_EQ(prompt.sample(1, 300), Action::WAIT);
-        EXPECT_EQ(prompt.sample(0, 400), Action::WAIT);
-        const Action expected = screen == Screen::CONFIRM ? Action::CANCEL : Action::RESTART;
-        EXPECT_EQ(prompt.sample(0, 500), expected);
+TEST(StorageRecoveryTest, onlyRecoverableErrorsEraseAndRetryOnce) {
+    constexpr int NO_FREE_PAGES = 1;
+    constexpr int NEW_VERSION = 2;
+    constexpr int IO_ERROR = 3;
+    struct Scenario {
+        int initial;
+        int erase;
+        int retry;
+        int expected;
+        const char* operations;
+    };
+    const Scenario scenarios[] = {
+    {0, 0, 0, 0, "init"},
+    {IO_ERROR, 0, 0, IO_ERROR, "init"},
+    {NO_FREE_PAGES, 0, 0, 0, "init erase init"},
+    {NEW_VERSION, 0, 0, 0, "init erase init"},
+    {NO_FREE_PAGES, IO_ERROR, 0, IO_ERROR, "init erase"},
+    {NEW_VERSION, 0, NO_FREE_PAGES, NO_FREE_PAGES, "init erase init"},
+    {NO_FREE_PAGES, 0, IO_ERROR, IO_ERROR, "init erase init"},
+    };
+    for (const Scenario& scenario : scenarios) {
+        SCOPED_TRACE(scenario.initial);
+        std::string operations;
+        const int result = initializeStorage(
+        [&]() {
+            const bool first = operations.empty();
+            operations += first ? "init" : " init";
+            return first ? scenario.initial : scenario.retry;
+        },
+        [&]() {
+            operations += " erase";
+            return scenario.erase;
+        },
+        NO_FREE_PAGES, NEW_VERSION);
+        EXPECT_EQ(result, scenario.expected);
+        EXPECT_EQ(operations, scenario.operations);
     }
-}
-
-TEST(StorageRecoveryTest, interruptedHoldAndStaggeredReleaseDoNotRestartOrArmReset) {
-    using Action = StorageRecovery::Action;
-    StorageRecovery prompt(StorageRecovery::Screen::OFFER_RESET, 0);
-    prompt.sample(0, 100);
-    prompt.sample(1, 200);
-    prompt.sample(1, 300);
-    prompt.sample(2, 400);
-    EXPECT_EQ(prompt.sample(2, 10399), Action::WAIT);
-    prompt.sample(1, 10400);
-    prompt.sample(1, 10500);
-    prompt.sample(0, 10600);
-    EXPECT_EQ(prompt.sample(0, 10700), Action::WAIT);
-    prompt.sample(2, 10800);
-    EXPECT_EQ(prompt.sample(2, 10900), Action::WAIT);
-    EXPECT_EQ(prompt.sample(2, 20800), Action::CONFIRM);
-}
-
-TEST(StorageRecoveryTest, heldAtBootOrAcrossConfirmationRequiresFreshPress) {
-    using Action = StorageRecovery::Action;
-    using Screen = StorageRecovery::Screen;
-    for (Screen screen : {Screen::OFFER_RESET, Screen::CONFIRM}) {
-        StorageRecovery prompt(screen, 0);
-        prompt.sample(2, 10);
-        EXPECT_EQ(prompt.sample(2, 11000), Action::WAIT);
-        prompt.sample(0, 11200);
-        prompt.sample(2, 11210);
-        EXPECT_EQ(prompt.sample(2, 14000), Action::WAIT);
-    }
-}
-
-TEST(StorageRecoveryTest, confirmRequiresTwoContinuousSecondsAfterRelease) {
-    using Action = StorageRecovery::Action;
-    StorageRecovery prompt(StorageRecovery::Screen::CONFIRM, 0);
-    prompt.sample(2, 10);
-    prompt.sample(0, 200);
-    prompt.sample(0, 300);
-    prompt.sample(2, 400);
-    EXPECT_EQ(prompt.sample(2, 2399), Action::WAIT);
-    prompt.sample(1, 2400);
-    prompt.sample(2, 2500);
-    EXPECT_EQ(prompt.sample(2, 4499), Action::WAIT);
-    EXPECT_EQ(prompt.sample(2, 4500), Action::ERASE);
-}
-
-TEST(StorageRecoveryTest, timeoutWinsOverConfirmationEvenAcrossClockWrap) {
-    constexpr uint32_t START = UINT32_MAX - 500;
-    StorageRecovery prompt(StorageRecovery::Screen::CONFIRM, START);
-    prompt.sample(0, START + 100);
-    prompt.sample(2, START + 18000);
-    EXPECT_EQ(prompt.sample(2, START + 20000), StorageRecovery::Action::CANCEL);
 }
 
 TEST(StorageDriver, unknownNamespaceThrowsOnWrite) {
