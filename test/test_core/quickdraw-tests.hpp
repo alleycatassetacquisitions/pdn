@@ -83,7 +83,7 @@ public:
         player->setIsHunter(true);
 
         ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
-        matchManager = new MatchManager(device.wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
@@ -331,7 +331,7 @@ public:
         player->setIsHunter(true);
 
         ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
-        matchManager = new MatchManager(device.wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
         uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
@@ -572,7 +572,7 @@ public:
         wirelessManager = new QuickdrawRadioTap();
         ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
         wirelessManager->attach(device.mockPeerComms);
-        matchManager = new MatchManager(device.wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
@@ -1047,7 +1047,7 @@ public:
         player->setIsHunter(true);
 
         ON_CALL(*device.mockPeerComms, sendData(_, _, _, _)).WillByDefault(Return(1));
-        matchManager = new MatchManager(device.wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 
@@ -1288,7 +1288,7 @@ public:
         { char pid[] = "1234"; player->setUserID(pid); }
         player->setIsHunter(true);
 
-        matchManager = new MatchManager(device.wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
         matchManager->initialize(player, &storage);
         wireFixtureRdcForMatchManager(device, matchManager);
 

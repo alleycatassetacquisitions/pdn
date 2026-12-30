@@ -144,7 +144,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     FuzzRemoteDeviceCoordinator rdc;
 
     WirelessManager wirelessManager(&peerComms, nullptr);
-    MatchManager matchManager(&wirelessManager);
+    MatchManager matchManager(&wirelessManager, []() { return true; });
     SymbolWirelessManager symbolWirelessManager(&wirelessManager, &rdc);
     RemotePlayerManager remotePlayerManager(&peerComms);
 

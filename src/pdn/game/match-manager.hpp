@@ -66,9 +66,8 @@ struct ActiveMatchState {
 
 class MatchManager {
 public:
-    /** GameSession supplies live duel eligibility; standalone managers have no mounted app. */
-    explicit MatchManager(WirelessManager* wirelessManager,
-                          std::function<bool()> canAcceptDuel = {});
+    /** Requires a live eligibility check for incoming standalone duels. */
+    explicit MatchManager(WirelessManager* wirelessManager, std::function<bool()> canAcceptDuel);
     ~MatchManager();
 
     /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */

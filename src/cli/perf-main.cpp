@@ -161,7 +161,7 @@ struct DeviceCtx {
         player.setIsHunter(isHunter);
 
         wirelessMgr = new WirelessManager(&peerComms, &httpClient);
-        matchMgr = new MatchManager(wirelessMgr);
+        matchMgr = new MatchManager(wirelessMgr, []() { return false; });
         matchMgr->initialize(&player, &storage);
     }
 

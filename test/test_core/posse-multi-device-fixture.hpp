@@ -136,7 +136,7 @@ public:
             node.posse = new PosseManager(&node.player, node.device.wirelessManager, &node.rdc);
             node.shootout =
             new ShootoutManager(&node.player, node.device.wirelessManager, &node.rdc);
-            node.timing = new MatchManager(node.device.wirelessManager);
+            node.timing = new MatchManager(node.device.wirelessManager, []() { return false; });
             node.timing->initialize(&node.player, &node.storage);
             node.shootout->setMatchManager(node.timing);
             Player* p = &node.player;

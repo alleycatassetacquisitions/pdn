@@ -23,7 +23,7 @@ public:
         using ::testing::_;
         radioTap.attach(device.mockPeerComms);
 
-        matchManager = new MatchManager(device.wirelessManager);
+        matchManager = new MatchManager(device.wirelessManager, []() { return true; });
         player = new Player();
         char playerId[] = "test";
         player->setUserID(playerId);
@@ -373,6 +373,27 @@ inline void matchManagerSendMatchIdRejectsUnknownPeer(MatchManager* mm, Player* 
     mm->listenForMatchEvents(cmd);
 
     EXPECT_FALSE(mm->getCurrentMatch().has_value());
+}
+
+TEST(MatchManagerAdmission, emptyProviderDoesNotAcknowledgeConnectedHunter) {
+    MockDevice device;
+    QuickdrawRadioTap radio;
+    radio.attach(device.mockPeerComms);
+    FakeRemoteDeviceCoordinator coordinator;
+    const uint8_t* peer = MatchManagerTestSuite::INPUT_MAC;
+    coordinator.setConnectedPdn(SerialIdentifier::INPUT_JACK, peer);
+    Player bounty;
+    bounty.setIsHunter(false);
+    MockStorage storage;
+    MatchManager manager(device.wirelessManager, {});
+    manager.initialize(&bounty, &storage);
+    manager.setRemoteDeviceCoordinator(&coordinator);
+
+    manager.listenForMatchEvents(
+    MatchCommand(peer, MatchCmd::SEND_MATCH_ID, "duel", "hunt", 0, true));
+
+    EXPECT_FALSE(manager.getCurrentMatch().has_value());
+    EXPECT_TRUE(radio.sentFrames.empty());
 }
 
 // Initiation needs the opponent jack to report Connected, not Connecting.
