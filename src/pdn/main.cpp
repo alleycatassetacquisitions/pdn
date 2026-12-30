@@ -94,7 +94,11 @@ void setupEspNow(RemoteDebugManager* remoteDebugManager, PeerCommsInterface* pee
 
 static bool setup() {
     const uint32_t crashedBootUptimeMs = CrashLogger::takeCrashedBootUptime();
-    if (!StorageBoot::initialize()) return false;
+    if (!StorageBoot::initialize()) {
+        // Let the bootloader roll back an unconfirmed image without reboot-looping a confirmed one.
+        if (Esp32S3FirmwareStore::isImagePending()) esp_restart();
+        return false;
+    }
 
     // Construct drivers FIRST (before anything that might use logging or timers)
     loggerDriver = new Esp32S3Logger(LOGGER_DRIVER_NAME);

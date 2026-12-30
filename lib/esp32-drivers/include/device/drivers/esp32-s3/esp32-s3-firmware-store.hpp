@@ -53,14 +53,18 @@ public:
         : FirmwareStoreDriverInterface(name) {
         runningPartition = esp_ota_get_running_partition();
         updatePartition = esp_ota_get_next_update_partition(nullptr);
-        esp_ota_img_states_t state;
-        runningImagePending = runningPartition != nullptr &&
-                              esp_ota_get_state_partition(runningPartition, &state) == ESP_OK &&
-                              state == ESP_OTA_IMG_PENDING_VERIFY;
+        runningImagePending = isImagePending(runningPartition);
         guardingPendingImage = runningImagePending && esp_task_wdt_add(nullptr) == ESP_OK;
         if (runningImagePending && !guardingPendingImage) {
             LOG_E(TAG, "could not put the main task on the task watchdog");
         }
+    }
+
+    /** Can be queried before driver setup, when the rollback watchdog is not yet armed. */
+    static bool isImagePending(const esp_partition_t* partition = esp_ota_get_running_partition()) {
+        esp_ota_img_states_t state;
+        return partition != nullptr && esp_ota_get_state_partition(partition, &state) == ESP_OK &&
+               state == ESP_OTA_IMG_PENDING_VERIFY;
     }
 
     /**
