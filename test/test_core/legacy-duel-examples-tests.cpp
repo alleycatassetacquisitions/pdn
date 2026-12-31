@@ -227,6 +227,7 @@ protected:
         ASSERT_TRUE(manager.isMatchReady());
         ASSERT_TRUE(manager.getCurrentMatch().has_value());
         const std::string matchId = manager.getCurrentMatch()->getMatchId();
+        ASSERT_FALSE(matchId.empty());
         const auto state = [&device]() {
             return device.getActiveApp()->getCurrentState()->getStateId();
         };
@@ -238,20 +239,19 @@ protected:
         }
         const unsigned long earlyPresses = local["earlyPressCount"].as<unsigned long>();
         const size_t framesBeforeDraw = radio.sentFrames.size();
-        if (earlyPresses != 0) {
-            device.loop();
+        device.loop();
+        ASSERT_EQ(device.getActiveApp(), &app);
+        ASSERT_EQ(state(), MATCH_COUNTDOWN);
+        for (unsigned long press = 0; press < earlyPresses; ++press) {
+            device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+        }
+        for (int step = 0; step < 3; ++step) {
             ASSERT_EQ(state(), MATCH_COUNTDOWN);
-            for (unsigned long press = 0; press < earlyPresses; ++press) {
-                device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
-            }
-            for (int step = 0; step < 3; ++step) {
-                clock.advance(2001);
-                device.loop();
-            }
-        } else {
-            device.setActiveApp(StateId(MATCH_APP_ID), StateId(MATCH));
+            clock.advance(2001);
+            device.loop();
         }
         ASSERT_EQ(state(), MATCH);
+        ASSERT_EQ(manager.getMatchLocalStartTime(), clock.milliseconds());
 
         if (silent) {
             ASSERT_EQ(report, "missing");
@@ -300,51 +300,66 @@ protected:
         const std::string_view winner = view["recordWinner"].as<std::string_view>();
         ASSERT_TRUE(winner == "hunter" || winner == "bounty");
 
-        clock.advance(ordinaryTimeout ? measuredTime - RECEIVED_EXPIRY_MS : measuredTime);
-        if (localPressed) {
-            device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
-        } else if (!ordinaryTimeout) {
-            // The fixture's double timeout represents synthetic flags, not a reachable draw.
-            manager.sendNeverPressed(measuredTime);
-        }
-
-        // The peer's press grace starts when it receives our result, not when we press.
-        const bool peerTimeout = delivered && localPressed && !peerPressed;
-        if (peerTimeout) {
-            device.loop();
-            ASSERT_EQ(state(), MATCH_PUSHED);
-            const unsigned long peerTime = peer["measuredMs"].as<unsigned long>();
-            ASSERT_GE(peerTime, measuredTime + RECEIVED_EXPIRY_MS);
-            ASSERT_LT(peerTime - measuredTime, PUSHED_EXPIRY_MS);
-            clock.advance(peerTime - measuredTime);
-            device.loop();
-            ASSERT_EQ(state(), MATCH_PUSHED);
-            EXPECT_FALSE(manager.getHasReceivedDrawResult());
-        }
-        if (delivered) {
+        const auto deliverReport = [&]() {
             MatchPacket packet{};
-            IdGenerator::copyId(packet.matchId, manager.getCurrentMatch()->getMatchId());
+            IdGenerator::copyId(packet.matchId, matchId.c_str());
             IdGenerator::copyId(packet.playerId, hunter ? bountyId : hunterId);
             packet.isHunter = !hunter;
             packet.command = peerPressed ? MatchCmd::DRAW_RESULT : MatchCmd::NEVER_PRESSED;
             packet.playerDrawTime = peer["penalizedMs"].as<long>();
             packet.boostMs = peer["boostMs"].as<unsigned long>();
             radio.deliverFrameFrom(peerMac, &packet);
-        }
-        EXPECT_EQ(manager.getHasReceivedDrawResult(), delivered);
-        if (!peerTimeout) {
-            device.loop();
-            const int waitingState = delivered ? MATCH_RECEIVED_RESULT : MATCH_PUSHED;
-            ASSERT_EQ(state(), waitingState);
-            if (ordinaryTimeout || !delivered) {
-                const unsigned long expiry = delivered ? RECEIVED_EXPIRY_MS : PUSHED_EXPIRY_MS;
-                clock.advance(expiry - 1);
-                device.loop();
-                ASSERT_EQ(state(), waitingState);
-                if (ordinaryTimeout) EXPECT_EQ(radio.sentFrames.size(), framesBeforeDraw);
-                clock.advance(1);
+        };
+
+        // V1 specifies no arrival times. Replay delivered presses on one fake clock.
+        // Press grace starts on MatchReceivedResult mount; anchor that tick to the pity sample.
+        const unsigned long reportTime = ordinaryTimeout ? measuredTime - RECEIVED_EXPIRY_MS
+                                                         : peer["measuredMs"].as<unsigned long>();
+        const bool reportFirst = delivered && reportTime < measuredTime;
+        const bool pressFirst = delivered && measuredTime < reportTime;
+        clock.advance(reportFirst ? reportTime : measuredTime);
+        if (!reportFirst) {
+            if (localPressed) {
+                device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+            } else {
+                // Only the synthetic double-timeout flags bypass a local press or grace expiry.
+                manager.sendNeverPressed(measuredTime);
             }
         }
+        // Both inputs precede the same tick on equal times; MatchState prioritizes receipt.
+        const bool receivedOnFirstTick = delivered && !pressFirst;
+        if (receivedOnFirstTick) deliverReport();
+        ASSERT_EQ(manager.getHasReceivedDrawResult(), receivedOnFirstTick);
+        device.loop();
+        const int waitingState = receivedOnFirstTick ? MATCH_RECEIVED_RESULT : MATCH_PUSHED;
+        ASSERT_EQ(state(), waitingState);
+
+        if (ordinaryTimeout || !delivered) {
+            const unsigned long expiry = delivered ? RECEIVED_EXPIRY_MS : PUSHED_EXPIRY_MS;
+            clock.advance(expiry - 1);
+            device.loop();
+            ASSERT_EQ(state(), waitingState);
+            if (ordinaryTimeout) EXPECT_EQ(radio.sentFrames.size(), framesBeforeDraw);
+            clock.advance(1);
+        } else if (reportFirst) {
+            ASSERT_FALSE(manager.getHasPressedButton());
+            ASSERT_EQ(radio.sentFrames.size(), framesBeforeDraw);
+            ASSERT_LT(measuredTime - reportTime, RECEIVED_EXPIRY_MS);
+            clock.advance(measuredTime - reportTime);
+            device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
+            ASSERT_TRUE(manager.getHasPressedButton());
+        } else if (pressFirst) {
+            ASSERT_TRUE(manager.getHasPressedButton());
+            ASSERT_EQ(radio.sentFrames.size(), framesBeforeDraw + 1);
+            if (!peerPressed) ASSERT_GE(reportTime - measuredTime, RECEIVED_EXPIRY_MS);
+            ASSERT_LT(reportTime - measuredTime, PUSHED_EXPIRY_MS);
+            clock.advance(reportTime - measuredTime);
+            device.loop();
+            ASSERT_EQ(state(), MATCH_PUSHED);
+            ASSERT_FALSE(manager.getHasReceivedDrawResult());
+            deliverReport();
+        }
+        EXPECT_EQ(manager.getHasReceivedDrawResult(), delivered);
         device.loop();
         ASSERT_EQ(state(), MATCH_RESULT);
         if (ordinaryTimeout) {
@@ -417,6 +432,7 @@ protected:
         EXPECT_EQ(radio.sentFrames.size(), framesBeforeDraw + 1);
         const MatchPacket* sent = radio.lastFrame();
         ASSERT_NE(sent, nullptr);
+        EXPECT_EQ(std::strncmp(sent->matchId, matchId.c_str(), sizeof(sent->matchId)), 0);
         EXPECT_EQ(sent->command, localPressed ? MatchCmd::DRAW_RESULT : MatchCmd::NEVER_PRESSED);
         EXPECT_EQ(sent->isHunter, hunter);
         EXPECT_EQ(sent->playerDrawTime, local["penalizedMs"].as<long>());
