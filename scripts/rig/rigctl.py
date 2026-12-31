@@ -109,19 +109,17 @@ class RigController:
             if not chunk:
                 continue
             buf += chunk
-            while b"\n" in buf:
-                raw, buf = buf.split(b"\n", 1)
-                line = raw.decode("utf-8", "replace").strip()
-                if not line:
-                    continue
-                if line.startswith("evt "):
-                    with self._events_lock:
-                        self._events.append(line)
-                    if self.on_event:
-                        self.on_event(line)
-                elif line.startswith("ok") or line.startswith("err"):
-                    self._responses.put(line)
-                # else: boot/core log noise — ignore, never a command response
+            if not chunk.endswith(b"\n"):
+                continue  # A read timeout can split a line.
+            line = buf.decode("utf-8", "replace").strip()
+            buf = b""
+            if line.startswith("evt "):
+                with self._events_lock:
+                    self._events.append(line)
+                if self.on_event:
+                    self.on_event(line)
+            elif line.startswith("ok") or line.startswith("err"):
+                self._responses.put(line)
 
     def send(self, command):
         # Drain any stale response so we pair the right reply to this command.
