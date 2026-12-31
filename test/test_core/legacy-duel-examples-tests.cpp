@@ -11,6 +11,7 @@
 #include "game/quickdraw-states.hpp"
 #include "state/state-lifecycle.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -27,25 +28,40 @@ using testing::StrEq;
 constexpr unsigned long DRAW_EXPIRY_MS = 4001;
 constexpr unsigned long PUSHED_EXPIRY_MS = 2501;
 constexpr unsigned long RECEIVED_EXPIRY_MS = 751;
+// Largest input in the v1 corpus, not a gameplay limit.
+constexpr unsigned long MAX_EARLY_PRESSES = 11;
 
 struct CaseShape {
     std::string_view id;
     size_t views;
+    uint64_t fingerprint;
 };
 
 // V1 views are shared or ordered Hunter, then Bounty.
 constexpr CaseShape REQUIRED_CASES[] = {
-{"zero-is-valid", 1},
-{"equal-unboosted-times", 1},
-{"negative-tie-different-penalized-times", 1},
-{"stacked-early-presses-at-boost-cap", 1},
-{"hunter-timeout-at-equal-effective-time", 1},
-{"bounty-timeout", 1},
-{"one-way-loss-of-valid-zero-report", 2},
-{"both-valid-reports-lost", 2},
-{"synthetic-double-timeout-flags", 2},
-{"both-silent-return-to-idle", 1},
+{"zero-is-valid", 1, 0xfe83e03dc2e69dc4ULL},
+{"equal-unboosted-times", 1, 0xf6d2d2d5dc3967bcULL},
+{"negative-tie-different-penalized-times", 1, 0xd34619d3e3a9197aULL},
+{"stacked-early-presses-at-boost-cap", 1, 0x7f261937f4a52efcULL},
+{"hunter-timeout-at-equal-effective-time", 1, 0x0db0f24c9ba3bcd2ULL},
+{"bounty-timeout", 1, 0x16a360e745f29e76ULL},
+{"one-way-loss-of-valid-zero-report", 2, 0x7c0c1c1305cb4947ULL},
+{"both-valid-reports-lost", 2, 0xa95ce24142aee190ULL},
+{"synthetic-double-timeout-flags", 2, 0x34005a8114a5151fULL},
+{"both-silent-return-to-idle", 1, 0x8996959080218d92ULL},
 };
+
+// FNV-1a over each compact v1 object pins inputs and views without duplicating outcomes.
+// Member order is significant; whitespace and the order of cases are not.
+uint64_t caseFingerprint(JsonObjectConst example) {
+    std::string compact;
+    serializeJson(example, compact);
+    uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char byte : compact) {
+        hash = (hash ^ byte) * 1099511628211ULL;
+    }
+    return hash;
+}
 
 JsonArray::iterator findCase(JsonArray cases, std::string_view id) {
     for (JsonArray::iterator it = cases.begin(); it != cases.end(); ++it) {
@@ -63,9 +79,20 @@ testing::AssertionResult validateCorpus(JsonArray cases) {
         JsonArray::iterator found = findCase(cases, required.id);
         if (found == cases.end())
             return testing::AssertionFailure() << "Missing case: " << required.id;
-        if ((*found)["views"].as<JsonArrayConst>().size() != required.views)
+        const JsonObjectConst example = (*found).as<JsonObjectConst>();
+        if (example["views"].as<JsonArrayConst>().size() != required.views)
             return testing::AssertionFailure()
                    << required.id << " requires " << required.views << " view(s)";
+        for (const char* role : {"hunter", "bounty"}) {
+            const JsonVariantConst count = example["slots"][role]["earlyPressCount"];
+            if (!count.isUnbound() &&
+                (!count.is<unsigned long>() || count.as<unsigned long>() > MAX_EARLY_PRESSES))
+                return testing::AssertionFailure()
+                       << required.id << " " << role << " earlyPressCount must be 0.."
+                       << MAX_EARLY_PRESSES;
+        }
+        if (caseFingerprint(example) != required.fingerprint)
+            return testing::AssertionFailure() << "Unexpected v1 payload: " << required.id;
     }
     return testing::AssertionSuccess();
 }
@@ -77,13 +104,21 @@ bool isStatsCard(const Image& image) {
            std::memcmp(image.rawImage, image_stats_card, sizeof(image_stats_card)) == 0;
 }
 
-class LegacyDuelExamples : public testing::Test {
+class DuelLifecycleTests : public testing::Test {
+protected:
+    void SetUp() override { SimpleTimer::setPlatformClock(&clock); }
+    void TearDown() override { SimpleTimer::setPlatformClock(nullptr); }
+
+    FakePlatformClock clock;
+};
+
+class LegacyDuelExamples : public DuelLifecycleTests {
 protected:
     JsonDocument document;
     JsonArray cases;
 
     void SetUp() override {
-        SimpleTimer::setPlatformClock(&clock);
+        DuelLifecycleTests::SetUp();
         // PlatformIO runs the native suite from its project directory.
         std::ifstream input("test/fixtures/neo-2027/legacy-draw-v1.json");
         ASSERT_TRUE(input.is_open()) << "Cannot open legacy-draw-v1.json";
@@ -94,8 +129,6 @@ protected:
         cases = document["cases"].as<JsonArray>();
         ASSERT_TRUE(validateCorpus(cases));
     }
-
-    void TearDown() override { SimpleTimer::setPlatformClock(nullptr); }
 
     void replay(bool hunter) {
         const JsonObjectConst settings = document["settings"].as<JsonObjectConst>();
@@ -138,13 +171,18 @@ protected:
         radio.attach(device.mockPeerComms);
         NativePrefsDriver storage("legacy-duel", {MATCHES_PREFS_NAMESPACE});
         StorageInterface* records = &storage;
-        if (slots.size() == 0) {
+        Player player;
+        const bool silent = slots.size() == 0;
+        if (silent) {
             // An orphan write would be invisible to the public batch reader.
             EXPECT_CALL(*device.mockStorage, write(_, _, _)).Times(0);
             EXPECT_CALL(*device.mockStorage, writeUChar(_, _, _)).Times(0);
             records = device.mockStorage;
+            // Distinct nonzero totals also expose resets and swaps on the silent handoff.
+            player.incrementWins();
+            player.incrementLosses();
+            player.incrementLosses();
         }
-        Player player;
         char hunterId[] = "hunt";
         char bountyId[] = "boun";
         player.setUserID(hunter ? hunterId : bountyId);
@@ -155,6 +193,8 @@ protected:
         player.incrementMatchesPlayed();
         player.incrementStreak();
         const int startingStreak = player.getStreak();
+        const int startingWins = player.getWins();
+        const int startingLosses = player.getLosses();
         FakeRemoteDeviceCoordinator& coordinator = device.fakeRemoteDeviceCoordinator;
         uint8_t peerMac[] = {1, 2, 3, 4, 5, 6};
         const SerialIdentifier jack =
@@ -192,7 +232,7 @@ protected:
         };
         const JsonObjectConst local = slots[localSlot].as<JsonObjectConst>();
         const JsonObjectConst peer = slots[peerSlot].as<JsonObjectConst>();
-        if (slots.size() != 0) {
+        if (!silent) {
             ASSERT_NO_FATAL_FAILURE(checkSlot(local));
             ASSERT_NO_FATAL_FAILURE(checkSlot(peer));
         }
@@ -213,7 +253,7 @@ protected:
         }
         ASSERT_EQ(state(), MATCH);
 
-        if (slots.size() == 0) {
+        if (silent) {
             ASSERT_EQ(report, "missing");
             ASSERT_TRUE(view["recordWinner"].isNull());
             ASSERT_TRUE(view["win"].isNull());
@@ -238,6 +278,8 @@ protected:
             EXPECT_EQ(player.getLastReactionTime(), PRIOR_REACTION_MS);
             EXPECT_EQ(player.getAverageReactionTime(), PRIOR_REACTION_MS);
             EXPECT_EQ(player.getStreak(), startingStreak);
+            EXPECT_EQ(player.getWins(), startingWins);
+            EXPECT_EQ(player.getLosses(), startingLosses);
             EXPECT_FALSE(manager.getLastMatchDisplay().hasData);
             StateLifecycle& activeHub = hub;
             activeHub.dismount(&device);
@@ -266,7 +308,7 @@ protected:
             manager.sendNeverPressed(measuredTime);
         }
 
-        // A silent peer cannot report its timeout until our press has started its grace period.
+        // The peer's press grace starts when it receives our result, not when we press.
         const bool peerTimeout = delivered && localPressed && !peerPressed;
         if (peerTimeout) {
             device.loop();
@@ -299,11 +341,17 @@ protected:
                 clock.advance(expiry - 1);
                 device.loop();
                 ASSERT_EQ(state(), waitingState);
+                if (ordinaryTimeout) EXPECT_EQ(radio.sentFrames.size(), framesBeforeDraw);
                 clock.advance(1);
             }
         }
         device.loop();
         ASSERT_EQ(state(), MATCH_RESULT);
+        if (ordinaryTimeout) {
+            ASSERT_EQ(radio.sentFrames.size(), framesBeforeDraw + 1);
+            EXPECT_EQ(radio.lastFrame()->command, MatchCmd::NEVER_PRESSED);
+            EXPECT_EQ(radio.lastFrame()->playerDrawTime, measuredTime);
+        }
         EXPECT_EQ(player.getMatchesPlayed(), 2);
         EXPECT_EQ(player.getStreak(), shouldWin ? startingStreak + 1 : 0);
         const unsigned long reaction = local["penalizedMs"].as<unsigned long>();
@@ -366,6 +414,7 @@ protected:
             EXPECT_EQ(comparison, observedComparison)
             << "Duel comparison disagrees with the result";
         }
+        EXPECT_EQ(radio.sentFrames.size(), framesBeforeDraw + 1);
         const MatchPacket* sent = radio.lastFrame();
         ASSERT_NE(sent, nullptr);
         EXPECT_EQ(sent->command, localPressed ? MatchCmd::DRAW_RESULT : MatchCmd::NEVER_PRESSED);
@@ -405,11 +454,9 @@ protected:
         }
         if (status == "valid") ASSERT_TRUE(slot["earlyPressCount"].is<unsigned long>());
     }
-
-    FakePlatformClock clock;
 };
 
-TEST_F(LegacyDuelExamples, onlyMountedBountyIdleAcceptsInvitation) {
+TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
     MockDevice device;
     QuickdrawRadioTap radio;
     radio.attach(device.mockPeerComms);
@@ -457,6 +504,34 @@ TEST_F(LegacyDuelExamples, capsProviderBoostBeforeSending) {
     ASSERT_GT(bounty["requestedBoostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
     ASSERT_EQ(bounty["boostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
     replayView(example["slots"], example["views"][0], document["settings"], false);
+}
+
+TEST_F(LegacyDuelExamples, rejectsSilentPayloadUnderNegativeTieId) {
+    JsonObject tie = *findCase(cases, "negative-tie-different-penalized-times");
+    JsonObject silence = *findCase(cases, "both-silent-return-to-idle");
+    ASSERT_TRUE(tie["slots"].set(silence["slots"]));
+    ASSERT_TRUE(tie["views"].set(silence["views"]));
+    EXPECT_FALSE(validateCorpus(cases));
+}
+
+TEST_F(LegacyDuelExamples, rejectsDifferentDrawUnderNegativeTieId) {
+    JsonObject tie = *findCase(cases, "negative-tie-different-penalized-times");
+    JsonObject equal = *findCase(cases, "equal-unboosted-times");
+    ASSERT_TRUE(tie["slots"].set(equal["slots"]));
+    EXPECT_FALSE(validateCorpus(cases));
+}
+
+TEST_F(LegacyDuelExamples, boundsEarlyPressesBeforeReplay) {
+    JsonObject example = *findCase(cases, "hunter-timeout-at-equal-effective-time");
+    JsonObject bounty = example["slots"]["bounty"];
+    ASSERT_EQ(bounty["earlyPressCount"].as<unsigned long>(), MAX_EARLY_PRESSES);
+    ASSERT_TRUE(validateCorpus(cases));
+    for (unsigned long count : {MAX_EARLY_PRESSES + 1, 2147483648UL}) {
+        bounty["earlyPressCount"] = count;
+        const testing::AssertionResult result = validateCorpus(cases);
+        ASSERT_FALSE(result);
+        EXPECT_THAT(result.message(), testing::HasSubstr("bounty earlyPressCount"));
+    }
 }
 
 TEST_F(LegacyDuelExamples, rejectsMissingNegativeTie) {
