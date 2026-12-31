@@ -3,7 +3,7 @@
 
 Requires pyserial and a trusted bench. Discovery sends `id` to ttyUSB ports
 then ttyACM ports until one replies `ok rig`. Pin --port on a shared bench.
-The map hash checks wiring compatibility, not device identity.
+The hash checks host/firmware channel-map agreement, not physical wiring or device identity.
 
 Usage:
   scripts/rig/rigctl.py id                 # identify + verify the map hash
@@ -148,12 +148,19 @@ class RigController:
         return self.expect_ok(f"btn {device} {name} press {hold_ms}{suffix}")
 
     def open_all(self):
+        failures = []
         for n in self.wired_edges:
-            if self._stop.is_set() and self._ser.is_open:
-                # After timeout, attempt release without trusting any late acknowledgements.
-                self._ser.write(f"edge {n} open\n".encode())
-            else:
-                self.edge(n, "open")
+            try:
+                if self._stop.is_set() and self._ser.is_open:
+                    # After timeout, attempt release without trusting late acknowledgements.
+                    self._ser.write(f"edge {n} open\n".encode())
+                    failures.append(f"E{n}: release unconfirmed")
+                else:
+                    self.edge(n, "open")
+            except (RigError, serial.SerialException) as exc:
+                failures.append(f"E{n}: {exc}")
+        if failures:
+            raise RigError("; ".join(failures))
 
     def close_ring(self, edges):
         """Close a set of edge ids as a ring/chain. Caller picks edges whose
@@ -298,6 +305,21 @@ def do_repl(rig):
         print()
 
 
+def run_check(rig, check):
+    completed = False
+    try:
+        result = check(rig)
+        completed = True
+        return result
+    finally:
+        try:
+            rig.open_all()
+        except RigError as exc:
+            if completed:
+                raise
+            print(f"Cleanup failed: {exc}", file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description="PDN rig controller bring-up tool")
     ap.add_argument("action",
@@ -323,10 +345,7 @@ def main():
             if reply.startswith("err"):
                 sys.exit(1)
         elif args.action == "preflight":
-            try:
-                fails = do_preflight(rig)
-            finally:
-                rig.open_all()
+            fails = run_check(rig, do_preflight)
             if fails:
                 print("PREFLIGHT FAILURES:")
                 for f in fails:
@@ -337,10 +356,7 @@ def main():
                   f"button devices {list(WIRED_BUTTON_DEVICES)} "
                   "— command + readback verified")
         elif args.action == "walk":
-            try:
-                bad = do_walk(rig)
-            finally:
-                rig.open_all()
+            bad = run_check(rig, do_walk)
             print(f"\nwalk done. unconfirmed channels: {bad or 'none'}")
             if bad:
                 sys.exit(1)
