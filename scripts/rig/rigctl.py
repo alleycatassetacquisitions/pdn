@@ -1,24 +1,18 @@
 #!/usr/bin/env python3
 """Host-side client + bring-up tool for the PDN fault-injection rig controller.
 
-Speaks the rig firmware's newline protocol (see specs/rig-firmware.allium and
-pdn-hardware/rig/): every command gets one `ok ...`/`err <reason>` line back;
-guard releases, skipped presses and smear timeouts arrive as unsolicited
-`evt ...` lines. The controller announces itself with `evt boot rig ...` after
-reset, which is also how this tool auto-detects which ACM port is the rig.
+Requires pyserial and a trusted bench. Discovery sends `id` to ttyUSB ports
+then ttyACM ports until one replies `ok rig`. Pin --port on a shared bench.
+The map hash checks wiring compatibility, not device identity.
 
 Usage:
   scripts/rig/rigctl.py id                 # identify + verify the map hash
-  scripts/rig/rigctl.py preflight          # auto-walk every channel, no human
+  scripts/rig/rigctl.py preflight          # check configured channels
   scripts/rig/rigctl.py walk               # walk channels, prompt to confirm clicks
   scripts/rig/rigctl.py repl               # interactive command line
   scripts/rig/rigctl.py cmd "edge 1 close" # one command
 
-  --port /dev/ttyACMx   pin the port (else auto-probe ACM ports for the rig)
-
-This is the bring-up foundation. The scenario layer (make_chain/close_ring/
-partial_unplug + PDN log assertions) builds on RigController once the matrix
-is wired and verified.
+  --port /dev/ttyUSB0   pin the controller port
 """
 
 import argparse
@@ -40,19 +34,12 @@ EDGES = {
 }
 CONDUCTORS = ("tip", "ring1", "sleeve")
 
-# The subset of EDGES whose relays are physically populated. EDGES mirrors the
-# firmware channel map and always has all eight, so commanding an unwired edge
-# gets `err verify-failed` from the readback — which made open_all() and
-# preflight unusable on a one-board rig. Narrow this (or pass --edges) to match
-# the boards actually built.
+# Unwired edges fail firmware readback; set --edges to match the installed relays.
 WIRED_EDGES = (1, 2, 3, 4)
 # Same story for the smear (contact-bounce) relays: the firmware map declares
 # two, neither is populated on board #1 — both directions fail the readback.
 WIRED_SMEARS = ()
-# Devices whose two button solenoids are installed. The presses ACK with `ok`
-# and then fail verification asynchronously (`evt verify-failed channel=24..31`),
-# so an empty set here is the difference between preflight reporting what it
-# checked and preflight reporting a rig it never touched.
+# Unwired solenoids can acknowledge a press before emitting evt verify-failed.
 WIRED_BUTTON_DEVICES = ()
 
 
@@ -61,8 +48,7 @@ def _jack(device, kind_output):
 
 
 def expected_map_hash():
-    """Replicates channelMapHash() (FNV-1a) so the tool can detect a
-    firmware/host map mismatch before any scenario runs."""
+    """Match the firmware's channelMapHash() byte order and 32-bit FNV-1a arithmetic."""
     h = 2166136261
     def mix(v):
         nonlocal h
@@ -83,12 +69,11 @@ class RigError(RuntimeError):
 
 
 class RigController:
-    """Thread-safe serial client. A reader thread classifies each line into
-    command responses (ok/err) and async events (evt); send() returns the
-    next response, events accumulate and fire an optional callback."""
+    """Use one sender at a time. Event callbacks run on the reader; never send from them."""
 
     def __init__(self, port, on_event=None, timeout=2.0):
         self.port = port
+        self.wired_edges = WIRED_EDGES
         self.timeout = timeout
         self.on_event = on_event
         self._ser = serial.Serial(port, BAUD, timeout=0.1)
@@ -122,14 +107,18 @@ class RigController:
                 self._responses.put(line)
 
     def send(self, command):
-        # Drain any stale response so we pair the right reply to this command.
-        while not self._responses.empty():
-            self._responses.get_nowait()
-        self._ser.write((command.strip() + "\n").encode())
+        if self._stop.is_set():
+            raise RigError("controller closed; reconnect before sending commands")
+        command = command.strip()
+        if not command or "\n" in command or "\r" in command:
+            raise RigError("expected one command")
+        self._ser.write((command + "\n").encode())
         try:
             return self._responses.get(timeout=self.timeout)
         except queue.Empty:
-            raise RigError(f"no response to {command!r} (wedged controller?)")
+            # Replies have no IDs. A late reply cannot safely acknowledge another command.
+            self._stop.set()
+            raise RigError(f"no response to {command!r}; check relay state and reconnect")
 
     def expect_ok(self, command):
         resp = self.send(command)
@@ -142,7 +131,6 @@ class RigController:
             evts, self._events = self._events, []
         return evts
 
-    # -- protocol commands --------------------------------------------------
     def id(self):
         return self.send("id")
 
@@ -159,10 +147,13 @@ class RigController:
         suffix = f" in {start_ms}" if start_ms else ""
         return self.expect_ok(f"btn {device} {name} press {hold_ms}{suffix}")
 
-    # -- topology helpers ---------------------------------------------------
     def open_all(self):
-        for n in WIRED_EDGES:
-            self.edge(n, "open")
+        for n in self.wired_edges:
+            if self._stop.is_set() and self._ser.is_open:
+                # After timeout, attempt release without trusting any late acknowledgements.
+                self._ser.write(f"edge {n} open\n".encode())
+            else:
+                self.edge(n, "open")
 
     def close_ring(self, edges):
         """Close a set of edge ids as a ring/chain. Caller picks edges whose
@@ -176,15 +167,11 @@ class RigController:
             self._ser.close()
         except Exception:
             pass
-        self._reader.join(timeout=0.5)  # don't leave a daemon thread at exit
+        self._reader.join(timeout=0.5)
 
-
-# -- port discovery ---------------------------------------------------------
 
 def find_rig(explicit=None):
-    # The rig controller is the UART-bridge board (ttyUSB*); PDN devices are
-    # native-USB (ttyACM*). Probe ttyUSB first so a bench full of devices
-    # doesn't make us scan (and stall on) every ACM port before the rig.
+    # Probe the UART bridge first to avoid resetting native-USB PDNs unnecessarily.
     candidates = ([explicit] if explicit else
                   sorted(glob.glob("/dev/ttyUSB*")) +
                   sorted(glob.glob("/dev/ttyACM*")))
@@ -222,15 +209,10 @@ def check_map(id_line):
     raise RigError(f"no map= in id line: {id_line!r}")
 
 
-# -- bring-up routines ------------------------------------------------------
-
 def do_preflight(rig):
-    """Electrical walk, no human: close/open every conductor, fire every
-    solenoid and smear, asserting ok + state readback. Verifies the command
-    and verify-by-readback path end to end. Physical actuation (relay click,
-    plunger travel) is what `walk` confirms with a human."""
+    """Check configured channels electrically; use walk to confirm physical actuation."""
     fails = []
-    for n in sorted(WIRED_EDGES):
+    for n in sorted(rig.wired_edges):
         for ci, c in enumerate(CONDUCTORS):
             rig.edge(n, "close", c)
             st = rig.state()
@@ -247,16 +229,14 @@ def do_preflight(rig):
         if _smear_bit(rig.state(), n) != "1":
             fails.append(f"M{n} did not read on")
         rig.smear(n, False)
-    rig.open_all()
-    evts = rig.drain_events()
-    skipped = [e for e in evts if "press-skipped" in e or "verify-failed" in e]
-    if skipped:
-        fails.append(f"unexpected events: {skipped}")
+    failure_events = [e for e in rig.drain_events() if "press-skipped" in e or "verify-failed" in e]
+    if failure_events:
+        fails.append(f"unexpected events: {failure_events}")
     return fails
 
 
 def do_walk(rig):
-    """Human-in-the-loop: actuate each channel one at a time and ask the
+    """Actuate configured channels one at a time and ask the
     operator to confirm the physical relay click / solenoid press."""
     bad = []
 
@@ -267,7 +247,7 @@ def do_walk(rig):
         if ans == "n":
             bad.append(label)
 
-    for n in sorted(WIRED_EDGES):
+    for n in sorted(rig.wired_edges):
         src, dst = EDGES[n]
         print(f"Edge E{n}  (d{src}.OUT -> d{dst}.IN)")
         for c in CONDUCTORS:
@@ -284,7 +264,6 @@ def do_walk(rig):
         rig.smear(n, True)
         confirm(f"smear M{n} relay")
         rig.smear(n, False)
-    rig.open_all()
     return bad
 
 
@@ -320,51 +299,55 @@ def do_repl(rig):
 
 
 def main():
-    global WIRED_EDGES
     ap = argparse.ArgumentParser(description="PDN rig controller bring-up tool")
     ap.add_argument("action",
                     choices=["id", "preflight", "walk", "repl", "cmd"])
     ap.add_argument("argument", nargs="?", help="command string for `cmd`")
-    ap.add_argument("--port", help="serial port (default: auto-probe ACM)")
+    ap.add_argument("--port", help="serial port (default: probe ttyUSB then ttyACM)")
     ap.add_argument("--edges", help="comma-separated wired edge ids "
                                     f"(default {','.join(map(str, WIRED_EDGES))})")
     args = ap.parse_args()
-    if args.edges:
-        WIRED_EDGES = tuple(int(e) for e in args.edges.split(","))
-
+    if args.action == "cmd" and not args.argument:
+        ap.error("cmd needs a command string")
     rig, port, id_line = find_rig(args.port)
-    print(f"rig on {port}: {id_line}")
     try:
-        check_map(id_line)
-        print(f"channel map verified (hash {expected_map_hash():08x})")
-    except RigError as e:
-        print(f"WARNING: {e}", file=sys.stderr)
-
-    try:
+        if args.edges:
+            rig.wired_edges = tuple(int(e) for e in args.edges.split(","))
+        print(f"rig on {port}: {id_line}")
+        print(f"channel map verified (hash {check_map(id_line)})")
         if args.action == "id":
-            pass  # already printed
+            return
         elif args.action == "cmd":
-            if not args.argument:
-                ap.error("cmd needs a command string")
-            print(rig.send(args.argument))
+            reply = rig.send(args.argument)
+            print(reply)
+            if reply.startswith("err"):
+                sys.exit(1)
         elif args.action == "preflight":
-            fails = do_preflight(rig)
+            try:
+                fails = do_preflight(rig)
+            finally:
+                rig.open_all()
             if fails:
                 print("PREFLIGHT FAILURES:")
                 for f in fails:
                     print(f"  - {f}")
                 sys.exit(1)
-            print(f"preflight OK: edges {list(WIRED_EDGES)}, "
+            print(f"preflight OK: edges {list(rig.wired_edges)}, "
                   f"smears {list(WIRED_SMEARS)}, "
                   f"button devices {list(WIRED_BUTTON_DEVICES)} "
                   "— command + readback verified")
         elif args.action == "walk":
-            bad = do_walk(rig)
+            try:
+                bad = do_walk(rig)
+            finally:
+                rig.open_all()
             print(f"\nwalk done. unconfirmed channels: {bad or 'none'}")
             if bad:
                 sys.exit(1)
         elif args.action == "repl":
             do_repl(rig)
+    except RigError as exc:
+        sys.exit(str(exc))
     finally:
         rig.close()
 
