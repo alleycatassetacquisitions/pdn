@@ -1,0 +1,121 @@
+{
+  "fixtureVersion": 1,
+  "game": "Quickdraw",
+  "ruleVersion": "legacy",
+  "baseline": "6c23f1fc",
+  "settings": {
+    "timeUnit": "ms",
+    "earlyPressPenaltyMs": 75,
+    "admittedBoostMs": { "min": 0, "max": 270 },
+    "missingPeerTimeMs": 0
+  },
+  "consumption": [
+    "Legacy Duel regression examples, not a shared import contract. Hunter and Bounty keys never change when switching observers.",
+    "Use requestedBoostMs when present as the local provider input, otherwise boostMs. Only the admitted boostMs goes on the wire.",
+    "A delivered valid report carries the penalized time and admitted boost, not a separate measured time or early-press count. A timeout reports no press and carries the measured pity time unchanged with zero boost. Missing is per observer, not a slot status or a timeout.",
+    "Penalized time is the sent, stored and reaction-stat sample for the local slot; effective time is signed. In a missing view the peer's stored and effective values default to missingPeerTimeMs, not to that peer's actual result.",
+    "A non-null recordWinner expects a saved record. Win true/false expects Win/Lose and the corresponding streak increment/reset; an absent win map expects no result screen or result stats. The double-timeout flags case is synthetic MatchManager state, not an ordinary two-silent-player path."
+  ],
+  "cases": [
+    {
+      "id": "zero-is-valid",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 0, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 0, "effectiveMs": 0 },
+        "bounty": { "status": "valid", "measuredMs": 90, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 90, "effectiveMs": 90 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "hunter", "recordWinner": "hunter", "win": { "hunter": true, "bounty": false } }
+      ]
+    },
+    {
+      "id": "equal-unboosted-times",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 160, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 160, "effectiveMs": 160 },
+        "bounty": { "status": "valid", "measuredMs": 160, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 160, "effectiveMs": 160 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "tie", "recordWinner": "bounty", "win": { "hunter": false, "bounty": false } }
+      ]
+    },
+    {
+      "id": "negative-tie-different-penalized-times",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 60, "earlyPressCount": 0, "boostMs": 75, "penalizedMs": 60, "effectiveMs": -15 },
+        "bounty": { "status": "valid", "measuredMs": 75, "earlyPressCount": 0, "boostMs": 90, "penalizedMs": 75, "effectiveMs": -15 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "tie", "recordWinner": "bounty", "win": { "hunter": false, "bounty": false } }
+      ]
+    },
+    {
+      "id": "stacked-early-presses-at-boost-cap",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 50, "earlyPressCount": 1, "boostMs": 135, "penalizedMs": 125, "effectiveMs": -10 },
+        "bounty": { "status": "valid", "measuredMs": 30, "earlyPressCount": 3, "requestedBoostMs": 285, "boostMs": 270, "penalizedMs": 255, "effectiveMs": -15 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "bounty", "recordWinner": "bounty", "win": { "hunter": false, "bounty": true } }
+      ]
+    },
+    {
+      "id": "hunter-timeout-at-equal-effective-time",
+      "slots": {
+        "hunter": { "status": "timeout", "measuredMs": 900, "boostMs": 0, "penalizedMs": 900, "effectiveMs": 900 },
+        "bounty": { "status": "valid", "measuredMs": 90, "earlyPressCount": 11, "boostMs": 15, "penalizedMs": 915, "effectiveMs": 900 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "bounty", "recordWinner": "bounty", "win": { "hunter": false, "bounty": true } }
+      ]
+    },
+    {
+      "id": "bounty-timeout",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 120, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 120, "effectiveMs": 120 },
+        "bounty": { "status": "timeout", "measuredMs": 900, "boostMs": 0, "penalizedMs": 900, "effectiveMs": 900 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "hunter", "recordWinner": "hunter", "win": { "hunter": true, "bounty": false } }
+      ]
+    },
+    {
+      "id": "one-way-loss-of-valid-zero-report",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 10, "earlyPressCount": 0, "boostMs": 15, "penalizedMs": 10, "effectiveMs": -5 },
+        "bounty": { "status": "valid", "measuredMs": 0, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 0, "effectiveMs": 0 }
+      },
+      "views": [
+        { "peerReport": "missing", "comparison": "missing", "recordWinner": "bounty", "win": { "hunter": false } },
+        { "peerReport": "delivered", "comparison": "hunter", "recordWinner": "hunter", "win": { "bounty": false } }
+      ]
+    },
+    {
+      "id": "both-valid-reports-lost",
+      "slots": {
+        "hunter": { "status": "valid", "measuredMs": 80, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 80, "effectiveMs": 80 },
+        "bounty": { "status": "valid", "measuredMs": 100, "earlyPressCount": 0, "boostMs": 0, "penalizedMs": 100, "effectiveMs": 100 }
+      },
+      "views": [
+        { "peerReport": "missing", "comparison": "missing", "recordWinner": "bounty", "win": { "hunter": false } },
+        { "peerReport": "missing", "comparison": "missing", "recordWinner": "hunter", "win": { "bounty": false } }
+      ]
+    },
+    {
+      "id": "synthetic-double-timeout-flags",
+      "slots": {
+        "hunter": { "status": "timeout", "measuredMs": 900, "boostMs": 0, "penalizedMs": 900, "effectiveMs": 900 },
+        "bounty": { "status": "timeout", "measuredMs": 900, "boostMs": 0, "penalizedMs": 900, "effectiveMs": 900 }
+      },
+      "views": [
+        { "peerReport": "delivered", "comparison": "bothTimeout", "recordWinner": "hunter", "win": { "hunter": true } },
+        { "peerReport": "delivered", "comparison": "bothTimeout", "recordWinner": "bounty", "win": { "bounty": true } }
+      ]
+    },
+    {
+      "id": "both-silent-return-to-idle",
+      "slots": {},
+      "views": [
+        { "peerReport": "missing", "comparison": "missing", "recordWinner": null }
+      ]
+    }
+  ]
+}
