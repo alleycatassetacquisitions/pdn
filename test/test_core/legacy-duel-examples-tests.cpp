@@ -31,36 +31,46 @@ constexpr unsigned long RECEIVED_EXPIRY_MS = 751;
 // Largest input in the v1 corpus, not a gameplay limit.
 constexpr unsigned long MAX_EARLY_PRESSES = 11;
 
+struct SlotInput {
+    std::string_view status;
+    unsigned long measuredMs;
+    unsigned long earlyPresses = 0;
+    unsigned long providerBoostMs = 0;
+};
+
 struct CaseShape {
     std::string_view id;
-    size_t views;
-    uint64_t fingerprint;
+    SlotInput hunter;
+    SlotInput bounty;
+    std::string_view firstReport = "delivered";
+    std::string_view secondReport = {};
 };
 
-// V1 views are shared or ordered Hunter, then Bounty.
+// Bind names to inputs, not to serialization or calculated results. A single view is shared.
+constexpr SlotInput TIMEOUT_SLOT{"timeout", 900};
 constexpr CaseShape REQUIRED_CASES[] = {
-{"zero-is-valid", 1, 0xfe83e03dc2e69dc4ULL},
-{"equal-unboosted-times", 1, 0xf6d2d2d5dc3967bcULL},
-{"negative-tie-different-penalized-times", 1, 0xd34619d3e3a9197aULL},
-{"stacked-early-presses-at-boost-cap", 1, 0x7f261937f4a52efcULL},
-{"hunter-timeout-at-equal-effective-time", 1, 0x0db0f24c9ba3bcd2ULL},
-{"bounty-timeout", 1, 0x16a360e745f29e76ULL},
-{"one-way-loss-of-valid-zero-report", 2, 0x7c0c1c1305cb4947ULL},
-{"both-valid-reports-lost", 2, 0xa95ce24142aee190ULL},
-{"synthetic-double-timeout-flags", 2, 0x34005a8114a5151fULL},
-{"both-silent-return-to-idle", 1, 0x8996959080218d92ULL},
+{"zero-is-valid", {"valid", 0}, {"valid", 90}},
+{"equal-unboosted-times", {"valid", 160}, {"valid", 160}},
+{"negative-tie-different-penalized-times", {"valid", 60, 0, 75}, {"valid", 75, 0, 90}},
+{"stacked-early-presses-at-boost-cap", {"valid", 50, 1, 135}, {"valid", 30, 3, 285}},
+{"hunter-timeout-at-equal-effective-time", TIMEOUT_SLOT, {"valid", 90, 11, 15}},
+{"bounty-timeout", {"valid", 120}, TIMEOUT_SLOT},
+{"one-way-loss-of-valid-zero-report", {"valid", 10, 0, 15}, {"valid", 0}, "missing", "delivered"},
+{"both-valid-reports-lost", {"valid", 80}, {"valid", 100}, "missing", "missing"},
+{"synthetic-double-timeout-flags", TIMEOUT_SLOT, TIMEOUT_SLOT, "delivered", "delivered"},
+{"both-silent-return-to-idle", {}, {}, "missing"},
 };
 
-// FNV-1a over each compact v1 object pins inputs and views without duplicating outcomes.
-// Member order is significant; whitespace and the order of cases are not.
-uint64_t caseFingerprint(JsonObjectConst example) {
-    std::string compact;
-    serializeJson(example, compact);
-    uint64_t hash = 14695981039346656037ULL;
-    for (unsigned char byte : compact) {
-        hash = (hash ^ byte) * 1099511628211ULL;
-    }
-    return hash;
+bool matchesInput(JsonVariantConst slot, const SlotInput& input) {
+    if (input.status.empty()) return slot.isUnbound();
+    const JsonVariantConst count = slot["earlyPressCount"];
+    const JsonVariantConst requested = slot["requestedBoostMs"];
+    const JsonVariantConst boost = requested.isUnbound() ? slot["boostMs"] : requested;
+    return slot["status"].as<std::string_view>() == input.status &&
+           slot["measuredMs"].is<unsigned long>() && slot["measuredMs"] == input.measuredMs &&
+           (input.status == "timeout" ? count.isUnbound()
+                                      : count.is<unsigned long>() && count == input.earlyPresses) &&
+           boost.is<unsigned long>() && boost == input.providerBoostMs;
 }
 
 JsonArray::iterator findCase(JsonArray cases, std::string_view id) {
@@ -80,19 +90,34 @@ testing::AssertionResult validateCorpus(JsonArray cases) {
         if (found == cases.end())
             return testing::AssertionFailure() << "Missing case: " << required.id;
         const JsonObjectConst example = (*found).as<JsonObjectConst>();
-        if (example["views"].as<JsonArrayConst>().size() != required.views)
+        const JsonArrayConst views = example["views"].as<JsonArrayConst>();
+        const size_t viewCount = required.secondReport.empty() ? 1u : 2u;
+        if (views.size() != viewCount)
             return testing::AssertionFailure()
-                   << required.id << " requires " << required.views << " view(s)";
+                   << required.id << " requires " << viewCount << " view(s)";
+        const JsonObjectConst slots = example["slots"].as<JsonObjectConst>();
         for (const char* role : {"hunter", "bounty"}) {
-            const JsonVariantConst count = example["slots"][role]["earlyPressCount"];
+            const JsonVariantConst count = slots[role]["earlyPressCount"];
             if (!count.isUnbound() &&
                 (!count.is<unsigned long>() || count.as<unsigned long>() > MAX_EARLY_PRESSES))
                 return testing::AssertionFailure()
                        << required.id << " " << role << " earlyPressCount must be 0.."
                        << MAX_EARLY_PRESSES;
         }
-        if (caseFingerprint(example) != required.fingerprint)
+        const bool silent = required.hunter.status.empty();
+        if (slots.isNull() || slots.size() != (silent ? 0u : 2u) ||
+            !matchesInput(slots["hunter"], required.hunter) ||
+            !matchesInput(slots["bounty"], required.bounty))
             return testing::AssertionFailure() << "Unexpected v1 payload: " << required.id;
+        for (size_t index = 0; index < viewCount; ++index) {
+            const JsonObjectConst view = views[index].as<JsonObjectConst>();
+            const std::string_view report =
+            index == 0 ? required.firstReport : required.secondReport;
+            const JsonVariantConst wins = view["win"];
+            if (view["peerReport"].as<std::string_view>() != report ||
+                (silent ? !wins.isUnbound() : wins.size() != (viewCount == 1 ? 2u : 1u)))
+                return testing::AssertionFailure() << "Unexpected v1 view: " << required.id;
+        }
     }
     return testing::AssertionSuccess();
 }
@@ -211,26 +236,53 @@ protected:
         device.loadAppConfig({{StateId(HUB_APP_ID), &hub}, {StateId(MATCH_APP_ID), &app}},
                              StateId(HUB_APP_ID));
         device.setActiveApp(StateId(HUB_APP_ID), StateId(IDLE));
+        const auto state = [&device]() {
+            return device.getActiveApp()->getCurrentState()->getStateId();
+        };
+        // The peer sees the invitation on the wire, not the manager's local match.
+        MatchPacket invitation{};
         if (hunter) {
             device.loop();
-            ASSERT_TRUE(manager.getCurrentMatch().has_value());
-            manager.listenForMatchEvents(MatchCommand(peerMac, MatchCmd::MATCH_ID_ACK,
-                                                      manager.getCurrentMatch()->getMatchId(),
-                                                      bountyId, 0, false));
-        } else {
-            manager.listenForMatchEvents(
-            MatchCommand(peerMac, MatchCmd::SEND_MATCH_ID, "legacy-duel", hunterId, 0, true));
             ASSERT_EQ(radio.sentFrames.size(), 1u);
-            ASSERT_EQ(radio.lastFrame()->command, MatchCmd::MATCH_ID_ACK);
+            invitation = *radio.lastFrame();
+            ASSERT_EQ(invitation.command, MatchCmd::SEND_MATCH_ID);
+            ASSERT_TRUE(invitation.isHunter);
+            ASSERT_EQ(invitation.matchId[sizeof(invitation.matchId) - 1], '\0');
+        } else {
+            invitation.command = MatchCmd::SEND_MATCH_ID;
+            invitation.isHunter = true;
+            IdGenerator::copyId(invitation.matchId, "legacy-duel");
+            IdGenerator::copyId(invitation.playerId, hunterId);
+            radio.deliverFrameFrom(peerMac, &invitation);
+            ASSERT_EQ(radio.sentFrames.size(), 1u);
+            const MatchPacket& ack = *radio.lastFrame();
+            ASSERT_EQ(ack.command, MatchCmd::MATCH_ID_ACK);
+            ASSERT_FALSE(ack.isHunter);
+            ASSERT_EQ(std::strncmp(ack.matchId, invitation.matchId, sizeof(ack.matchId)), 0);
+        }
+        const std::string matchId = invitation.matchId;
+        ASSERT_FALSE(matchId.empty());
+        ASSERT_TRUE(manager.getCurrentMatch().has_value());
+        ASSERT_EQ(manager.getCurrentMatch()->getMatchId(), matchId);
+        ASSERT_FALSE(manager.isMatchReady());
+        // Idle must stay mounted until the Hunter receives the ACK or the Bounty gets SEND_SUCCESS.
+        device.loop();
+        ASSERT_EQ(device.getActiveApp(), &hub);
+        ASSERT_EQ(state(), IDLE);
+        ASSERT_FALSE(manager.isMatchReady());
+        ASSERT_EQ(radio.sentFrames.size(), 1u);
+        if (hunter) {
+            MatchPacket ack{};
+            ack.command = MatchCmd::MATCH_ID_ACK;
+            IdGenerator::copyId(ack.matchId, invitation.matchId);
+            IdGenerator::copyId(ack.playerId, bountyId);
+            radio.deliverFrameFrom(peerMac, &ack);
+        } else {
             radio.confirmLastSend();
         }
         ASSERT_TRUE(manager.isMatchReady());
         ASSERT_TRUE(manager.getCurrentMatch().has_value());
-        const std::string matchId = manager.getCurrentMatch()->getMatchId();
-        ASSERT_FALSE(matchId.empty());
-        const auto state = [&device]() {
-            return device.getActiveApp()->getCurrentState()->getStateId();
-        };
+        ASSERT_EQ(manager.getCurrentMatch()->getMatchId(), matchId);
         const JsonObjectConst local = slots[localSlot].as<JsonObjectConst>();
         const JsonObjectConst peer = slots[peerSlot].as<JsonObjectConst>();
         if (!silent) {
@@ -311,8 +363,9 @@ protected:
             radio.deliverFrameFrom(peerMac, &packet);
         };
 
-        // V1 specifies no arrival times. Replay delivered presses on one fake clock.
-        // Press grace starts on MatchReceivedResult mount; anchor that tick to the pity sample.
+        // V1 has no arrival timestamps; the fake clock schedules local presses and injected peer
+        // reports. Press grace starts on MatchReceivedResult mount; anchor that tick to the pity
+        // sample.
         const unsigned long reportTime = ordinaryTimeout ? measuredTime - RECEIVED_EXPIRY_MS
                                                          : peer["measuredMs"].as<unsigned long>();
         const bool reportFirst = delivered && reportTime < measuredTime;
@@ -498,7 +551,11 @@ TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
         manager.listenForMatchEvents(invitation);
         ASSERT_EQ(radio.sentFrames.size(), tenure + 1);
         ASSERT_EQ(radio.lastFrame()->command, MatchCmd::MATCH_ID_ACK);
+        EXPECT_EQ(
+        std::strncmp(radio.lastFrame()->matchId, invitation.matchId, sizeof(invitation.matchId)),
+        0);
         EXPECT_FALSE(manager.isMatchReady());
+        EXPECT_FALSE(idle.transitionToMatchCountdown());
         radio.confirmLastSend();
         EXPECT_TRUE(idle.transitionToMatchCountdown());
         lifecycle.dismount(&device);
@@ -573,6 +630,21 @@ TEST_F(LegacyDuelExamples, rejectsMissingBountyView) {
 TEST_F(LegacyDuelExamples, rejectsExtraViewOnSharedCase) {
     (*findCase(cases, "zero-is-valid"))["views"].as<JsonArray>().add<JsonObject>();
     EXPECT_FALSE(validateCorpus(cases));
+}
+
+TEST_F(LegacyDuelExamples, rejectsChangedDeliveryUnderSameId) {
+    JsonObject loss = *findCase(cases, "one-way-loss-of-valid-zero-report");
+    loss["views"][0]["peerReport"] = "delivered";
+    EXPECT_FALSE(validateCorpus(cases));
+}
+
+TEST_F(LegacyDuelExamples, acceptsReorderedSlotFields) {
+    JsonObject tie = *findCase(cases, "negative-tie-different-penalized-times");
+    JsonObject hunter = tie["slots"]["hunter"];
+    const long measured = hunter["measuredMs"];
+    hunter.remove("measuredMs");
+    hunter["measuredMs"] = measured;
+    EXPECT_TRUE(validateCorpus(cases));
 }
 
 TEST_F(LegacyDuelExamples, acceptsReorderedCorpus) {
