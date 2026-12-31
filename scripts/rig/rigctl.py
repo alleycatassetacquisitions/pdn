@@ -103,7 +103,7 @@ class RigController:
         buf = b""
         while not self._stop.is_set():
             try:
-                chunk = self._ser.read(256)
+                chunk = self._ser.readline()
             except Exception:
                 break  # port closed / unplugged; exit quietly
             if not chunk:
