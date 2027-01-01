@@ -188,38 +188,37 @@ bool MatchManager::matchResultsAreIn() {
 
 void MatchManager::setNeverPressed() { activeMatchState.gracePeriodExpiredNoResult = true; }
 
+DrawInput MatchManager::getLocalDraw() const {
+    const Match& match = *activeMatchState.match;
+    return {activeMatchState.gracePeriodExpiredNoResult ? DrawStatus::TIMEOUT : DrawStatus::VALID,
+            isLocalHunter() ? match.getHunterDrawTime() : match.getBountyDrawTime(),
+            activeMatchState.boostMs};
+}
+
+DrawInput MatchManager::getOpponentDraw() const {
+    const Match& match = *activeMatchState.match;
+    DrawStatus status = getHasReceivedDrawResult() ? DrawStatus::VALID : DrawStatus::MISSING;
+    if (activeMatchState.opponentNeverPressed) status = DrawStatus::TIMEOUT;
+    return {status, isLocalHunter() ? match.getBountyDrawTime() : match.getHunterDrawTime(),
+            activeMatchState.opponentBoostMs};
+}
+
 std::array<int32_t, 2> MatchManager::shootoutTimes() const {
-    int32_t local = getHasPressedButton() ? getEffectiveDrawTime(isLocalHunter()) : INT32_MAX;
-    int32_t opponent = INT32_MIN;
-    if (getHasReceivedDrawResult())
-        opponent =
-        activeMatchState.opponentNeverPressed ? INT32_MAX : getEffectiveDrawTime(!isLocalHunter());
-    return {local, opponent};
+    const int32_t local = getHasPressedButton() ? getLocalDraw().effectiveTimeMs : INT32_MAX;
+    if (!getHasReceivedDrawResult()) return {local, INT32_MIN};
+    const DrawInput opponent = getOpponentDraw();
+    const int32_t time =
+    opponent.status == DrawStatus::TIMEOUT ? INT32_MAX : opponent.effectiveTimeMs;
+    return {local, time};
+}
+
+static bool localWinsDuel(DrawComparison result) {
+    // The current Duel awards an explicit peer timeout to the observer, even if both timed out.
+    return result == DrawComparison::FIRST || result == DrawComparison::BOTH_TIMED_OUT;
 }
 
 bool MatchManager::didWin() {
-    if (!activeMatchState.match) {
-        return false;
-    }
-    // An exact tie is a loss on both screens; the record still needs one winner.
-    if (activeMatchState.hasReceivedDrawResult && !activeMatchState.opponentNeverPressed &&
-        getEffectiveDrawTime(true) == getEffectiveDrawTime(false)) {
-        return false;
-    }
-    return isHunterWinner() == activeMatchState.localIsHunter;
-}
-
-bool MatchManager::isHunterWinner() const {
-    const bool localIsHunter = activeMatchState.localIsHunter;
-    if (activeMatchState.opponentNeverPressed) {
-        return localIsHunter;
-    }
-    // A boosted time below zero must not beat a result that never arrived.
-    if (activeMatchState.gracePeriodExpiredNoResult || !activeMatchState.hasReceivedDrawResult) {
-        return !localIsHunter;
-    }
-    // The record gives an exact tie to the Bounty.
-    return getEffectiveDrawTime(true) < getEffectiveDrawTime(false);
+    return activeMatchState.match && localWinsDuel(compareDraws(getLocalDraw(), getOpponentDraw()));
 }
 
 bool MatchManager::finalizeMatch() {
@@ -228,14 +227,16 @@ bool MatchManager::finalizeMatch() {
         return false;
     }
 
-    const long hunterTime = getEffectiveDrawTime(true);
-    const long bountyTime = getEffectiveDrawTime(false);
-    // The record keeps raw times, so it is told the winner.
-    activeMatchState.match->setWinnerIsHunter(isHunterWinner());
+    const DrawInput local = getLocalDraw();
+    const DrawInput opponent = getOpponentDraw();
+    const DrawComparison result = compareDraws(local, opponent);
+    // Both screens show a loss on a tie, but the record names the Bounty.
+    activeMatchState.match->setWinnerIsHunter(result != DrawComparison::TIE &&
+                                              localWinsDuel(result) == isLocalHunter());
 
     // The whole result-screen snapshot is taken here, before clearCurrentMatch wipes the match.
-    lastMatchDisplay.myTimeMs = activeMatchState.localIsHunter ? hunterTime : bountyTime;
-    lastMatchDisplay.opponentTimeMs = activeMatchState.localIsHunter ? bountyTime : hunterTime;
+    lastMatchDisplay.myTimeMs = local.effectiveTimeMs;
+    lastMatchDisplay.opponentTimeMs = opponent.effectiveTimeMs;
     lastMatchDisplay.boostMs = activeMatchState.boostMs;
     lastMatchDisplay.penaltyMs = activeMatchState.penaltyMs;
     lastMatchDisplay.hasData = true;
@@ -285,16 +286,6 @@ bool MatchManager::setBountyDrawTime(unsigned long bounty_time_ms) {
     }
     activeMatchState.match->setBountyDrawTime(bounty_time_ms);
     return true;
-}
-
-long MatchManager::getEffectiveDrawTime(bool hunterSlot) const {
-    const Match& match = *activeMatchState.match;
-    const unsigned long rawTimeMs =
-    hunterSlot ? match.getHunterDrawTime() : match.getBountyDrawTime();
-    const unsigned long boostMs = hunterSlot == activeMatchState.localIsHunter
-                                  ? activeMatchState.boostMs
-                                  : activeMatchState.opponentBoostMs;
-    return static_cast<long>(rawTimeMs) - static_cast<long>(boostMs);
 }
 
 std::string MatchManager::toJson() {
@@ -440,10 +431,9 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
             return;
         }
 
-        unsigned long reactionTimeMs = now - matchManager->getMatchLocalStartTime();
-
-        const unsigned long penaltyMs = activeMatchState->calculateButtonMasherPenalty();
-        reactionTimeMs += penaltyMs;
+        const unsigned long measuredTimeMs = now - matchManager->getMatchLocalStartTime();
+        const unsigned long penaltyMs = earlyPressPenaltyMs(activeMatchState->buttonMasherCount);
+        const unsigned long penalizedTimeMs = measuredTimeMs + penaltyMs;
 
         // Same bound the opponent applies to the frame's boost.
         const unsigned long boost =
@@ -456,23 +446,22 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         activeMatchState->penaltyMs = penaltyMs;
 
         LOG_I(MATCH_MANAGER_TAG, "Button pressed! Reaction time: %lu ms (boost %lu) for %s",
-              reactionTimeMs, boost, activeMatchState->localIsHunter ? "Hunter" : "Bounty");
+              penalizedTimeMs, boost, activeMatchState->localIsHunter ? "Hunter" : "Bounty");
 
-        activeMatchState->localIsHunter ? matchManager->setHunterDrawTime(reactionTimeMs)
-                                        : matchManager->setBountyDrawTime(reactionTimeMs);
+        activeMatchState->localIsHunter ? matchManager->setHunterDrawTime(penalizedTimeMs)
+                                        : matchManager->setBountyDrawTime(penalizedTimeMs);
 
-        // Player stats record the raw (unboosted) reaction time — boost is a
-        // match-time advantage, not an achievement the player actually made.
-        player->addReactionTime(reactionTimeMs);
+        // The penalty counts toward reaction stats, but the posse boost only affects comparison.
+        player->addReactionTime(penalizedTimeMs);
 
         LOG_I(MATCH_MANAGER_TAG, "Stored reaction time in MatchManager");
 
         LOG_I(MATCH_MANAGER_TAG, "Broadcasting DRAW_RESULT to opponent MAC: %s",
               MacToString(activeMatchState->opponentMac.data()));
 
-        // Raw time for the opponent's record, boost for its comparison.
+        // The peer stores the penalized time but compares with the boost applied.
         matchManager->sendCommand(activeMatchState->opponentMac.data(), MatchCmd::DRAW_RESULT,
-                                  matchManager->getCurrentMatch()->getMatchId(), reactionTimeMs,
+                                  matchManager->getCurrentMatch()->getMatchId(), penalizedTimeMs,
                                   boost, activeMatchState->localIsHunter);
 
         matchManager->setReceivedButtonPush();
