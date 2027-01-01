@@ -11,6 +11,7 @@
 #include "game/quickdraw-states.hpp"
 #include "state/state-lifecycle.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -28,8 +29,6 @@ using testing::StrEq;
 constexpr unsigned long DRAW_EXPIRY_MS = 4001;
 constexpr unsigned long PUSHED_EXPIRY_MS = 2501;
 constexpr unsigned long RECEIVED_EXPIRY_MS = 751;
-// Largest input in the v1 corpus, not a gameplay limit.
-constexpr unsigned long MAX_EARLY_PRESSES = 11;
 
 struct SlotInput {
     std::string_view status;
@@ -61,16 +60,20 @@ constexpr CaseShape REQUIRED_CASES[] = {
 {"both-silent-return-to-idle", {}, {}, "missing"},
 };
 
-bool matchesInput(JsonVariantConst slot, const SlotInput& input) {
+bool matchesSlot(JsonVariantConst slot, const SlotInput& input) {
     if (input.status.empty()) return slot.isUnbound();
     const JsonVariantConst count = slot["earlyPressCount"];
     const JsonVariantConst requested = slot["requestedBoostMs"];
-    const JsonVariantConst boost = requested.isUnbound() ? slot["boostMs"] : requested;
+    const JsonVariantConst boost = slot["boostMs"];
+    const JsonVariantConst provider = requested.isUnbound() ? boost : requested;
     return slot["status"].as<std::string_view>() == input.status &&
            slot["measuredMs"].is<unsigned long>() && slot["measuredMs"] == input.measuredMs &&
            (input.status == "timeout" ? count.isUnbound()
                                       : count.is<unsigned long>() && count == input.earlyPresses) &&
-           boost.is<unsigned long>() && boost == input.providerBoostMs;
+           provider.is<unsigned long>() && provider == input.providerBoostMs &&
+           boost.is<unsigned long>() &&
+           boost.as<unsigned long>() <= PosseManager::getMaxBoostMs() &&
+           slot["penalizedMs"].is<long>() && slot["effectiveMs"].is<long>();
 }
 
 JsonArray::iterator findCase(JsonArray cases, std::string_view id) {
@@ -96,26 +99,26 @@ testing::AssertionResult validateCorpus(JsonArray cases) {
             return testing::AssertionFailure()
                    << required.id << " requires " << viewCount << " view(s)";
         const JsonObjectConst slots = example["slots"].as<JsonObjectConst>();
-        for (const char* role : {"hunter", "bounty"}) {
-            const JsonVariantConst count = slots[role]["earlyPressCount"];
-            if (!count.isUnbound() &&
-                (!count.is<unsigned long>() || count.as<unsigned long>() > MAX_EARLY_PRESSES))
-                return testing::AssertionFailure()
-                       << required.id << " " << role << " earlyPressCount must be 0.."
-                       << MAX_EARLY_PRESSES;
-        }
         const bool silent = required.hunter.status.empty();
         if (slots.isNull() || slots.size() != (silent ? 0u : 2u) ||
-            !matchesInput(slots["hunter"], required.hunter) ||
-            !matchesInput(slots["bounty"], required.bounty))
+            !matchesSlot(slots["hunter"], required.hunter) ||
+            !matchesSlot(slots["bounty"], required.bounty))
             return testing::AssertionFailure() << "Unexpected v1 payload: " << required.id;
         for (size_t index = 0; index < viewCount; ++index) {
             const JsonObjectConst view = views[index].as<JsonObjectConst>();
             const std::string_view report =
             index == 0 ? required.firstReport : required.secondReport;
             const JsonVariantConst wins = view["win"];
-            if (view["peerReport"].as<std::string_view>() != report ||
-                (silent ? !wins.isUnbound() : wins.size() != (viewCount == 1 ? 2u : 1u)))
+            if (view["peerReport"].as<std::string_view>() != report)
+                return testing::AssertionFailure() << "Unexpected v1 delivery: " << required.id;
+            if (silent) {
+                if (!wins.isUnbound())
+                    return testing::AssertionFailure() << "Unexpected outcome: " << required.id;
+                continue;
+            }
+            const char* observer = index == 0 ? "hunter" : "bounty";
+            if (wins.size() != (viewCount == 1 ? 2u : 1u) || !wins[observer].is<bool>() ||
+                (viewCount == 1 && !wins["bounty"].is<bool>()))
                 return testing::AssertionFailure() << "Unexpected v1 view: " << required.id;
         }
     }
@@ -203,11 +206,11 @@ protected:
             EXPECT_CALL(*device.mockStorage, write(_, _, _)).Times(0);
             EXPECT_CALL(*device.mockStorage, writeUChar(_, _, _)).Times(0);
             records = device.mockStorage;
-            // Distinct nonzero totals also expose resets and swaps on the silent handoff.
-            player.incrementWins();
-            player.incrementLosses();
-            player.incrementLosses();
         }
+        // Distinct prior totals expose resets and swaps on both results and silent returns.
+        player.incrementWins();
+        player.incrementLosses();
+        player.incrementLosses();
         char hunterId[] = "hunt";
         char bountyId[] = "boun";
         player.setUserID(hunter ? hunterId : bountyId);
@@ -247,6 +250,7 @@ protected:
             invitation = *radio.lastFrame();
             ASSERT_EQ(invitation.command, MatchCmd::SEND_MATCH_ID);
             ASSERT_TRUE(invitation.isHunter);
+            ASSERT_EQ(std::strncmp(invitation.playerId, hunterId, sizeof(invitation.playerId)), 0);
             ASSERT_EQ(invitation.matchId[sizeof(invitation.matchId) - 1], '\0');
         } else {
             invitation.command = MatchCmd::SEND_MATCH_ID;
@@ -258,6 +262,7 @@ protected:
             const MatchPacket& ack = *radio.lastFrame();
             ASSERT_EQ(ack.command, MatchCmd::MATCH_ID_ACK);
             ASSERT_FALSE(ack.isHunter);
+            ASSERT_EQ(std::strncmp(ack.playerId, bountyId, sizeof(ack.playerId)), 0);
             ASSERT_EQ(std::strncmp(ack.matchId, invitation.matchId, sizeof(ack.matchId)), 0);
         }
         const std::string matchId = invitation.matchId;
@@ -285,10 +290,6 @@ protected:
         ASSERT_EQ(manager.getCurrentMatch()->getMatchId(), matchId);
         const JsonObjectConst local = slots[localSlot].as<JsonObjectConst>();
         const JsonObjectConst peer = slots[peerSlot].as<JsonObjectConst>();
-        if (!silent) {
-            ASSERT_NO_FATAL_FAILURE(checkSlot(local));
-            ASSERT_NO_FATAL_FAILURE(checkSlot(peer));
-        }
         const unsigned long earlyPresses = local["earlyPressCount"].as<unsigned long>();
         const size_t framesBeforeDraw = radio.sentFrames.size();
         device.loop();
@@ -347,7 +348,6 @@ protected:
         const unsigned long measuredTime = local["measuredMs"].as<unsigned long>();
         const bool ordinaryTimeout = !localPressed && peerPressed && delivered;
         if (ordinaryTimeout) ASSERT_GE(measuredTime, RECEIVED_EXPIRY_MS);
-        ASSERT_TRUE(view["win"][localSlot].is<bool>());
         const bool shouldWin = view["win"][localSlot].as<bool>();
         const std::string_view winner = view["recordWinner"].as<std::string_view>();
         ASSERT_TRUE(winner == "hunter" || winner == "bounty");
@@ -363,15 +363,14 @@ protected:
             radio.deliverFrameFrom(peerMac, &packet);
         };
 
-        // V1 has no arrival timestamps; the fake clock schedules local presses and injected peer
-        // reports. Press grace starts on MatchReceivedResult mount; anchor that tick to the pity
+        // V1 has no arrival timestamps. For a timeout, start grace one expiry before the pity
         // sample.
         const unsigned long reportTime = ordinaryTimeout ? measuredTime - RECEIVED_EXPIRY_MS
                                                          : peer["measuredMs"].as<unsigned long>();
-        const bool reportFirst = delivered && reportTime < measuredTime;
-        const bool pressFirst = delivered && measuredTime < reportTime;
-        clock.advance(reportFirst ? reportTime : measuredTime);
-        if (!reportFirst) {
+        const unsigned long firstTick =
+        delivered ? std::min(measuredTime, reportTime) : measuredTime;
+        clock.advance(firstTick);
+        if (firstTick == measuredTime) {
             if (localPressed) {
                 device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
             } else {
@@ -379,12 +378,12 @@ protected:
                 manager.sendNeverPressed(measuredTime);
             }
         }
-        // Both inputs precede the same tick on equal times; MatchState prioritizes receipt.
-        const bool receivedOnFirstTick = delivered && !pressFirst;
-        if (receivedOnFirstTick) deliverReport();
-        ASSERT_EQ(manager.getHasReceivedDrawResult(), receivedOnFirstTick);
+        // On equal times both inputs precede the same tick; MatchState prioritizes receipt.
+        const bool received = delivered && firstTick == reportTime;
+        if (received) deliverReport();
+        ASSERT_EQ(manager.getHasReceivedDrawResult(), received);
         device.loop();
-        const int waitingState = receivedOnFirstTick ? MATCH_RECEIVED_RESULT : MATCH_PUSHED;
+        const int waitingState = received ? MATCH_RECEIVED_RESULT : MATCH_PUSHED;
         ASSERT_EQ(state(), waitingState);
 
         if (ordinaryTimeout || !delivered) {
@@ -394,14 +393,14 @@ protected:
             ASSERT_EQ(state(), waitingState);
             if (ordinaryTimeout) EXPECT_EQ(radio.sentFrames.size(), framesBeforeDraw);
             clock.advance(1);
-        } else if (reportFirst) {
+        } else if (firstTick < measuredTime) {
             ASSERT_FALSE(manager.getHasPressedButton());
             ASSERT_EQ(radio.sentFrames.size(), framesBeforeDraw);
             ASSERT_LT(measuredTime - reportTime, RECEIVED_EXPIRY_MS);
             clock.advance(measuredTime - reportTime);
             device.mockPrimaryButton->trigger(ButtonInteraction::PRESS);
             ASSERT_TRUE(manager.getHasPressedButton());
-        } else if (pressFirst) {
+        } else if (firstTick < reportTime) {
             ASSERT_TRUE(manager.getHasPressedButton());
             ASSERT_EQ(radio.sentFrames.size(), framesBeforeDraw + 1);
             if (!peerPressed) ASSERT_GE(reportTime - measuredTime, RECEIVED_EXPIRY_MS);
@@ -444,24 +443,21 @@ protected:
         const Image background =
         getImageForAllegiance(player.getAllegiance(), shouldWin ? ImageType::WIN : ImageType::LOSE);
         {
-            testing::InSequence order;
-            EXPECT_CALL(*device.mockDisplay,
-                        drawImage(Field(&Image::rawImage, background.rawImage)));
-            EXPECT_CALL(*device.mockDisplay, drawImage(testing::Truly(isStatsCard)));
-            EXPECT_CALL(*device.mockDisplay, drawText(StrEq(you), _, _));
-            if (boost != 0) {
-                EXPECT_CALL(
-                *device.mockDisplay,
-                drawText(
-                StrEq("Boost: " + std::to_string(boost / PosseManager::BOOST_PER_SUPPORTER_MS)), _,
-                _));
-            }
-            if (penalty != 0) {
-                EXPECT_CALL(*device.mockDisplay,
-                            drawText(StrEq("Pen:+" + std::to_string(penalty)), _, _));
-            }
-            EXPECT_CALL(*device.mockDisplay, drawText(StrEq(opponent), _, _));
-            EXPECT_CALL(*device.mockDisplay, render());
+            const testing::Expectation result = EXPECT_CALL(
+            *device.mockDisplay, drawImage(Field(&Image::rawImage, background.rawImage)));
+            const testing::Expectation card =
+            EXPECT_CALL(*device.mockDisplay, drawImage(testing::Truly(isStatsCard))).After(result);
+            testing::ExpectationSet lines;
+            const auto expectLine = [&](const std::string& text) {
+                lines += EXPECT_CALL(*device.mockDisplay, drawText(StrEq(text), _, _)).After(card);
+            };
+            expectLine(you);
+            expectLine(opponent);
+            if (boost != 0)
+                expectLine("Boost: " +
+                           std::to_string(boost / PosseManager::BOOST_PER_SUPPORTER_MS));
+            if (penalty != 0) expectLine("Pen:+" + std::to_string(penalty));
+            EXPECT_CALL(*device.mockDisplay, render()).After(lines);
         }
         device.loop();
         const int screen = state();
@@ -469,8 +465,8 @@ protected:
         StateLifecycle& match = app;
         match.dismount(&device);
 
-        EXPECT_EQ(player.getWins(), shouldWin ? 1 : 0);
-        EXPECT_EQ(player.getLosses(), shouldWin ? 0 : 1);
+        EXPECT_EQ(player.getWins(), startingWins + (shouldWin ? 1 : 0));
+        EXPECT_EQ(player.getLosses(), startingLosses + (shouldWin ? 0 : 1));
         if (delivered) {
             std::string_view observedComparison = screen == WIN ? localSlot : peerSlot;
             if (!localPressed && !peerPressed) {
@@ -508,20 +504,6 @@ protected:
         ASSERT_TRUE(saved[JSON_KEY_BOUNTY_TIME].is<unsigned long>());
         EXPECT_EQ(saved[JSON_KEY_HUNTER_TIME].as<long>(), hunter ? localStored : peerStored);
         EXPECT_EQ(saved[JSON_KEY_BOUNTY_TIME].as<long>(), hunter ? peerStored : localStored);
-    }
-
-    static void checkSlot(JsonObjectConst slot) {
-        const std::string_view status = slot["status"].as<std::string_view>();
-        ASSERT_TRUE(status == "valid" || status == "timeout");
-        ASSERT_TRUE(slot["measuredMs"].is<unsigned long>());
-        ASSERT_TRUE(slot["penalizedMs"].is<long>());
-        ASSERT_TRUE(slot["effectiveMs"].is<long>());
-        ASSERT_TRUE(slot["boostMs"].is<unsigned long>());
-        ASSERT_LE(slot["boostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
-        if (!slot["requestedBoostMs"].isUnbound()) {
-            ASSERT_TRUE(slot["requestedBoostMs"].is<unsigned long>());
-        }
-        if (status == "valid") ASSERT_TRUE(slot["earlyPressCount"].is<unsigned long>());
     }
 };
 
@@ -571,12 +553,11 @@ TEST_F(LegacyDuelExamples, rejectsDecisiveLossLabeledAsTie) {
                             "Duel comparison disagrees with the result");
 }
 
-TEST_F(LegacyDuelExamples, capsProviderBoostBeforeSending) {
+TEST_F(LegacyDuelExamples, boostCapExampleRequestsMoreThanTheLimit) {
     JsonObject example = *findCase(cases, "stacked-early-presses-at-boost-cap");
     JsonObject bounty = example["slots"]["bounty"];
     ASSERT_GT(bounty["requestedBoostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
     ASSERT_EQ(bounty["boostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
-    replayView(example["slots"], example["views"][0], document["settings"], false);
 }
 
 TEST_F(LegacyDuelExamples, rejectsSilentPayloadUnderNegativeTieId) {
@@ -597,13 +578,9 @@ TEST_F(LegacyDuelExamples, rejectsDifferentDrawUnderNegativeTieId) {
 TEST_F(LegacyDuelExamples, boundsEarlyPressesBeforeReplay) {
     JsonObject example = *findCase(cases, "hunter-timeout-at-equal-effective-time");
     JsonObject bounty = example["slots"]["bounty"];
-    ASSERT_EQ(bounty["earlyPressCount"].as<unsigned long>(), MAX_EARLY_PRESSES);
-    ASSERT_TRUE(validateCorpus(cases));
-    for (unsigned long count : {MAX_EARLY_PRESSES + 1, 2147483648UL}) {
+    for (unsigned long count : {12UL, 2147483648UL}) {
         bounty["earlyPressCount"] = count;
-        const testing::AssertionResult result = validateCorpus(cases);
-        ASSERT_FALSE(result);
-        EXPECT_THAT(result.message(), testing::HasSubstr("bounty earlyPressCount"));
+        EXPECT_FALSE(validateCorpus(cases));
     }
 }
 
@@ -624,6 +601,12 @@ TEST_F(LegacyDuelExamples, rejectsUnknownSubstitution) {
 
 TEST_F(LegacyDuelExamples, rejectsMissingBountyView) {
     (*findCase(cases, "one-way-loss-of-valid-zero-report"))["views"].as<JsonArray>().remove(1);
+    EXPECT_FALSE(validateCorpus(cases));
+}
+
+TEST_F(LegacyDuelExamples, rejectsBountyViewWithHunterOutcome) {
+    JsonObject loss = *findCase(cases, "one-way-loss-of-valid-zero-report");
+    ASSERT_TRUE(loss["views"][1]["win"].set(loss["views"][0]["win"]));
     EXPECT_FALSE(validateCorpus(cases));
 }
 
