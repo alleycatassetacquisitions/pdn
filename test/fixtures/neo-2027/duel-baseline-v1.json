@@ -1,7 +1,7 @@
 {
   "fixtureVersion": 1,
   "game": "Quickdraw",
-  "ruleVersion": "legacy",
+  "ruleVersion": "baseline",
   "baseline": "6c23f1fc",
   "settings": {
     "timeUnit": "ms",
@@ -10,7 +10,7 @@
     "missingPeerTimeMs": 0
   },
   "consumption": [
-    "Legacy Duel regression examples, not a shared import contract. Hunter and Bounty keys never change when switching observers.",
+    "Duel baseline examples, not a shared import contract. Hunter and Bounty keys never change when switching observers.",
     "Use requestedBoostMs when present as the local provider input, otherwise boostMs. Only the admitted boostMs goes on the wire.",
     "A delivered valid report carries the penalized time and admitted boost, not a separate measured time or early-press count. A timeout reports no press and carries the measured pity time unchanged with zero boost. Missing is per observer, not a slot status or a timeout.",
     "Penalized time is the sent, stored and reaction-stat sample for the local slot; effective time is signed. When a local result exists but the peer report is missing, the peer's stored and effective values default to missingPeerTimeMs. If both players stay silent, neither gets a result or a record.",

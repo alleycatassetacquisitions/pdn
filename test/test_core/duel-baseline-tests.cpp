@@ -86,7 +86,7 @@ JsonArray::iterator findCase(JsonArray cases, std::string_view id) {
 testing::AssertionResult validateCorpus(JsonArray cases) {
     if (cases.size() != std::size(REQUIRED_CASES))
         return testing::AssertionFailure() << "Expected " << std::size(REQUIRED_CASES)
-                                           << " legacy Duel cases, got " << cases.size();
+                                           << " Duel baseline cases, got " << cases.size();
     // At equal cardinality, finding every required ID also rules out duplicates and extras.
     for (const CaseShape& required : REQUIRED_CASES) {
         JsonArray::iterator found = findCase(cases, required.id);
@@ -140,7 +140,7 @@ protected:
     FakePlatformClock clock;
 };
 
-class LegacyDuelExamples : public DuelLifecycleTests {
+class DuelBaselineTests : public DuelLifecycleTests {
 protected:
     JsonDocument document;
     JsonArray cases;
@@ -148,12 +148,12 @@ protected:
     void SetUp() override {
         DuelLifecycleTests::SetUp();
         // PlatformIO runs the native suite from its project directory.
-        std::ifstream input("test/fixtures/neo-2027/legacy-draw-v1.json");
-        ASSERT_TRUE(input.is_open()) << "Cannot open legacy-draw-v1.json";
+        std::ifstream input("test/fixtures/neo-2027/duel-baseline-v1.json");
+        ASSERT_TRUE(input.is_open()) << "Cannot open duel-baseline-v1.json";
         const DeserializationError error = deserializeJson(document, input);
         ASSERT_FALSE(error) << error.c_str();
         ASSERT_EQ(document["fixtureVersion"].as<int>(), 1);
-        ASSERT_EQ(document["ruleVersion"].as<std::string_view>(), "legacy");
+        ASSERT_EQ(document["ruleVersion"].as<std::string_view>(), "baseline");
         cases = document["cases"].as<JsonArray>();
         ASSERT_TRUE(validateCorpus(cases));
     }
@@ -197,7 +197,7 @@ protected:
         ON_CALL(*device.mockDisplay, setGlyphMode(_)).WillByDefault(Return(device.mockDisplay));
         QuickdrawRadioTap radio;
         radio.attach(device.mockPeerComms);
-        NativePrefsDriver storage("legacy-duel", {MATCHES_PREFS_NAMESPACE});
+        NativePrefsDriver storage("duel-baseline", {MATCHES_PREFS_NAMESPACE});
         StorageInterface* records = &storage;
         Player player;
         const bool silent = slots.size() == 0;
@@ -255,7 +255,7 @@ protected:
         } else {
             invitation.command = MatchCmd::SEND_MATCH_ID;
             invitation.isHunter = true;
-            IdGenerator::copyId(invitation.matchId, "legacy-duel");
+            IdGenerator::copyId(invitation.matchId, "duel-baseline");
             IdGenerator::copyId(invitation.playerId, hunterId);
             radio.deliverFrameFrom(peerMac, &invitation);
             ASSERT_EQ(radio.sentFrames.size(), 1u);
@@ -513,7 +513,7 @@ TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
     radio.attach(device.mockPeerComms);
     Player player;
     player.setIsHunter(false);
-    NativePrefsDriver storage("legacy-idle", {MATCHES_PREFS_NAMESPACE});
+    NativePrefsDriver storage("idle-baseline", {MATCHES_PREFS_NAMESPACE});
     FakeRemoteDeviceCoordinator& coordinator = device.fakeRemoteDeviceCoordinator;
     uint8_t peer[] = {1, 2, 3, 4, 5, 6};
     coordinator.setConnectedPdn(SerialIdentifier::INPUT_JACK, peer);
@@ -524,7 +524,7 @@ TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
     PosseManager posse(&player, device.getWirelessManager(), &coordinator);
     Idle idle(GameContext{&player, &manager, &coordinator, &posse});
     StateLifecycle& lifecycle = idle;
-    const MatchCommand invitation(peer, MatchCmd::SEND_MATCH_ID, "legacy-duel", "hunt", 0, true);
+    const MatchCommand invitation(peer, MatchCmd::SEND_MATCH_ID, "duel-baseline", "hunt", 0, true);
     for (size_t tenure = 0; tenure < 2; ++tenure) {
         manager.listenForMatchEvents(invitation);
         EXPECT_FALSE(manager.getCurrentMatch().has_value());
@@ -545,7 +545,7 @@ TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
     }
 }
 
-TEST_F(LegacyDuelExamples, rejectsDecisiveLossLabeledAsTie) {
+TEST_F(DuelBaselineTests, rejectsDecisiveLossLabeledAsTie) {
     JsonObject example = *findCase(cases, "one-way-loss-of-valid-zero-report");
     JsonObject view = example["views"][1];
     view["comparison"] = "tie";
@@ -553,14 +553,14 @@ TEST_F(LegacyDuelExamples, rejectsDecisiveLossLabeledAsTie) {
                             "Duel comparison disagrees with the result");
 }
 
-TEST_F(LegacyDuelExamples, boostCapExampleRequestsMoreThanTheLimit) {
+TEST_F(DuelBaselineTests, boostCapExampleRequestsMoreThanTheLimit) {
     JsonObject example = *findCase(cases, "stacked-early-presses-at-boost-cap");
     JsonObject bounty = example["slots"]["bounty"];
     ASSERT_GT(bounty["requestedBoostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
     ASSERT_EQ(bounty["boostMs"].as<unsigned long>(), PosseManager::getMaxBoostMs());
 }
 
-TEST_F(LegacyDuelExamples, rejectsSilentPayloadUnderNegativeTieId) {
+TEST_F(DuelBaselineTests, rejectsSilentPayloadUnderNegativeTieId) {
     JsonObject tie = *findCase(cases, "negative-tie-different-penalized-times");
     JsonObject silence = *findCase(cases, "both-silent-return-to-idle");
     ASSERT_TRUE(tie["slots"].set(silence["slots"]));
@@ -568,14 +568,14 @@ TEST_F(LegacyDuelExamples, rejectsSilentPayloadUnderNegativeTieId) {
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsDifferentDrawUnderNegativeTieId) {
+TEST_F(DuelBaselineTests, rejectsDifferentDrawUnderNegativeTieId) {
     JsonObject tie = *findCase(cases, "negative-tie-different-penalized-times");
     JsonObject equal = *findCase(cases, "equal-unboosted-times");
     ASSERT_TRUE(tie["slots"].set(equal["slots"]));
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, boundsEarlyPressesBeforeReplay) {
+TEST_F(DuelBaselineTests, boundsEarlyPressesBeforeReplay) {
     JsonObject example = *findCase(cases, "hunter-timeout-at-equal-effective-time");
     JsonObject bounty = example["slots"]["bounty"];
     for (unsigned long count : {12UL, 2147483648UL}) {
@@ -584,44 +584,44 @@ TEST_F(LegacyDuelExamples, boundsEarlyPressesBeforeReplay) {
     }
 }
 
-TEST_F(LegacyDuelExamples, rejectsMissingNegativeTie) {
+TEST_F(DuelBaselineTests, rejectsMissingNegativeTie) {
     cases.remove(findCase(cases, "negative-tie-different-penalized-times"));
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsDuplicateAtSameCount) {
+TEST_F(DuelBaselineTests, rejectsDuplicateAtSameCount) {
     (*findCase(cases, "negative-tie-different-penalized-times"))["id"] = "equal-unboosted-times";
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsUnknownSubstitution) {
+TEST_F(DuelBaselineTests, rejectsUnknownSubstitution) {
     cases[0]["id"] = "unknown";
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsMissingBountyView) {
+TEST_F(DuelBaselineTests, rejectsMissingBountyView) {
     (*findCase(cases, "one-way-loss-of-valid-zero-report"))["views"].as<JsonArray>().remove(1);
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsBountyViewWithHunterOutcome) {
+TEST_F(DuelBaselineTests, rejectsBountyViewWithHunterOutcome) {
     JsonObject loss = *findCase(cases, "one-way-loss-of-valid-zero-report");
     ASSERT_TRUE(loss["views"][1]["win"].set(loss["views"][0]["win"]));
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsExtraViewOnSharedCase) {
+TEST_F(DuelBaselineTests, rejectsExtraViewOnSharedCase) {
     (*findCase(cases, "zero-is-valid"))["views"].as<JsonArray>().add<JsonObject>();
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, rejectsChangedDeliveryUnderSameId) {
+TEST_F(DuelBaselineTests, rejectsChangedDeliveryUnderSameId) {
     JsonObject loss = *findCase(cases, "one-way-loss-of-valid-zero-report");
     loss["views"][0]["peerReport"] = "delivered";
     EXPECT_FALSE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, acceptsReorderedSlotFields) {
+TEST_F(DuelBaselineTests, acceptsReorderedSlotFields) {
     JsonObject tie = *findCase(cases, "negative-tie-different-penalized-times");
     JsonObject hunter = tie["slots"]["hunter"];
     const long measured = hunter["measuredMs"];
@@ -630,14 +630,14 @@ TEST_F(LegacyDuelExamples, acceptsReorderedSlotFields) {
     EXPECT_TRUE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, acceptsReorderedCorpus) {
+TEST_F(DuelBaselineTests, acceptsReorderedCorpus) {
     ASSERT_TRUE(cases.add(cases[0].as<JsonObjectConst>()));
     cases.remove(0);
     EXPECT_TRUE(validateCorpus(cases));
 }
 
-TEST_F(LegacyDuelExamples, hunterObserver) { replay(true); }
-TEST_F(LegacyDuelExamples, bountyObserver) { replay(false); }
+TEST_F(DuelBaselineTests, hunterObserver) { replay(true); }
+TEST_F(DuelBaselineTests, bountyObserver) { replay(false); }
 }
 
 #endif
