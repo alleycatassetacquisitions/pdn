@@ -8,6 +8,7 @@ struct DrawInput {
     DrawStatus status;
     long effectiveTimeMs;
 
+    /** Apply the boost to an already penalized time. A valid draw can finish below zero. */
     constexpr DrawInput(DrawStatus drawStatus, unsigned long penalizedTimeMs, unsigned long boostMs)
         : status(drawStatus)
         , effectiveTimeMs(static_cast<long>(penalizedTimeMs) - static_cast<long>(boostMs)) {}
