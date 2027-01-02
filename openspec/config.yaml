@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   Follow CONTRIBUTING.md, especially "Architecture in Practice", for decision sources and ownership boundaries.
-  Distinguish the current firmware contract from agreed 2027 rules and pending proposals.
+  Distinguish existing behavior, agreed requirements and pending proposals.
 
   Canonical domain terminology (always use the left term, never the right):
   - PDN / Portable Data Node and FDN / Fixed Data Node (never badge, handheld, or terminal for the device type)
