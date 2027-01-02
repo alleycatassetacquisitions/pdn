@@ -26,13 +26,13 @@ enum class ChainGameEventType : uint8_t {
 // WIN and LOSS use a nonzero seqId and are retransmitted until ACKed or
 // the frame's span runs out.
 //
-// challengerMac names the champion the event came from. Game events go out as one
+// championMac names the champion the event came from. Game events go out as one
 // broadcast frame, so the sender's MAC says nothing about which chain the event
 // belongs to; this field is what each supporter filters on.
 struct ChainGameEventPayload {
     uint8_t eventType;
     uint8_t seqId;
-    uint8_t challengerMac[6];
+    uint8_t championMac[6];
 } __attribute__((packed));
 
 class PosseManager {
@@ -43,7 +43,7 @@ public:
     virtual ~PosseManager();
 
     /** True when this device is the Champion at the head of its Posse chain. */
-    bool isChallenger() const;
+    bool isChampion() const;
     /** True when the opponent jack leads to a same-role peer outside a ring. */
     bool isSupporter() const;
     /** True when this hunter has a connected bounty on its opponent jack outside a ring. */
@@ -86,14 +86,14 @@ public:
      * The frame reaches every device in radio range, so this is the only thing
      * separating our champion's round from a neighbouring chain's.
      */
-    bool isEventFromOwnChallenger(const uint8_t* eventChallengerMac) const;
+    bool isEventFromOwnChampion(const uint8_t* eventChampionMac) const;
 
     /**
      * Champion-side: records `supporterMac` as part of this device's chain, so
      * a press from a device it shares no cable with can be counted. Ignores a
      * join naming any champion but this device.
      */
-    void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChallengerMac);
+    void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChampionMac);
     /** Records a supporter press from originatorMac; chain membership is filtered when read. */
     void onConfirmReceived(const uint8_t* originatorMac);
     /** Updates champion identity and supporter membership after a topology change. */
@@ -107,12 +107,12 @@ public:
     void clearSupporterConfirms();
 
     /** Returns the MAC of the Champion this device follows, or nullptr if none. */
-    const uint8_t* getChallengerMac() const;
+    const uint8_t* getChampionMac() const;
     /** Updates the cached champion from an opponent-jack role announce. */
-    void onRoleAnnounceReceived(const uint8_t* fromMac, const uint8_t* challengerMac);
+    void onRoleAnnounceReceived(const uint8_t* fromMac, const uint8_t* championMac);
 
     /** Sends the cached Champion MAC to the connected supporter-jack peer. */
-    void broadcastRoleAndChallenger();
+    void broadcastRoleAndChampion();
 
     /** Processes ring changes, pending retries and periodic role announcements. */
     void sync();
@@ -153,7 +153,7 @@ private:
 
     // Tells the champion this device follows that it exists. The champion cannot
     // discover a supporter it shares no cable with any other way.
-    void announceToChallenger();
+    void announceToChampion();
 
     std::optional<bool> peerIsHunter(SerialIdentifier jack) const;
 
@@ -199,18 +199,18 @@ private:
     std::atomic<size_t> supporterRosterCount{0};
     size_t supporterRosterWrite = 0;
 
-    std::optional<std::array<uint8_t, 6>> challengerMac;
+    std::optional<std::array<uint8_t, 6>> championMac;
 
     // Tracks whether the current (peer, champion) pair was MAC-acked (SEND_SUCCESS).
     struct RoleAnnounceState {
         std::array<uint8_t, 6> peer{};
-        std::array<uint8_t, 6> challenger{};
+        std::array<uint8_t, 6> champion{};
         uint8_t seqId = 0;
         bool delivered = false;
 
         /** True when this records a delivered announce of exactly `content`. */
         bool told(const RoleAnnounceState& content) const {
-            return delivered && peer == content.peer && challenger == content.challenger;
+            return delivered && peer == content.peer && champion == content.champion;
         }
     };
     std::optional<RoleAnnounceState> supporterAnnounce;

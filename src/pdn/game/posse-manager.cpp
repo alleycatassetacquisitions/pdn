@@ -19,7 +19,7 @@ PosseManager::PosseManager(Player* player, WirelessManager* wirelessManager,
     chainConfirmChannel.onReceive(
     [this](const uint8_t*, const ChainConfirmPayload& p) { onConfirmReceived(p.originatorMac); });
     chainJoinChannel.onReceive([this](const uint8_t* fromMac, const ChainJoinPayload& p) {
-        onChainJoinReceived(fromMac, p.challengerMac);
+        onChainJoinReceived(fromMac, p.championMac);
     });
     // The radio's delivery report is this channel's ack; there is no reply
     // packet. Latency is read here because the channel reports delivery but does
@@ -29,7 +29,7 @@ PosseManager::PosseManager(Player* player, WirelessManager* wirelessManager,
     // duplicate suppression are the channel's rather than a second copy of them
     // in whoever routes the packet.
     roleAnnounceChannel.onReceive([this](const uint8_t* fromMac, const RoleAnnouncePayload& p) {
-        onRoleAnnounceReceived(fromMac, p.challengerMac);
+        onRoleAnnounceReceived(fromMac, p.championMac);
     });
     roleAnnounceChannel.setOnDelivered([this](uint8_t seqId, const uint8_t* mac) {
         ackLatencyMsSum += roleAnnounceSentTimer.getElapsedTime();
@@ -109,7 +109,7 @@ bool PosseManager::isSupporter() const {
     return !rdc->isInRing();
 }
 
-bool PosseManager::isChallenger() const {
+bool PosseManager::isChampion() const {
     // Default-champion: head of own-role chain. Demoted to supporter only
     // when a same-role peer sits on our opponent jack. Rings resolved by the
     // ring check: no champion inside a ring.
@@ -146,13 +146,13 @@ std::vector<std::array<uint8_t, 6>> PosseManager::getSupporterChainPeers() const
     return peers;
 }
 
-bool PosseManager::isEventFromOwnChallenger(const uint8_t* eventChallengerMac) const {
-    const uint8_t* own = getChallengerMac();
-    return own != nullptr && memcmp(own, eventChallengerMac, 6) == 0;
+bool PosseManager::isEventFromOwnChampion(const uint8_t* eventChampionMac) const {
+    const uint8_t* own = getChampionMac();
+    return own != nullptr && memcmp(own, eventChampionMac, 6) == 0;
 }
 
 void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
-    if (!isChallenger()) return;
+    if (!isChampion()) return;
 
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) {
@@ -167,7 +167,7 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
 
     ChainGameEventPayload payload{};
     payload.eventType = static_cast<uint8_t>(eventType);
-    memcpy(payload.challengerMac, selfMac, 6);
+    memcpy(payload.championMac, selfMac, 6);
 
     // WIN/LOSS are state-terminal for the supporter UI and must arrive or
     // the supporter display sticks on a stale screen until the next chain
@@ -192,7 +192,7 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
         // Fire-and-forget: no seqId, no ack owed, so it goes straight out. One
         // broadcast frame either way — addressing a supporter three cables away
         // by unicast costs a peer-table slot per device in the chain and the
-        // table holds 20. Supporters keep only the events whose challengerMac
+        // table holds 20. Supporters keep only the events whose championMac
         // matches the champion they follow.
         wirelessManager->sendEspNowData(
         wirelessManager->getBroadcastAddress(), PktType::kChainGameEvent,
@@ -231,15 +231,15 @@ void PosseManager::sendConfirm() {
     // cascade names, and that is what resendConfirm is for.
     confirmSent = true;
 
-    const uint8_t* challenger = getChallengerMac();
-    if (challenger == nullptr) return;
+    const uint8_t* champion = getChampionMac();
+    if (champion == nullptr) return;
 
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) return;
 
     ChainConfirmPayload payload{};
     memcpy(payload.originatorMac, selfMac, 6);
-    chainConfirmChannel.sendReliable(challenger, payload);
+    chainConfirmChannel.sendReliable(champion, payload);
 }
 
 void PosseManager::resendConfirm() {
@@ -262,7 +262,7 @@ void PosseManager::onConfirmReceived(const uint8_t* originatorMac) {
 }
 
 void PosseManager::onChainJoinReceived(const uint8_t* supporterMac,
-                                       const uint8_t* joinChallengerMac) {
+                                       const uint8_t* joinChampionMac) {
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) {
         LOG_E(TAG, "chain join dropped: no local MAC");
@@ -270,21 +270,21 @@ void PosseManager::onChainJoinReceived(const uint8_t* supporterMac,
     }
     // A join that names another champion reached us by radio accident; enrolling
     // its sender would hand this device a supporter from someone else's chain.
-    if (memcmp(joinChallengerMac, selfMac, 6) != 0) return;
+    if (memcmp(joinChampionMac, selfMac, 6) != 0) return;
     recordMac(supporterRoster, supporterRosterCount, supporterRosterWrite, supporterMac);
 }
 
-void PosseManager::announceToChallenger() {
-    const uint8_t* challenger = getChallengerMac();
-    if (challenger == nullptr) return;
+void PosseManager::announceToChampion() {
+    const uint8_t* champion = getChampionMac();
+    if (champion == nullptr) return;
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) return;
     // A champion is its own chain's root, not a member of it.
-    if (memcmp(challenger, selfMac, 6) == 0) return;
+    if (memcmp(champion, selfMac, 6) == 0) return;
 
     ChainJoinPayload payload{};
-    memcpy(payload.challengerMac, challenger, 6);
-    chainJoinChannel.sendReliable(challenger, payload);
+    memcpy(payload.championMac, champion, 6);
+    chainJoinChannel.sendReliable(champion, payload);
 }
 
 void PosseManager::onChainStateChanged() {
@@ -303,30 +303,30 @@ void PosseManager::onChainStateChanged() {
     }
     lastSupporterChainCount = count;
 
-    if (isChallenger()) {
+    if (isChampion()) {
         const bool opponentConnecting =
         rdc->getPeerMac(opponentJack()) != nullptr && !peerIsHunter(opponentJack()).has_value();
         const uint8_t* selfMac = wirelessManager->getMacAddress();
-        if (selfMac != nullptr && (!opponentConnecting || !challengerMac.has_value())) {
+        if (selfMac != nullptr && (!opponentConnecting || !championMac.has_value())) {
             std::array<uint8_t, 6> selfArr;
             memcpy(selfArr.data(), selfMac, 6);
-            challengerMac = selfArr;
+            championMac = selfArr;
         }
     } else if (isSupporter()) {
         const uint8_t* selfMac = wirelessManager->getMacAddress();
-        if (challengerMac.has_value() && selfMac != nullptr &&
-            memcmp(challengerMac->data(), selfMac, 6) == 0) {
-            challengerMac.reset();
+        if (championMac.has_value() && selfMac != nullptr &&
+            memcmp(championMac->data(), selfMac, 6) == 0) {
+            championMac.reset();
         }
     } else {
-        challengerMac.reset();
+        championMac.reset();
     }
 
-    broadcastRoleAndChallenger();
+    broadcastRoleAndChampion();
 
     if (isSupporter()) {
         // Re-send on every topology event: join has no backstop once its retry span expires.
-        announceToChallenger();
+        announceToChampion();
     } else {
         // Clear confirmSent so patching into another chain mid-round cannot forward a prior press.
         confirmSent = false;
@@ -340,7 +340,7 @@ unsigned long PosseManager::getBoostMs() const {
 }
 
 size_t PosseManager::getConfirmedSupporterCount() const {
-    if (!isChallenger()) return 0;
+    if (!isChampion()) return 0;
     std::vector<std::array<uint8_t, 6>> peers = getSupporterChainPeers();
     size_t count = receivedConfirmCount.load();
     size_t confirmed = 0;
@@ -355,9 +355,9 @@ size_t PosseManager::getConfirmedSupporterCount() const {
     return confirmed;
 }
 
-const uint8_t* PosseManager::getChallengerMac() const {
+const uint8_t* PosseManager::getChampionMac() const {
     if (rdc->isInRing()) return nullptr;
-    return challengerMac.has_value() ? challengerMac->data() : nullptr;
+    return championMac.has_value() ? championMac->data() : nullptr;
 }
 
 void PosseManager::clearSupporterConfirms() {
@@ -366,7 +366,7 @@ void PosseManager::clearSupporterConfirms() {
 }
 
 void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
-                                          const uint8_t* announcedChallengerMac) {
+                                          const uint8_t* announcedChampionMac) {
     const uint8_t* opponentPeer = rdc->getPeerMac(opponentJack());
     if (opponentPeer == nullptr || memcmp(opponentPeer, fromMac, 6) != 0) return;
     if (rdc->isInRing() || peerIsHunter(opponentJack()) == !player->isHunter()) return;
@@ -375,18 +375,18 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
     // it zeroed, and a two-bounty ring does exactly that: both clear their champion,
     // then each announces to the other's opponent jack with a matching role. Caching
     // the zero would cascade it onward as this device's champion.
-    if (MacToUInt64(announcedChallengerMac) == 0) {
-        challengerMac.reset();
+    if (MacToUInt64(announcedChampionMac) == 0) {
+        championMac.reset();
         resender.cancelAll(PktType::kChainConfirm);
         resender.cancelAll(PktType::kChainJoin);
-        if (isSupporter()) broadcastRoleAndChallenger();
+        if (isSupporter()) broadcastRoleAndChampion();
         return;
     }
 
     std::array<uint8_t, 6> newMac;
-    memcpy(newMac.data(), announcedChallengerMac, 6);
-    bool changed = !challengerMac.has_value() || *challengerMac != newMac;
-    challengerMac = newMac;
+    memcpy(newMac.data(), announcedChampionMac, 6);
+    bool changed = !championMac.has_value() || *championMac != newMac;
+    championMac = newMac;
     if (changed) {
         resender.cancelAll(PktType::kChainConfirm);
         resender.cancelAll(PktType::kChainJoin);
@@ -396,11 +396,11 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
                                  roleAnnounceChannel.isPending(supporterAnnounce->peer.data());
     if (changed || !cascadeInFlight) {
         supporterAnnounce.reset();
-        broadcastRoleAndChallenger();
+        broadcastRoleAndChampion();
     }
     // Upstream link or champion changes leave our own jacks untouched; re-enroll and re-confirm
     // on every cascade.
-    announceToChallenger();
+    announceToChampion();
     resendConfirm();
 }
 
@@ -412,20 +412,20 @@ void PosseManager::recordAnnounceDelivered(uint8_t seqId, const uint8_t* mac) {
     supporterAnnounce->delivered = true;
 }
 
-void PosseManager::broadcastRoleAndChallenger() {
+void PosseManager::broadcastRoleAndChampion() {
     const uint8_t* supporterPeer = rdc->getPeerMac(supporterJack());
-    const uint8_t* challenger = getChallengerMac();
+    const uint8_t* champion = getChampionMac();
     if (supporterAnnounce.has_value() &&
-        (supporterPeer == nullptr || challenger == nullptr ||
+        (supporterPeer == nullptr || champion == nullptr ||
          memcmp(supporterAnnounce->peer.data(), supporterPeer, 6) != 0)) {
         roleAnnounceChannel.cancel(supporterAnnounce->peer.data());
         supporterAnnounce.reset();
     }
-    if (supporterPeer == nullptr || challenger == nullptr) return;
+    if (supporterPeer == nullptr || champion == nullptr) return;
 
     RoleAnnounceState content;
     memcpy(content.peer.data(), supporterPeer, 6);
-    memcpy(content.challenger.data(), challenger, 6);
+    memcpy(content.champion.data(), champion, 6);
     if (supporterAnnounce.has_value() && supporterAnnounce->told(content)) return;
 
     // Half-open gate, same reasoning as canInitiateMatch. A jack at Connecting has
@@ -437,7 +437,7 @@ void PosseManager::broadcastRoleAndChallenger() {
     if (rdc->getJackStatus(supporterJack()) != JackStatus::CONNECTED) return;
 
     RoleAnnouncePayload payload{};
-    memcpy(payload.challengerMac, content.challenger.data(), 6);
+    memcpy(payload.championMac, content.champion.data(), 6);
 
     roleAnnounceSentTimer.setTimer(0);
     content.seqId = roleAnnounceChannel.sendReliable(supporterPeer, payload);
@@ -457,6 +457,6 @@ void PosseManager::sync() {
 
     if (roleAnnounceBackstopTimer.expired()) {
         roleAnnounceBackstopTimer.setTimer(ROLE_ANNOUNCE_BACKSTOP_MS);
-        broadcastRoleAndChallenger();
+        broadcastRoleAndChampion();
     }
 }

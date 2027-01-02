@@ -157,7 +157,7 @@ void GameSession::onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* 
     const ChainGameEventPayload* payload = reinterpret_cast<const ChainGameEventPayload*>(data);
     // The frame is broadcast, so every chain in radio range hears it. The
     // champion it names is the only thing that says whether it is ours.
-    if (!posseManager->isEventFromOwnChallenger(payload->challengerMac)) return;
+    if (!posseManager->isEventFromOwnChampion(payload->championMac)) return;
 
     // Ahead of the state dispatch and independent of it: a COUNTDOWN wipes the
     // champion's roll call whether or not this device is watching for it, and a

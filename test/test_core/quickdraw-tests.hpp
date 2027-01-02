@@ -1865,13 +1865,13 @@ inline void gameSessionCtorDtorDoesNotLeak(GameSessionLifecycleTests* suite) {
 // green even when nothing routes the packet there; this one fails instead.
 inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* suite) {
     suite->player->setIsHunter(true);
-    uint8_t challenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    uint8_t champion[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
 
     // A hunter's opponent jack is OUTPUT, and only an opponent-jack announce
-    // caches challengerMac — which is in turn what admits the game event below.
+    // caches championMac — which is in turn what admits the game event below.
     FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
     rdc.setJackStatus(SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
-    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, challenger);
+    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, champion);
     rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, true);
 
     // The role cascade emits its own traffic; a catch-all keeps that off the
@@ -1887,7 +1887,7 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
     auto* session = new GameSession(suite->player, &suite->device, nullptr);
     PosseManager* posseManager = session->getContext().posseManager;
 
-    posseManager->onRoleAnnounceReceived(challenger, challenger);
+    posseManager->onRoleAnnounceReceived(champion, champion);
     ASSERT_TRUE(posseManager->isSupporter());
     posseManager->sendConfirm();
     ASSERT_EQ(confirmsSent, 1);
@@ -1897,14 +1897,14 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
     countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
     countdown.seqId = 0;
     // The frame is broadcast and the champion it names is what admits it, so an
-    // unset challengerMac here would be dropped before the reset under test runs.
-    memcpy(countdown.challengerMac, challenger, 6);
-    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+    // unset championMac here would be dropped before the reset under test runs.
+    memcpy(countdown.championMac, champion, 6);
+    suite->chainGameEventHandler(champion, reinterpret_cast<const uint8_t*>(&countdown),
                                  sizeof(countdown), suite->chainGameEventCtx);
 
     // The press is spent, so the champion change must not resurrect it.
-    uint8_t secondChallenger[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
-    posseManager->onRoleAnnounceReceived(challenger, secondChallenger);
+    uint8_t secondChampion[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
+    posseManager->onRoleAnnounceReceived(champion, secondChampion);
     EXPECT_EQ(confirmsSent, 1);
 
     delete session;
@@ -1915,17 +1915,17 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
 // misses arms no supporter, so the champion plays without their boost.
 inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* suite) {
     suite->player->setIsHunter(true);
-    uint8_t challenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    uint8_t champion[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
 
     FakeRemoteDeviceCoordinator& rdc = suite->device.fakeRemoteDeviceCoordinator;
     rdc.setJackStatus(SerialIdentifier::OUTPUT_JACK, JackStatus::CONNECTED);
-    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, challenger);
+    rdc.setPeerMac(SerialIdentifier::OUTPUT_JACK, champion);
     rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, true);
     EXPECT_CALL(*suite->device.mockPeerComms, sendData(_, _, _, _)).WillRepeatedly(Return(1));
 
     GameSession* session = new GameSession(suite->player, &suite->device, nullptr);
     PosseManager* posseManager = session->getContext().posseManager;
-    posseManager->onRoleAnnounceReceived(challenger, challenger);
+    posseManager->onRoleAnnounceReceived(champion, champion);
     ASSERT_TRUE(posseManager->isSupporter());
 
     HubApp* hub = new HubApp(session->getContext());
@@ -1938,9 +1938,9 @@ inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* 
     ChainGameEventPayload countdown{};
     countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
     countdown.seqId = 0;
-    memcpy(countdown.challengerMac, challenger, 6);
+    memcpy(countdown.championMac, champion, 6);
     ASSERT_NE(suite->chainGameEventHandler, nullptr);
-    suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
+    suite->chainGameEventHandler(champion, reinterpret_cast<const uint8_t*>(&countdown),
                                  sizeof(countdown), suite->chainGameEventCtx);
 
     SupporterReady* supporterReady =

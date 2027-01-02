@@ -92,15 +92,15 @@ struct ChainConfirmPayload
 // role-announce cascade. The cascade only ever travels downstream, so this is
 // the sole evidence a champion gets that a device more than one cable away
 // follows it — and the only thing that lets that device's press count.
-// challengerMac is the champion the sender believes in, so a frame that arrives
+// championMac is the champion the sender believes in, so a frame that arrives
 // by radio accident cannot enrol anyone in the wrong chain's roster.
 struct ChainJoinPayload {
-    uint8_t challengerMac[6];
+    uint8_t championMac[6];
     uint8_t seqId;
 } __attribute__((packed));
 
 struct RoleAnnouncePayload {
-    uint8_t challengerMac[6];
+    uint8_t championMac[6];
     uint8_t seqId;
 } __attribute__((packed));
 

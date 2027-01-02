@@ -8,7 +8,7 @@ context: |
   - Quickdraw is the game system. A match is a single contest, including a Shootout pairing. A Duel is a Hunter against a Bounty outside a Shootout.
   - Showdown means Hunter against Hunter. Organized Crime is the two-Bounty hack. Neither is a Duel or a generic same-role pairing.
   - Posse for the team, chain for physical topology.
-  - champion for the player fighting for a Posse, supporter for a same-role teammate. Preserve identifiers such as challengerMac when referring to code.
+  - champion for the player fighting for a Posse, supporter for a same-role teammate.
   - role (Hunter or Bounty; never target, and never allegiance, which is reserved for NeoCorp / faction lore affiliation such as Helix, Endline, Reboot/Resistance, or Freelancer/Alleycat)
   - app (not module, for top-level swappable state machines suffixed *App)
   - codec (not decoder or encoder)

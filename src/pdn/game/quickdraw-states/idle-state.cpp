@@ -26,7 +26,7 @@ Idle::~Idle() {
 
 void Idle::onStateMounted(PDN* pdn) {
     matchManager->setDuelInvitationHandler([player = player, posseManager = posseManager]() {
-        return !player->isHunter() && posseManager->isChallenger();
+        return !player->isHunter() && posseManager->isChampion();
     });
     pdn->getWirelessManager()->enablePeerCommsMode();
 
