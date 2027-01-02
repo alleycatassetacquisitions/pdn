@@ -508,6 +508,93 @@ protected:
     }
 };
 
+class ReversedHandshake : public DuelLifecycleTests,
+                          public testing::WithParamInterface<std::tuple<bool, bool>> {};
+
+TEST_P(ReversedHandshake, keepsSoloDuelAcrossCableChangeBeforeAck) {
+    const bool hunter = std::get<0>(GetParam());
+    const bool disconnect = std::get<1>(GetParam());
+    MockDevice device;
+    ON_CALL(*device.mockDisplay, invalidateScreen()).WillByDefault(Return(device.mockDisplay));
+    ON_CALL(*device.mockDisplay, drawImage(_)).WillByDefault(Return(device.mockDisplay));
+    ON_CALL(*device.mockDisplay, setGlyphMode(_)).WillByDefault(Return(device.mockDisplay));
+    QuickdrawRadioTap radio;
+    radio.attach(device.mockPeerComms);
+    Player player;
+    player.setIsHunter(hunter);
+    NativePrefsDriver storage("reversed-duel", {MATCHES_PREFS_NAMESPACE});
+    FakeRemoteDeviceCoordinator& coordinator = device.fakeRemoteDeviceCoordinator;
+    const SerialIdentifier duel =
+    hunter ? SerialIdentifier::INPUT_JACK : SerialIdentifier::OUTPUT_JACK;
+    const SerialIdentifier other =
+    hunter ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
+    uint8_t peer[] = {1, 2, 3, 4, 5, 6};
+    uint8_t teammate[] = {6, 5, 4, 3, 2, 1};
+    coordinator.setConnectedPdn(duel, peer);
+    coordinator.setPeerRole(duel, !hunter);
+    MatchManager manager(device.getWirelessManager());
+    manager.initialize(&player, &storage);
+    manager.setRemoteDeviceCoordinator(&coordinator);
+    PosseManager posse(&player, device.getWirelessManager(), &coordinator);
+    const GameContext context{&player, &manager, &coordinator, &posse};
+    HubApp hub(context);
+    MatchApp app(context);
+    device.loadAppConfig({{StateId(HUB_APP_ID), &hub}, {StateId(MATCH_APP_ID), &app}},
+                         StateId(HUB_APP_ID));
+    device.setActiveApp(StateId(HUB_APP_ID), StateId(IDLE));
+    if (hunter) {
+        device.loop();
+    } else {
+        manager.listenForMatchEvents(
+        MatchCommand(peer, MatchCmd::SEND_SOLO_MATCH_ID, "reversed", "hunt", 0, true));
+    }
+    ASSERT_TRUE(manager.getCurrentMatch());
+    const std::string id = manager.getCurrentMatch()->getMatchId();
+    if (disconnect) {
+        coordinator.setJackStatus(duel, JackStatus::DISCONNECTED);
+        coordinator.setPeerMac(duel, nullptr);
+    } else {
+        coordinator.setConnectedPdn(other, teammate);
+        coordinator.setPeerRole(other, hunter);
+        posse.onChainStateChanged();
+        posse.onRoleAnnounceReceived(teammate, teammate);
+        EXPECT_FALSE(posse.isSupporter());
+    }
+    device.loop();
+    ASSERT_EQ(hub.getCurrentState()->getStateId(), IDLE);
+    ASSERT_TRUE(manager.getCurrentMatch());
+    if (hunter) {
+        manager.listenForMatchEvents(
+        MatchCommand(peer, MatchCmd::MATCH_ID_ACK, id.c_str(), "boun", 0, false));
+    } else {
+        radio.confirmLastSend();
+    }
+    device.loop();
+    ASSERT_EQ(device.getActiveApp(), &app);
+    ASSERT_EQ(app.getCurrentState()->getStateId(), MATCH_COUNTDOWN);
+    if (disconnect) {
+        clock.advance(100);
+        coordinator.setConnectedPdn(duel, peer);
+        coordinator.setConnectedPdn(other, teammate);
+        coordinator.setPeerRole(other, hunter);
+    }
+    posse.onChainStateChanged();
+    device.loop();
+    clock.advance(600);
+    device.loop();
+    ASSERT_EQ(device.getActiveApp(), &app);
+    ASSERT_TRUE(manager.getCurrentMatch());
+    EXPECT_EQ(manager.getCurrentMatch()->getMatchId(), id);
+    EXPECT_TRUE(posse.isChampion());
+    EXPECT_TRUE(posse.getSupporterChainPeers().empty());
+    StateLifecycle& match = app;
+    match.dismount(&device);
+    EXPECT_TRUE(posse.isSupporter());
+}
+
+INSTANTIATE_TEST_SUITE_P(DuelOrdering, ReversedHandshake,
+                         testing::Combine(testing::Bool(), testing::Bool()));
+
 TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
     MockDevice device;
     QuickdrawRadioTap radio;

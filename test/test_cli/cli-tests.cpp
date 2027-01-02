@@ -11,6 +11,9 @@
 #include "cli-http-server-tests.hpp"
 #include "native-driver-tests.hpp"
 #include "idle-handshake-tests.hpp"
+#include "duel-direction-tests.hpp"
+#include "posse-orientation-tests.hpp"
+#include "solo-policy-tests.hpp"
 
 // ============================================
 // SERIAL CABLE BROKER TESTS

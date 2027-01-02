@@ -68,8 +68,8 @@ MatchManager::~MatchManager() {
     }
 }
 
-void MatchManager::setDuelInvitationHandler(std::function<bool()> handler) {
-    canAcceptDuel = std::move(handler);
+void MatchManager::setDuelInvitationHandler(std::function<bool(SerialIdentifier)> handler) {
+    acceptDuel = std::move(handler);
 }
 
 void MatchManager::setBoostProvider(std::function<unsigned long()> provider) {
@@ -115,7 +115,7 @@ void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac, b
     memcpy(activeMatchState.opponentMac.data(), opponentMac, 6);
 }
 
-void MatchManager::initializeMatch(uint8_t* opponentMac) {
+void MatchManager::initializeMatch(const uint8_t* opponentMac, SerialIdentifier jack) {
     if (activeMatchState.match.has_value()) {
         return;
     }
@@ -124,7 +124,11 @@ void MatchManager::initializeMatch(uint8_t* opponentMac) {
     LOG_D(MATCH_MANAGER_TAG, "TIMING initializeMatch T=%lu", clock ? clock->milliseconds() : 0UL);
 
     primeMatch(IdGenerator::getInstance().generateId(), opponentMac, player->isHunter());
-    sendCommand(activeMatchState.opponentMac.data(), MatchCmd::SEND_MATCH_ID,
+    activeMatchState.opponentJack = jack;
+    const int invitation = isSoloDuelJack(jack, activeMatchState.localIsHunter)
+                           ? MatchCmd::SEND_SOLO_MATCH_ID
+                           : MatchCmd::SEND_MATCH_ID;
+    sendCommand(activeMatchState.opponentMac.data(), invitation,
                 activeMatchState.match->getMatchId(), 0, 0, activeMatchState.localIsHunter);
 }
 
@@ -143,12 +147,13 @@ void MatchManager::initializeShootoutMatch(const char* matchId, uint8_t* opponen
 }
 
 void MatchManager::receiveMatch(const char* matchId, const char* opponentId, bool opponentIsHunter,
-                                uint8_t* opponentMac) {
+                                const uint8_t* opponentMac, SerialIdentifier jack) {
     if (activeMatchState.match.has_value()) {
         return;
     }
 
     primeMatch(matchId, opponentMac, player->isHunter());
+    activeMatchState.opponentJack = jack;
     if (opponentIsHunter) {
         activeMatchState.match->setHunterId(opponentId);
     } else {
@@ -460,7 +465,7 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         matchManager->setReceivedButtonPush();
     };
 
-    buttonMasher = [](void *ctx) {
+    buttonMasher = [](void* ctx) {
         MatchManager* matchManager = static_cast<MatchManager*>(ctx);
         matchManager->activeMatchState.buttonMasherCount++;
         LOG_I(MATCH_MANAGER_TAG, "Button masher count: %d",
@@ -468,9 +473,18 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
     };
 }
 
+bool MatchManager::isOpponentOn(SerialIdentifier jack) const {
+    return jack == activeMatchState.opponentJack && remoteDeviceCoordinator &&
+           isOpponent(remoteDeviceCoordinator->getPeerMac(jack));
+}
+
+bool MatchManager::isOpponent(const uint8_t* peer) const {
+    return peer && activeMatchState.match &&
+           memcmp(peer, activeMatchState.opponentMac.data(), 6) == 0;
+}
+
 bool MatchManager::isFromActiveMatchOpponent(const MatchCommand& command) const {
-    if (!activeMatchState.match.has_value()) return false;
-    if (memcmp(command.wifiMacAddr, activeMatchState.opponentMac.data(), 6) != 0) return false;
+    if (!isOpponent(command.wifiMacAddr)) return false;
     if (strcmp(command.matchId, activeMatchState.match->getMatchId()) != 0) return false;
     return true;
 }
@@ -478,10 +492,11 @@ bool MatchManager::isFromActiveMatchOpponent(const MatchCommand& command) const 
 void MatchManager::listenForMatchEvents(const MatchCommand& command) {
     LOG_I(MATCH_MANAGER_TAG, "Received command: %d", command.command);
 
-    if (command.command == MatchCmd::SEND_MATCH_ID) {
-        if (!player || !remoteDeviceCoordinator || !command.wifiMacAddr) return;
-        const auto jack =
-        player->isHunter() ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
+    const bool reversed = command.command == MatchCmd::SEND_SOLO_MATCH_ID;
+    if (command.command == MatchCmd::SEND_MATCH_ID || reversed) {
+        if (!player || !remoteDeviceCoordinator || !command.wifiMacAddr || activeMatchState.match)
+            return;
+        const SerialIdentifier jack = getDuelJack(*remoteDeviceCoordinator, player->isHunter());
         // A Connecting jack can still time out before the countdown finishes.
         if (remoteDeviceCoordinator->getJackStatus(jack) != JackStatus::CONNECTED ||
             remoteDeviceCoordinator->getPeerDeviceType(jack) != DeviceType::PDN)
@@ -495,10 +510,11 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
                         player->isHunter());
             return;
         }
-        // An ACK can let the hunter count down alone if we cannot join.
-        if (!canAcceptDuel || !canAcceptDuel()) return;
-        receiveMatch(command.matchId, command.playerId, command.isHunter,
-                     const_cast<uint8_t*>(command.wifiMacAddr));
+        // A retry from before a cable swap cannot start a different kind of Duel.
+        if (reversed != isSoloDuelJack(jack, player->isHunter())) return;
+        if (!acceptDuel || !acceptDuel(jack)) return;
+        receiveMatch(command.matchId, command.playerId, command.isHunter, command.wifiMacAddr,
+                     jack);
     } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;

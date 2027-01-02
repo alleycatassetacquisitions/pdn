@@ -1174,11 +1174,11 @@ posseMultiDeviceLiveRoleFlipAndOneSidedDropoutRecoverMatchGate(PosseMultiDeviceF
     MultiDeviceNode& d0 = suite->node(0);
     MultiDeviceNode& d1 = suite->node(1);
 
-    EXPECT_FALSE(d1.posse->canInitiateMatch());
+    EXPECT_EQ(d1.posse->getDuelOpponentJack(), std::nullopt);
 
     d0.player.setIsHunter(false);
     suite->deliverAllPackets();
-    EXPECT_TRUE(d1.posse->canInitiateMatch());
+    EXPECT_NE(d1.posse->getDuelOpponentJack(), std::nullopt);
 
     suite->advanceClock(RemoteDeviceCoordinator::CONTEXT_EXCHANGE_TIMEOUT_MS + 1);
     for (int tick = 0; tick < 6; ++tick) {
@@ -1187,10 +1187,10 @@ posseMultiDeviceLiveRoleFlipAndOneSidedDropoutRecoverMatchGate(PosseMultiDeviceF
     }
     ASSERT_EQ(d0.rdc.getJackStatus(SerialIdentifier::INPUT_JACK), JackStatus::CONNECTED);
     ASSERT_EQ(d1.rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::DISCONNECTED);
-    EXPECT_FALSE(d1.posse->canInitiateMatch());
+    EXPECT_EQ(d1.posse->getDuelOpponentJack(), std::nullopt);
 
     suite->settleLinks();
     suite->syncAll();
     suite->deliverAllPackets();
-    EXPECT_TRUE(d1.posse->canInitiateMatch());
+    EXPECT_NE(d1.posse->getDuelOpponentJack(), std::nullopt);
 }

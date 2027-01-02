@@ -10,7 +10,7 @@ Terms used throughout:
 
 - **Upstream jack**: a device's incoming serial jack, which connects to at most one upstream neighbor at a time. (An FDN also has a **secondary upstream jack** used exclusively for FDN symbol match.)
 - **Downstream jack**: a device's outgoing serial jack, which connects to at most one downstream neighbor at a time.
-- **Opponent jack**: the jack on which a PDN faces an opposing player — the **downstream jack** for a Hunter, and the **upstream jack** for a Bounty.
+- **Opponent jack**: the standing Duel side — downstream for a Hunter, upstream for a Bounty. A reversed solo Duel uses the other jack without reversing the posse hierarchy.
 - **Supporter jack**: the jack on which a PDN chains same-role posse supporters — the **upstream jack** for a Hunter, and the **downstream jack** for a Bounty.
 - **Open chain**: a directed path of serial-cabled devices $H \to n_1 \to \dots \to n_k$ where $H$'s upstream jack is disconnected and $n_k$'s downstream jack is disconnected.
 - **Ring**: a closed ring of serial-cabled devices in which the tail's downstream jack is connected to the head's upstream jack.
@@ -182,11 +182,16 @@ When physical cabling changes cease, all in-flight wireless updates have been de
 When a PDN is in its idle state, physical jack connections SHALL select between cabled game modes according to the following rules and priority:
 
 1. **Shootout takes priority on a closed ring**: While a device is on a closed ring or holds a shootout proposal condition, it SHALL NOT initiate a Duel and SHALL NOT act as a posse champion or supporter.
-2. **Duel initiation**: A Hunter PDN that is not on a ring, is a posse champion (not a supporter), and whose **downstream jack** (opponent jack) is **Connected** to a Bounty PDN SHALL initiate a Duel with that Bounty peer by sending a match-initiation command carrying a newly generated match ID. A Bounty PDN never initiates a Duel; it accepts an incoming match-initiation command when idle, records the match, acknowledges it, and both players enter the match countdown. If the Hunter's match initiation is not acknowledged before the initialization timeout expires, the Hunter clears the pending match and may retry while still Connected.
-3. **Posse supporter mode**: A PDN that is not on a ring and whose **opponent jack** is Connected to a PDN of the **same** standing role (Hunter-to-Hunter on the downstream jack, or Bounty-to-Bounty on the upstream jack) SHALL enter the Supporter Ready state.
+2. **Duel initiation**: A Hunter champion Connected to a Bounty on the standing opponent jack SHALL initiate with a fresh match ID. The reverse direction is allowed only for a solo Duel: each player must have their standing opponent jack Disconnected when initiating or accepting. The idle Bounty acknowledges the Hunter's invitation in either direction. A Hunter may retry after the handshake times out.
+3. **Posse supporter mode**: Outside a ring, a player Connected to a teammate on their standing opponent jack SHALL enter Supporter Ready unless a Duel handshake or match is in progress.
 4. **FDN Symbol match**: A PDN that is not on a ring and whose **downstream jack** is Connected to an `FDN` SHALL enter Symbol Match with that `FDN` (detailed in `openspec/specs/symbol-match/spec.md`).
 
-If the required jack for an active Duel (downstream jack for Hunter, upstream jack for Bounty) disconnects during match countdown or before the match resolves in a non-shootout match, the device SHALL abandon the match and return to idle.
+Only the original opponent on the jack selected at handshake can sustain a Duel. Apply the Quickdraw disconnect rules to that link, not to any newly connected teammate.
+
+#### Scenario: Teammate joins during a reversed Duel handshake
+- **WHEN** a teammate connects while the Hunter awaits acknowledgement or the Bounty awaits delivery confirmation
+- **THEN** neither player leaves Idle for supporter play, and a successful handshake starts the same solo Duel without boosts or supporter results
+- **AND** ordinary posse roles resume on cancellation or after the Duel ends
 
 #### Scenario: Closed ring suppresses Duel between adjacent Hunter and Bounty
 - **WHEN** a Hunter and a Bounty are cabled into a closed ring with the Hunter's downstream jack connected to the Bounty's upstream jack
@@ -208,7 +213,7 @@ Outside of a closed ring, PDNs cabled together with the same standing role (Hunt
   - For a **Hunter**, the **opponent jack** is the **downstream jack** and the **supporter jack** is the **upstream jack** (Hunter supporters chain upstream behind their champion).
   - For a **Bounty**, the **opponent jack** is the **upstream jack** and the **supporter jack** is the **downstream jack** (Bounty supporters chain downstream behind their champion).
 - **Champion vs supporter role**:
-  - A PDN is a **supporter** if and only if it is not on a ring and the Connected peer on its **opponent jack** is a PDN with the same standing role as this device.
+  - Outside a ring, a same-role peer on the standing opponent jack makes a PDN a **supporter**, except that a reversed Duel keeps both duelists solo through results.
   - A PDN is a **champion** if and only if it is not on a ring and it is not a supporter.
   - When a device is on a ring, it is neither a champion nor a supporter.
 - **Champion identity cascade and posse enrollment**:

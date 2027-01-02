@@ -1102,7 +1102,7 @@ inline void resultBountyWinsWithFasterTime(MatchResultTests* suite) {
                                                               hunterMac);
     MatchCommand sendMatchCmd(hunterMac, MatchCmd::SEND_MATCH_ID, "test-match-id-000000000000000",
                               "5678", 0, true);
-    suite->matchManager->setDuelInvitationHandler([]() { return true; });
+    suite->matchManager->setDuelInvitationHandler([](SerialIdentifier) { return true; });
     suite->matchManager->listenForMatchEvents(sendMatchCmd);
     suite->matchManager->setHunterDrawTime(250);
     suite->matchManager->setBountyDrawTime(150);
@@ -1438,10 +1438,9 @@ inline void cleanupMatchStateInvalidatesTimer(StateCleanupTests* suite) {
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     suite->matchManager->initializeMatch(dummyMac);
 
-    // Player is hunter, so OUTPUT_JACK must be connected for isConnected() to return true.
-    // Without this, onStateLoop would transition to idle due to disconnection, not the timer.
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
-                                                            JackStatus::CONNECTED);
+    // Keep the actual opponent connected so the timer is the only exit.
+    suite->device.fakeRemoteDeviceCoordinator.setConnectedPdn(SerialIdentifier::OUTPUT_JACK,
+                                                              dummyMac);
 
     MatchState matchState(suite->ctx);
 
@@ -1594,15 +1593,16 @@ inline void pushedLeavesTheMatchAloneWhenDisconnected(StateCleanupTests* suite) 
     << "the state cleared a match the app had not finished with";
 }
 
-// Connection blip during a match countdown must not abort the match: a single
-// !isConnected() tick triggered by a cable nudge previously sent the player
-// straight to Idle. In a shootout match this orphans the player (Idle's
-// auto-trigger to ShootoutProposal is gated on !shootout->active(), which is
-// false mid-match), and the spectators wait forever for a MATCH_RESULT that
-// will never arrive.
+inline void connectDuelOpponent(StateCleanupTests* suite) {
+    uint8_t opponent[] = {1, 2, 3, 4, 5, 6};
+    suite->device.fakeRemoteDeviceCoordinator.setConnectedPdn(SerialIdentifier::OUTPUT_JACK,
+                                                              opponent);
+    suite->matchManager->initializeMatch(opponent);
+}
+
+// Returning to Idle mid-shootout strands spectators waiting for a result.
 inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
-                                                            JackStatus::CONNECTED);
+    connectDuelOpponent(suite);
     MatchCountdown countdown(suite->ctx);
 
     // Single-tick blip: should be absorbed by the debounce.
@@ -1623,12 +1623,9 @@ inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
     EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 }
 
-// Same debounce contract on MatchPushed (between BATTLE press and result
-// arrival). A blip here threw away the match before the grace period could
-// resolve it.
+// A transient disconnect must not cut short the draw-result grace period.
 inline void matchPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
-                                                            JackStatus::CONNECTED);
+    connectDuelOpponent(suite);
     MatchPushed pushed(suite->ctx);
 
     suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
@@ -1646,10 +1643,8 @@ inline void matchPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
     EXPECT_TRUE(matchReturnsToIdle(pushed, suite->ctx.shootoutManager));
 }
 
-// Same debounce contract on MatchReceivedResult.
 inline void matchReceivedResultDebouncesTransientDisconnect(StateCleanupTests* suite) {
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
-                                                            JackStatus::CONNECTED);
+    connectDuelOpponent(suite);
     MatchReceivedResult received(suite->ctx);
 
     suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
@@ -1679,8 +1674,7 @@ inline void countdownFreezesDisconnectDebounceDuringShootout(StateCleanupTests* 
     ASSERT_TRUE(shootout.active());
     suite->ctx.shootoutManager = &shootout;
 
-    suite->device.fakeRemoteDeviceCoordinator.setJackStatus(SerialIdentifier::OUTPUT_JACK,
-                                                            JackStatus::CONNECTED);
+    connectDuelOpponent(suite);
     MatchCountdown countdown(suite->ctx);
 
     // Persistent loss during the tournament: suppressed, and the debounce must

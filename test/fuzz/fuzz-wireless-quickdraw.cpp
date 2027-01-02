@@ -145,7 +145,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     WirelessManager wirelessManager(&peerComms, nullptr);
     MatchManager matchManager(&wirelessManager);
-    matchManager.setDuelInvitationHandler([]() { return true; });
+    matchManager.setDuelInvitationHandler([](SerialIdentifier) { return true; });
     SymbolWirelessManager symbolWirelessManager(&wirelessManager, &rdc);
     RemotePlayerManager remotePlayerManager(&peerComms);
 

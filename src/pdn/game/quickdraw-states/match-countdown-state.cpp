@@ -7,19 +7,13 @@
 #include "device/drivers/logger.hpp"
 
 MatchCountdown::MatchCountdown(const GameContext& ctx)
-    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, MATCH_COUNTDOWN)
+    : MatchConnection(ctx, MATCH_COUNTDOWN)
     , player(ctx.player)
-    , matchManager(ctx.matchManager)
     , posseManager(ctx.posseManager) {}
 
-MatchCountdown::~MatchCountdown() {
-    player = nullptr;
-    matchManager = nullptr;
-}
+MatchCountdown::~MatchCountdown() { player = nullptr; }
 
 void MatchCountdown::onStateMounted(PDN* pdn) {
-    // If this device is a champion, tell its supporter chain that the
-    // match is starting so they can arm their confirmation window.
     posseManager->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
 
     pdn->getDisplay()
@@ -100,7 +94,3 @@ void MatchCountdown::onStateDismounted(PDN* pdn) {
 }
 
 bool MatchCountdown::shallWeBattle() const { return doBattle; }
-
-bool MatchCountdown::isPrimaryRequired() { return player->isHunter(); }
-
-bool MatchCountdown::isAuxRequired() { return !player->isHunter(); }

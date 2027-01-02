@@ -61,8 +61,8 @@ The hub app SHALL enter via the awaken sequence before mounting the idle state:
 On every main-loop pass while in the hub idle state, the PDN SHALL evaluate outgoing transitions in strict priority order so that multi-device ring topologies and active matches are never preempted by lower-priority states:
 
 1. **Shootout proposal**: If the shootout subsystem reports that this PDN should enter a shootout proposal (a closed multi-PDN ring has formed with mixed roles), the PDN SHALL transition to the shootout app's proposal state. This transition SHALL take precedence over a Duel or posse supporter transition so a closed ring is never demoted to a Duel.
-2. **Duel countdown**: Otherwise, if a Duel has completed its role and player handshake on the player's opponent jack (downstream jack for a Hunter, upstream jack for a Bounty), the PDN SHALL transition to the match app's countdown state. While a Hunter is waiting for a newly initiated downstream-jack match handshake to complete, the PDN SHALL enforce a `3250 ms` initialization timeout before clearing a stalled handshake.
-3. **Posse supporter**: Otherwise, if the PDN is currently a chained posse supporter, the PDN SHALL transition to the hub supporter-ready state.
+2. **Duel countdown**: Otherwise, a completed handshake on the standing opponent jack or a reversed solo cable SHALL enter countdown. The Hunter clears a stalled handshake after `3250 ms`. The Bounty waits for delivery confirmation or abandonment of its acknowledgement.
+3. **Posse supporter**: Otherwise, a chained posse supporter SHALL enter supporter-ready only when no Duel handshake is pending on either side.
 4. **Shootout aborted**: Otherwise, if a shootout was aborted, the PDN SHALL transition to the shootout app's aborted state.
 5. **FDN symbol match**: Otherwise, if no Duel handshake is in progress and an FDN peer is Connected on the PDN's **downstream jack**, the PDN SHALL transition to the symbol app.
 

@@ -24,7 +24,7 @@ public:
         radioTap.attach(device.mockPeerComms);
 
         matchManager = new MatchManager(device.wirelessManager);
-        matchManager->setDuelInvitationHandler([]() { return true; });
+        matchManager->setDuelInvitationHandler([](SerialIdentifier) { return true; });
         player = new Player();
         char playerId[] = "test";
         player->setUserID(playerId);
@@ -415,8 +415,35 @@ TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredUntilOpponentJackConnected) {
     EXPECT_EQ(radioTap.sentFrames[0].command, MatchCmd::MATCH_ID_ACK);
 }
 
-// The sender must sit on the receiver's opponent jack: input for a bounty, output
-// for a hunter.
+TEST_F(MatchManagerTestSuite, sameRoleOnLoneInputGetsMismatchInsteadOfSilence) {
+    player->setIsHunter(true);
+    matchManager->listenForMatchEvents(
+    MatchCommand(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "wrong-role", "hunt", 0, true));
+    EXPECT_FALSE(matchManager->getCurrentMatch());
+    ASSERT_EQ(radioTap.sentFrames.size(), 1u);
+    EXPECT_EQ(radioTap.lastFrame()->command, MatchCmd::MATCH_ROLE_MISMATCH);
+}
+
+TEST_F(MatchManagerTestSuite, invitationCannotFollowPeerAcrossCableSwap) {
+    player->setIsHunter(false);
+    const MatchCommand forward(INPUT_MAC, MatchCmd::SEND_MATCH_ID, "normal", "hunt", 0, true);
+    const MatchCommand reversed(INPUT_MAC, MatchCmd::SEND_SOLO_MATCH_ID, "solo", "hunt", 0, true);
+    matchManager->listenForMatchEvents(reversed);
+    EXPECT_FALSE(matchManager->getCurrentMatch());
+    fakeRdc.setJackStatus(SerialIdentifier::INPUT_JACK, JackStatus::DISCONNECTED);
+    fakeRdc.setPeerMac(SerialIdentifier::INPUT_JACK, nullptr);
+    fakeRdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, INPUT_MAC);
+    matchManager->listenForMatchEvents(forward);
+    EXPECT_FALSE(matchManager->getCurrentMatch());
+    EXPECT_TRUE(radioTap.sentFrames.empty());
+    matchManager->listenForMatchEvents(reversed);
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    EXPECT_STREQ(matchManager->getCurrentMatch()->getMatchId(), "solo");
+    ASSERT_EQ(radioTap.sentFrames.size(), 1u);
+    EXPECT_EQ(radioTap.lastFrame()->command, MatchCmd::MATCH_ID_ACK);
+}
+
+// With both jacks occupied, only the standing opponent jack can start a Duel.
 TEST_F(MatchManagerTestSuite, sendMatchIdIgnoredFromOtherJack) {
     static const uint8_t SENDER_MAC[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     fakeRdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, SENDER_MAC);

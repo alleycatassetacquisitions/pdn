@@ -14,6 +14,26 @@
 #include "wireless/resender.hpp"
 #include "wireless/reliable-channel.hpp"
 
+/** Standing opponent side for a posse; the other side takes supporters. */
+inline SerialIdentifier getOpponentJack(bool hunter) {
+    return hunter ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
+}
+
+/** Both the invitation and local posse isolation follow the selected cable. */
+inline bool isSoloDuelJack(SerialIdentifier jack, bool hunter) {
+    return jack != getOpponentJack(hunter);
+}
+
+/** Only a lone connected cable can reverse a Duel, never a half-open posse. */
+inline SerialIdentifier getDuelJack(RemoteDeviceCoordinator& coordinator, bool hunter) {
+    const SerialIdentifier preferred = getOpponentJack(hunter);
+    const SerialIdentifier alternate = getOpponentJack(!hunter);
+    if (coordinator.getJackStatus(preferred) == JackStatus::DISCONNECTED &&
+        coordinator.getJackStatus(alternate) == JackStatus::CONNECTED)
+        return alternate;
+    return preferred;
+}
+
 enum class ChainGameEventType : uint8_t {
     COUNTDOWN = 0,
     DRAW = 1,
@@ -44,15 +64,15 @@ public:
 
     /** True when this device is the Champion at the head of its Posse chain. */
     bool isChampion() const;
-    /** True when the opponent jack leads to a same-role peer outside a ring. */
+    /** True for a same-role opponent-jack peer outside rings and solo Duels. */
     bool isSupporter() const;
-    /** True when this hunter has a connected bounty on its opponent jack outside a ring. */
-    bool canInitiateMatch() const;
-    /**
-     * This champion's supporter chain at any depth: the direct supporter-jack
-     * peer, which a cable proves, plus every device that named this one as its
-     * champion in a kChainJoin. Empty inside a ring, which has no champion.
-     */
+    /** The connected opposite-role PDN's eligible jack, if any. */
+    std::optional<SerialIdentifier> getDuelOpponentJack() const;
+    /** Checks the selected peer's standing role and excludes rings. */
+    bool hasDuelOpponentOn(SerialIdentifier jack) const;
+    /** Keep a reversed Duel independent of same-side cables until the match app exits. */
+    void setSoloDuel(bool active);
+    /** Direct teammate and joined peers; empty in rings, solo Duels or without that teammate. */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
     /** Broadcasts a champion event to the chain; only win and loss events are retried. */
@@ -111,7 +131,7 @@ public:
     /** Updates the cached champion from an opponent-jack role announce. */
     void onRoleAnnounceReceived(const uint8_t* fromMac, const uint8_t* championMac);
 
-    /** Sends the cached Champion MAC to the connected supporter-jack peer. */
+    /** Announces the effective champion to the connected supporter-jack peer. */
     void broadcastRoleAndChampion();
 
     /** Processes ring changes, pending retries and periodic role announcements. */
@@ -147,6 +167,7 @@ private:
     Player* player;
     WirelessManager* wirelessManager;
     RemoteDeviceCoordinator* rdc;
+    bool soloDuelActive = false;
 
     SerialIdentifier opponentJack() const;
     SerialIdentifier supporterJack() const;

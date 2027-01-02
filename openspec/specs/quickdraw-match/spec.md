@@ -2,7 +2,7 @@
 
 ## Purpose
 
-When two PDNs are paired for a 1v1 contest — either by cabling a Hunter champion and a Bounty champion directly across their opponent jacks, or by being paired in a Shootout round — they run a synchronized reaction-time match: establishing a shared match identity, counting down, measuring each player's draw time (with any early-press penalties and posse supporter boosts applied), exchanging results over the wireless channel, and determining the winner and loser.
+When two PDNs are paired for a 1v1 contest by direct cable or in a Shootout round, they run a synchronized reaction-time match: establishing a shared match identity, counting down, measuring each player's draw time (with any early-press penalties and posse supporter boosts applied), exchanging results over the wireless channel, and determining the winner and loser.
 
 This specification states the required outcomes, invariants, and environmental constraints of a Quickdraw match, independent of internal classes or data structures.
 
@@ -42,8 +42,10 @@ The match protocol SHALL remain correct under the following conditions, and no r
 At most one match SHALL be active on a device at any time. Every match SHALL have a match ID shared by both paired players (a 16-byte UUID for Duels, or the deterministic tournament match identity for shootout matches) and a local match draw slot (Hunter slot or Bounty slot) fixed when the match is primed:
 
 - **Duel initiation**:
-  - Only a provisioned Hunter champion (with a non-nil player UUID) that is idle, not on a ring, and has a Connected Bounty PDN on its downstream (opponent) jack SHALL initiate a Duel, minting a fresh 16-byte UUID match ID and sending a match-initiation frame (carrying the match UUID, the Hunter's 16-byte player UUID, 16-byte team UUID, 6-byte MAC address, and the Hunter role) to that Bounty peer.
-  - A device receiving a match-initiation frame SHALL ignore it unless no match is already active, the receiver is provisioned with a non-nil player UUID distinct from the sender's player UUID, the sender's player UUID is non-nil, and the sender is a currently Connected PDN on the receiver's opponent jack.
+  - Each player SHALL select their standing opponent jack (Hunter downstream, Bounty upstream) unless it is Disconnected. Only then may the other jack be used for a solo Duel. Each player retains the selected jack and opponent from initiation or acceptance; a cable change before acknowledgement cannot reclassify the Duel.
+  - A reversed solo invitation SHALL be distinguishable from a standard invitation. The receiver SHALL ignore a direction that no longer matches the cable, including a retry after swapping ends. Solo isolation starts before sending the invitation or acknowledgement and ends on cancellation or exit from the match.
+  - Only a provisioned Hunter champion (with a non-nil player UUID) that is idle, not on a ring, and has a Connected Bounty PDN on the selected jack SHALL initiate a Duel, minting a fresh 16-byte UUID match ID and sending a match-initiation frame (carrying the match UUID, the Hunter's 16-byte player UUID, 16-byte team UUID, 6-byte MAC address, and the Hunter role) to that Bounty peer.
+  - A device receiving a match-initiation frame SHALL ignore it unless no match is already active, the receiver is provisioned with a non-nil player UUID distinct from the sender's player UUID, the sender's player UUID is non-nil, and the sender is a currently Connected PDN on the receiver's selected jack.
   - If the receiver is not in a shootout and has the same standing role as the sender, the receiver SHALL reject the initiation by replying with a role-mismatch frame carrying that match UUID; the initiator receiving a role-mismatch reply for its active match SHALL clear the pending match.
   - Otherwise, if the receiver is an idle Bounty champion (not on a ring and not a posse supporter), the receiver SHALL prime its active match with the received match UUID, record the opponent's player UUID, team UUID, and MAC address in the opponent's draw slot, and send a reliable match-acknowledgement frame carrying the match UUID and its own 16-byte player UUID, 16-byte team UUID, and 6-byte MAC address.
   - To synchronize countdown entry within a single wireless frame propagation delay (~1–2 ms) even when retransmissions occur, the responding Bounty SHALL transition into the match countdown upon confirmed link-layer delivery of its match-acknowledgement frame (and SHALL clear the primed match if delivery of the match acknowledgement is abandoned), while the initiating Hunter SHALL record the Bounty's player UUID, team UUID, and MAC address, stop retransmitting the match initiation, and transition into the match countdown immediately upon receiving the matching match acknowledgement.
@@ -128,7 +130,7 @@ If a button press occurs in the same tick that a grace period expires, the butto
 
 ### Requirement: Cable disconnect and match abandonment
 
-In a Duel, if the player's required opponent jack (downstream jack for a standing Hunter, upstream jack for a standing Bounty) remains disconnected past the disconnect debounce during the countdown, the draw window, the post-push wait, or the post-receive wait, the device SHALL abandon the match, clear the active match state, and return to idle.
+In a Duel, if the original opponent is no longer Connected on the selected jack past the disconnect debounce during countdown or either result wait, the device SHALL abandon the match, clear the active match state, and return to idle. During the active draw window, loss of that connection while awaiting both draws ends play immediately.
 
 While a shootout tournament is active, single-jack disconnect debounce on the match states SHALL NOT return the device to idle; tournament-wide ring-break handling owns aborting the shootout.
 

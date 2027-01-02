@@ -10,16 +10,14 @@
 #define MATCH_TAG "MATCH_STATE"
 
 MatchState::MatchState(const GameContext& ctx)
-    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, MATCH)
+    : MatchConnection(ctx, MATCH)
     , player(ctx.player)
-    , matchManager(ctx.matchManager)
     , posseManager(ctx.posseManager)
     , shootoutManager(ctx.shootoutManager) {}
 
 MatchState::~MatchState() {
     LOG_I(MATCH_TAG, "Match state destroyed");
     this->player = nullptr;
-    this->matchManager = nullptr;
 }
 
 void MatchState::onStateMounted(PDN* pdn) {
@@ -119,10 +117,3 @@ void MatchState::onStateDismounted(PDN* pdn) {
     transitionToMatchPushedState = false;
     transitionToShootoutSpectatorState = false;
 }
-
-// The standing role, not the match's draw slot: which jack must be cabled is a
-// physical fact of this device's place in the chain, and the same one the whole
-// tournament through.
-bool MatchState::isPrimaryRequired() { return player->isHunter(); }
-
-bool MatchState::isAuxRequired() { return !player->isHunter(); }
