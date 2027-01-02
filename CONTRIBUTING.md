@@ -23,6 +23,13 @@ Before contributing, please ensure that you follow these steps:
 
 ### Architecture in Practice
 
+#### Where decisions live
+
+For 2027 gameplay, start with the [Neo 2027 handoff](https://github.com/alleycatassetacquisitions/neo-2027-experience/tree/main/dev-handoff%20phase%201). Follow later dated design decisions over older examples. Use [open questions](https://github.com/alleycatassetacquisitions/neo-2027-experience/blob/main/dev-handoff%20phase%201/09-open.md) to distinguish proposals from agreed rules.
+
+- The PDN issue records the work, the reason for a device choice and any agreement needed from another team. Link the source revision and name the owner of an unresolved contract. Revisit a decision when new evidence or a conflicting requirement changes it.
+- [OpenSpec](openspec/specs) describes the firmware contract. If it differs from the target design, state the difference in the change proposal. Put observable behavior in the spec and implementation tradeoffs in the design. A legacy regression test documents existing behavior, not approval of a new rule.
+
 #### Common activity lifecycle
 
 Use this sequence as a guide when designing a PDN activity:
@@ -52,13 +59,19 @@ For example, a Duel invitation can reach the radio while a player is viewing res
 
 For each state-specific action, test the same valid event before mount, while mounted, after dismount, and after remount. Expect no action outside the state and exactly one action per event while mounted, including after remount. Check the observable effect, not just whether a callback was registered.
 
+#### Ownership across devices
+
+- Resolve the cable interaction on the PDNs without waiting for the server. Keep the inputs needed to reproduce the result. The game engine owns authoritative settlement, including points, XP and balances. A provisional display is not a second ledger.
+- Separate building a record from publishing it. The record factory captures the agreed inputs. The publisher owns durable delivery across screen changes and retries. Retrying after a reboot or player change must preserve the original bytes and attribution.
+- Base device limits on protocol constraints or measurements. A four-device test does not establish a fleet limit. Keep the deployed partition layout compatible with OTA; a change that requires USB reflashing is a separate deployment decision.
+
 ### Contribution Workflow
 
-1. **Propose Your Contribution**: Submit a brief outline of your contribution idea or feature request via GitHub issues.
+1. **Scope the change**: Start from the existing issue when possible. Use a fresh branch from updated `main` for each independent fix or feature. Keep unrelated changes, personal rig tools, credentials and raw captures out of the PR. A separate Git worktree keeps local experiments out of the build.
 
 2. **Develop Locally**: Set up your development environment using PlatformIO (see the `README.md` for details) and develop your feature or bug fix locally. Enable the style hook with `git config core.hooksPath hooks`. It runs `scripts/check_style.py` against the staged diff of each commit and prints what it finds without blocking the commit. For the full set of checks install clang-format and clang-tidy (version 18, which is what the `style` CI job pins — a different major reflows differently and will disagree with it) and generate a compile database with `pio run -e native_cli -t compiledb` (which needs the `wifi_credentials.ini` copy from the README first); without them the script skips the checks those feed and reports the rest. Pass `--strict` (or set `CHECK_STYLE_STRICT`) to exit non-zero on a finding or when a required tool or `compile_commands.json` is missing; that is how the `style` CI job runs it, with `--base` so it checks the pull request's diff rather than the index. On native Windows, install LLVM clang tools for `clang-format` / `clang-tidy`; the script adds MinGW system include paths when the compile database uses MSYS g++ (typical for `native_cli`).
 
-3. **Test Your Changes**: Test your changes thoroughly by flashing the firmware to a compatible microcontroller (ESP32-s3) and ensuring it works as intended in the game environment. Make use of the test files in the `test/` folder.
+3. **Test your changes**: For a bug, reproduce the failure before changing behavior. Run the affected native tests, including callers, and build the affected targets. For stateful tests, repeat in shuffled order and report the seed. When timing, radio, power or display behavior matters, verify on designated hardware. Report the firmware revision, setup, expected and observed results, and relevant sanitized evidence. Distinguish measurements from targets and label temporary text-only screens in review captures.
 
 4. **Submit a Pull Request**: Once your contribution is ready, commit your changes and push them to your fork. Open a pull request (PR) on the main repository for review. Provide a clear description of the changes made and link to any related issues. **Note**: Do not commit `wifi_credentials.ini` - the CI/CD pipeline automatically creates this file with dummy values for automated builds.
 
