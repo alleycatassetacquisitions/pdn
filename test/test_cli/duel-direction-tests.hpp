@@ -29,7 +29,6 @@ protected:
     void countdown(int output) {
         const int input = 1 - output;
         ASSERT_TRUE(cables.connect(output, input));
-        const unsigned long start = clock.now;
         const bool ready = stepUntil(
         [this]() { return stateOf(0) == MATCH_COUNTDOWN && stateOf(1) == MATCH_COUNTDOWN; }, 1600);
         EXPECT_EQ(devices[output].pdn->getRemoteDeviceCoordinator()->getJackStatus(
@@ -46,7 +45,6 @@ protected:
                      devices[1].player->getUserID().c_str());
         EXPECT_STREQ(manager(1)->getCurrentMatch()->getHunterId(),
                      devices[0].player->getUserID().c_str());
-        RecordProperty("setup_ms", int(clock.now - start));
     }
 
     void finish() {
@@ -57,6 +55,35 @@ protected:
         1800));
         for (int i = 0; i < 4; ++i)
             EXPECT_EQ(devices[i].player->getMatchesPlayed(), i < 2 ? 1 : 0);
+    }
+
+    PosseManager* posse(int i) { return devices[i].gameSession->getContext().posseManager; }
+
+    void attachBoth(int output) {
+        ASSERT_NO_FATAL_FAILURE(countdown(output));
+        ASSERT_TRUE(output == 0 ? cables.connect(2, 0) : cables.connect(0, 2));
+        ASSERT_TRUE(output == 0 ? cables.connect(1, 3) : cables.connect(3, 1));
+        tick(300);
+    }
+
+    void expectMember(int champion, int member) {
+        EXPECT_TRUE(posse(champion)->isChampion());
+        ASSERT_EQ(stateOf(member), SUPPORTER_READY);
+        ASSERT_NE(posse(member)->getChampionMac(), nullptr);
+        EXPECT_EQ(memcmp(posse(member)->getChampionMac(),
+                         devices[champion].peerCommsDriver->getMacAddress(), 6),
+                  0);
+    }
+
+    void expectSolo() {
+        for (int i : {0, 1}) {
+            EXPECT_TRUE(posse(i)->isChampion());
+            EXPECT_TRUE(posse(i)->getSupporterChainPeers().empty());
+            EXPECT_EQ(posse(i)->getBoostMs(), 0u);
+            ASSERT_NE(posse(i)->getChampionMac(), nullptr);
+            EXPECT_EQ(
+            memcmp(posse(i)->getChampionMac(), devices[i].peerCommsDriver->getMacAddress(), 6), 0);
+        }
     }
 
     cli::SerialCableBroker& cables = cli::SerialCableBroker::getInstance();
@@ -82,20 +109,149 @@ TEST_F(DuelDirection, establishedSupporters) {
         devices[index].primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
     tick(60);
     for (int index : {0, 1})
-        EXPECT_EQ(devices[index].gameSession->getContext().posseManager->getBoostMs(),
-                  PosseManager::BOOST_PER_SUPPORTER_MS);
+        EXPECT_EQ(posse(index)->getBoostMs(), PosseManager::BOOST_PER_SUPPORTER_MS);
     finish();
 }
 
-TEST_F(DuelDirection, establishedSupporterCannotStartReverseDuel) {
+TEST_P(SoloPair, existingSupporterCannotStartOrAcceptReverseDuel) {
+    const int member = GetParam();
+    const int champion = member + 2;
+    ASSERT_TRUE(member == 0 ? cables.connect(0, 2) : cables.connect(3, 1));
+    ASSERT_TRUE(stepUntil([&]() { return stateOf(member) == SUPPORTER_READY; }, 300));
+    ASSERT_TRUE(cables.connect(1, 0));
+    for (int i = 0; i < 1600; ++i) {
+        step();
+        ASSERT_EQ(stateOf(member), SUPPORTER_READY);
+        ASSERT_EQ(stateOf(1 - member), IDLE);
+    }
+    expectMember(champion, member);
+    EXPECT_FALSE(manager(member)->getCurrentMatch());
+    EXPECT_FALSE(manager(champion)->getCurrentMatch());
+    if (member == 0) EXPECT_FALSE(manager(1)->getCurrentMatch());
+    ASSERT_TRUE(member == 0 ? cables.disconnect(0, 2) : cables.disconnect(3, 1));
+    ASSERT_TRUE(stepUntil(
+    [this]() { return stateOf(0) == MATCH_COUNTDOWN && stateOf(1) == MATCH_COUNTDOWN; }, 2000));
+    finish();
+}
+
+TEST_F(DuelDirection, bothExistingPossesKeepTheirChampions) {
     ASSERT_TRUE(cables.connect(0, 2));
-    ASSERT_TRUE(stepUntil([this]() { return stateOf(0) == SUPPORTER_READY; }, 300));
+    ASSERT_TRUE(cables.connect(3, 1));
+    ASSERT_TRUE(stepUntil(
+    [this]() { return stateOf(0) == SUPPORTER_READY && stateOf(1) == SUPPORTER_READY; }, 300));
     ASSERT_TRUE(cables.connect(1, 0));
     tick(1600);
-    EXPECT_EQ(stateOf(0), SUPPORTER_READY);
-    EXPECT_EQ(stateOf(1), IDLE);
-    for (int i : {0, 1, 2})
+    expectMember(2, 0);
+    expectMember(3, 1);
+    for (int i : {0, 1, 2, 3}) {
         EXPECT_FALSE(manager(i)->getCurrentMatch());
+        EXPECT_EQ(manager(i)->getStoredMatchCount(), 0u);
+    }
+}
+
+TEST_F(DuelDirection, lateSupportersSeeResultsButCannotBoost) {
+    ASSERT_NO_FATAL_FAILURE(attachBoth(0));
+    for (int i : {0, 1}) {
+        expectMember(i, i + 2);
+        EXPECT_EQ(posse(i)->getSupporterChainPeers().size(), 1u);
+        devices[i + 2].primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
+    }
+    tick(40);
+    for (int i : {0, 1}) {
+        EXPECT_EQ(stateOf(i), MATCH_COUNTDOWN);
+        EXPECT_EQ(posse(i)->getBoostMs(), 0u);
+    }
+    ASSERT_NO_FATAL_FAILURE(finish());
+    tick(40);
+    for (int i : {0, 1}) {
+        ASSERT_TRUE(stateOf(i) == WIN || stateOf(i) == LOSE);
+        ASSERT_EQ(stateOf(i + 2), SUPPORTER_READY);
+        SupporterReady* screen = static_cast<SupporterReady*>(devices[i + 2].getCurrentState());
+        EXPECT_FALSE(screen->hasConfirmed.load());
+        EXPECT_EQ(screen->lastResult.load(), stateOf(i) == WIN ? 1 : -1);
+    }
+}
+
+TEST_F(DuelDirection, reversedDuelStaysSoloThroughResults) {
+    ASSERT_NO_FATAL_FAILURE(attachBoth(1));
+    for (int i : {2, 3}) {
+        EXPECT_EQ(stateOf(i), IDLE);
+        devices[i].primaryButtonDriver->execCallback(ButtonInteraction::PRESS);
+    }
+    tick(40);
+    for (int i : {0, 1})
+        EXPECT_EQ(stateOf(i), MATCH_COUNTDOWN);
+    expectSolo();
+    ASSERT_NO_FATAL_FAILURE(finish());
+    tick(40);
+    expectSolo();
+    for (int i : {0, 1}) {
+        EXPECT_TRUE(stateOf(i) == WIN || stateOf(i) == LOSE);
+        EXPECT_EQ(stateOf(i + 2), IDLE);
+    }
+    ASSERT_TRUE(stepUntil([this]() { return stateOf(0) == SLEEP && stateOf(1) == SLEEP; }, 4000));
+    tick(60);
+    for (int i : {2, 3})
+        EXPECT_EQ(stateOf(i), IDLE);
+}
+
+TEST_F(DuelDirection, intermittentTeammateDoesNotChangeMatch) {
+    ASSERT_NO_FATAL_FAILURE(countdown(1));
+    const std::string id = manager(0)->getCurrentMatch()->getMatchId();
+    for (int duration : {8, 40, 300}) {
+        ASSERT_TRUE(cables.connect(0, 2));
+        tick(70);
+        expectSolo();
+        EXPECT_EQ(stateOf(2), IDLE);
+        ASSERT_TRUE(cables.disconnect(0, 2));
+        tick(duration);
+        expectSolo();
+        EXPECT_EQ(stateOf(2), IDLE);
+    }
+    ASSERT_TRUE(cables.connect(0, 2));
+    tick(200);
+    expectSolo();
+    EXPECT_EQ(stateOf(2), IDLE);
+    for (int i : {0, 1}) {
+        ASSERT_EQ(stateOf(i), MATCH_COUNTDOWN);
+        ASSERT_TRUE(manager(i)->getCurrentMatch());
+        EXPECT_EQ(manager(i)->getCurrentMatch()->getMatchId(), id);
+    }
+    finish();
+}
+
+TEST_F(DuelDirection, reverseAbortRestoresUnchangedSameSideCables) {
+    ASSERT_NO_FATAL_FAILURE(attachBoth(1));
+    ASSERT_TRUE(cables.disconnect(1, 0));
+    ASSERT_TRUE(stepUntil(
+    [this]() { return stateOf(0) == SUPPORTER_READY && stateOf(1) == SUPPORTER_READY; }, 900));
+    for (int i : {0, 1}) {
+        EXPECT_FALSE(manager(i)->getCurrentMatch());
+        EXPECT_EQ(manager(i)->getStoredMatchCount(), 0u);
+        expectMember(i + 2, i);
+    }
+}
+
+TEST_P(SoloPair, neighboringChainStaysIndependentInEitherConnectionOrder) {
+    devices.push_back(cli::DeviceFactory::createDevice(4, true));
+    ASSERT_TRUE(stepUntil([this]() { return stateOf(4) == IDLE; }, 2400));
+    ASSERT_NO_FATAL_FAILURE(countdown(1));
+    if (GetParam() == 0) {
+        ASSERT_TRUE(cables.connect(2, 4));
+        // The supporter screen mounts before the champion's radio announcement arrives.
+        ASSERT_TRUE(stepUntil(
+        [this]() { return stateOf(2) == SUPPORTER_READY && posse(2)->getChampionMac(); }, 300));
+        expectMember(4, 2);
+        ASSERT_TRUE(cables.connect(0, 2));
+    } else {
+        ASSERT_TRUE(cables.connect(0, 2));
+        tick(140);
+        ASSERT_TRUE(cables.connect(2, 4));
+    }
+    tick(440);
+    expectSolo();
+    expectMember(4, 2);
+    finish();
 }
 
 TEST_F(DuelDirection, reverseDisconnectAndSwapEnds) {

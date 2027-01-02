@@ -119,14 +119,13 @@ bool PosseManager::isChampion() const {
 }
 
 std::optional<SerialIdentifier> PosseManager::getDuelOpponentJack() const {
-    const SerialIdentifier jack = getDuelJack(*rdc, player->isHunter());
-    if (!hasDuelOpponentOn(jack)) return std::nullopt;
+    const std::optional<SerialIdentifier> jack = getConnectedDuelJack(*rdc, player->isHunter());
+    if (!jack || !rdc->getPeerMac(*jack) || !canDuelWithPeer(*jack)) return std::nullopt;
     return jack;
 }
 
-bool PosseManager::hasDuelOpponentOn(SerialIdentifier jack) const {
-    return !rdc->isInRing() && rdc->getJackStatus(jack) == JackStatus::CONNECTED &&
-           peerIsHunter(jack) == !player->isHunter() && rdc->getPeerMac(jack);
+bool PosseManager::canDuelWithPeer(SerialIdentifier jack) const {
+    return !rdc->isInRing() && peerIsHunter(jack) == !player->isHunter();
 }
 
 std::vector<std::array<uint8_t, 6>> PosseManager::getSupporterChainPeers() const {

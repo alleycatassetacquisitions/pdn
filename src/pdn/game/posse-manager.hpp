@@ -24,14 +24,18 @@ inline bool isSoloDuelJack(SerialIdentifier jack, bool hunter) {
     return jack != getOpponentJack(hunter);
 }
 
-/** Only a lone connected cable can reverse a Duel, never a half-open posse. */
-inline SerialIdentifier getDuelJack(RemoteDeviceCoordinator& coordinator, bool hunter) {
-    const SerialIdentifier preferred = getOpponentJack(hunter);
-    const SerialIdentifier alternate = getOpponentJack(!hunter);
-    if (coordinator.getJackStatus(preferred) == JackStatus::DISCONNECTED &&
-        coordinator.getJackStatus(alternate) == JackStatus::CONNECTED)
-        return alternate;
-    return preferred;
+/** A half-open standing jack blocks reversal. Only a Connected PDN can exchange invitations. */
+inline std::optional<SerialIdentifier> getConnectedDuelJack(RemoteDeviceCoordinator& coordinator,
+                                                            bool hunter) {
+    SerialIdentifier jack = getOpponentJack(hunter);
+    JackStatus status = coordinator.getJackStatus(jack);
+    if (status == JackStatus::DISCONNECTED) {
+        jack = getOpponentJack(!hunter);
+        status = coordinator.getJackStatus(jack);
+    }
+    if (status != JackStatus::CONNECTED || coordinator.getPeerDeviceType(jack) != DeviceType::PDN)
+        return std::nullopt;
+    return jack;
 }
 
 enum class ChainGameEventType : uint8_t {
@@ -68,8 +72,8 @@ public:
     bool isSupporter() const;
     /** The connected opposite-role PDN's eligible jack, if any. */
     std::optional<SerialIdentifier> getDuelOpponentJack() const;
-    /** Checks the selected peer's standing role and excludes rings. */
-    bool hasDuelOpponentOn(SerialIdentifier jack) const;
+    /** Checks role and ring eligibility for an already connected Duel peer. */
+    bool canDuelWithPeer(SerialIdentifier jack) const;
     /** Keep a reversed Duel independent of same-side cables until the match app exits. */
     void setSoloDuel(bool active);
     /** Direct teammate and joined peers; empty in rings, solo Duels or without that teammate. */

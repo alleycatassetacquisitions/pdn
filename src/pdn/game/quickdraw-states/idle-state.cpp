@@ -28,7 +28,7 @@ Idle::~Idle() {
 void Idle::onStateMounted(PDN* pdn) {
     matchManager->setDuelInvitationHandler(
     [player = player, posseManager = posseManager](SerialIdentifier jack) {
-        if (player->isHunter() || !posseManager->hasDuelOpponentOn(jack)) return false;
+        if (player->isHunter() || !posseManager->canDuelWithPeer(jack)) return false;
         posseManager->setSoloDuel(isSoloDuelJack(jack, player->isHunter()));
         return true;
     });
@@ -96,10 +96,11 @@ void Idle::onStateLoop(PDN* pdn) {
         openChain.reset();
         return;
     }
-    const bool twoCables = remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) !=
-                           JackStatus::DISCONNECTED &&
-                           remoteDeviceCoordinator->getJackStatus(SerialIdentifier::OUTPUT_JACK) !=
-                           JackStatus::DISCONNECTED;
+    const SerialIdentifier otherJack = *jack == SerialIdentifier::INPUT_JACK
+                                       ? SerialIdentifier::OUTPUT_JACK
+                                       : SerialIdentifier::INPUT_JACK;
+    const bool twoCables =
+    remoteDeviceCoordinator->getJackStatus(otherJack) != JackStatus::DISCONNECTED;
     if (twoCables && !openChain.heldFor(true, RemoteDeviceCoordinator::RING_EVIDENCE_TIMEOUT_MS))
         return;
     openChain.reset();

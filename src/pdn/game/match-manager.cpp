@@ -496,12 +496,10 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
     if (command.command == MatchCmd::SEND_MATCH_ID || reversed) {
         if (!player || !remoteDeviceCoordinator || !command.wifiMacAddr || activeMatchState.match)
             return;
-        const SerialIdentifier jack = getDuelJack(*remoteDeviceCoordinator, player->isHunter());
-        // A Connecting jack can still time out before the countdown finishes.
-        if (remoteDeviceCoordinator->getJackStatus(jack) != JackStatus::CONNECTED ||
-            remoteDeviceCoordinator->getPeerDeviceType(jack) != DeviceType::PDN)
-            return;
-        const uint8_t* peer = remoteDeviceCoordinator->getPeerMac(jack);
+        const std::optional<SerialIdentifier> jack =
+        getConnectedDuelJack(*remoteDeviceCoordinator, player->isHunter());
+        if (!jack) return;
+        const uint8_t* peer = remoteDeviceCoordinator->getPeerMac(*jack);
         if (!peer || memcmp(peer, command.wifiMacAddr, 6) != 0) return;
         bool shootoutActive = shootoutManager_ && shootoutManager_->active();
         if(!shootoutActive && player->isHunter() == command.isHunter) {
@@ -511,10 +509,9 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
             return;
         }
         // A retry from before a cable swap cannot start a different kind of Duel.
-        if (reversed != isSoloDuelJack(jack, player->isHunter())) return;
-        if (!acceptDuel || !acceptDuel(jack)) return;
-        receiveMatch(command.matchId, command.playerId, command.isHunter, command.wifiMacAddr,
-                     jack);
+        if (reversed != isSoloDuelJack(*jack, player->isHunter())) return;
+        if (!acceptDuel || !acceptDuel(*jack)) return;
+        receiveMatch(command.matchId, command.playerId, command.isHunter, peer, *jack);
     } else if (command.command == MatchCmd::MATCH_ID_ACK) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
