@@ -20,6 +20,8 @@ constexpr int MATCH_ID_ACK = 7;
 constexpr int MATCH_ROLE_MISMATCH = 8;
 constexpr int DRAW_RESULT = 9;
 constexpr int NEVER_PRESSED = 10;
+// A retried invitation must not become a posse Duel after the players swap cable ends.
+constexpr int SEND_SOLO_MATCH_ID = 11;
 }
 
 struct MatchCommand {

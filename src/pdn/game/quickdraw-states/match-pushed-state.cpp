@@ -5,15 +5,7 @@
 #define MATCH_PUSHED_TAG "MATCH_PUSHED"
 
 MatchPushed::MatchPushed(const GameContext& ctx)
-    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, MATCH_PUSHED)
-    , player(ctx.player)
-    , matchManager(ctx.matchManager) {}
-
-MatchPushed::~MatchPushed() {
-    LOG_I(MATCH_PUSHED_TAG, "MatchPushed state destroyed");
-    this->player = nullptr;
-    this->matchManager = nullptr;
-}
+    : MatchConnection(ctx, MATCH_PUSHED) {}
 
 void MatchPushed::onStateMounted(PDN* pdn) {
     LOG_I(MATCH_PUSHED_TAG, "MatchPushed state mounted");
@@ -33,10 +25,6 @@ void MatchPushed::onStateDismounted(PDN* pdn) {
 
     gracePeriodTimer.invalidate();
 }
-
-bool MatchPushed::isPrimaryRequired() { return player->isHunter(); }
-
-bool MatchPushed::isAuxRequired() { return !player->isHunter(); }
 
 bool MatchPushed::transitionToMatchResult() {
     // The peer can settle the draw while we are still waiting for its draw packet.

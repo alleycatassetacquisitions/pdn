@@ -18,6 +18,7 @@
 #include "game/draw.hpp"
 #include "game/match.hpp"
 #include "game/player.hpp"
+#include "utils/simple-timer.hpp"
 #include "wireless/mac-functions.hpp"
 #include "wireless/match-packet.hpp"
 #include "wireless/reliable-channel.hpp"
@@ -57,6 +58,8 @@ struct ActiveMatchState {
     int buttonMasherCount = 0;
     std::optional<Match> match;
     std::array<uint8_t, 6> opponentMac = {};
+    // Shootout opponents are assigned by the bracket, not by a cable.
+    std::optional<SerialIdentifier> opponentJack;
 };
 
 class MatchManager {
@@ -66,14 +69,16 @@ public:
     ~MatchManager();
 
     /** Only a mounted handler can accept an invitation. Clear it on dismount. */
-    void setDuelInvitationHandler(std::function<bool()> handler);
+    void setDuelInvitationHandler(std::function<bool(SerialIdentifier)> handler);
 
-    /** Initializes a match and sends SEND_MATCH_ID to opponentMac. */
-    void initializeMatch(uint8_t* opponentMac);
+    /** Sends the Hunter's invitation on the selected Duel side. */
+    void initializeMatch(const uint8_t* opponentMac,
+                         SerialIdentifier jack = SerialIdentifier::OUTPUT_JACK);
 
-    /** Primes a match from an incoming SEND_MATCH_ID and replies with MATCH_ID_ACK. */
+    /** Primes the Bounty's match and acknowledges the invitation. */
     void receiveMatch(const char* matchId, const char* opponentId, bool opponentIsHunter,
-                      uint8_t* opponentMac);
+                      const uint8_t* opponentMac,
+                      SerialIdentifier jack = SerialIdentifier::INPUT_JACK);
 
     /**
      * Shootout mode: primes a match without the SEND_MATCH_ID handshake. Both
@@ -83,8 +88,16 @@ public:
      */
     void initializeShootoutMatch(const char* matchId, uint8_t* opponentMac, bool localIsHunter);
 
+    /** Expire stale invitations and report whether Idle must skip initiation this tick. */
+    bool pollDuelHandshake();
+
     /** True once the match handshake has completed and countdown may begin. */
     bool isMatchReady() const;
+
+    /** Only the negotiated peer on the original Duel cable can sustain the match. */
+    bool isOpponentOn(SerialIdentifier jack) const;
+    /** A reversed Duel cannot earn boosts or send supporter events. */
+    bool isSoloDuel() const;
 
     /** Finalizes the active match (persisting non-shootout matches to storage) and clears active
      * match state. */
@@ -146,7 +159,7 @@ public:
      */
     const LastMatchDisplay& getLastMatchDisplay() const { return lastMatchDisplay; }
 
-    /** Match initiation requires a connected PDN on the opponent jack. */
+    /** Supplies the connected PDN identity used to validate incoming Duel invitations. */
     void setRemoteDeviceCoordinator(RemoteDeviceCoordinator* rdc);
 
     // Shootout tournament suppresses the hunter/bounty role-mismatch rejection
@@ -187,16 +200,18 @@ public:
     void setOpponentNeverPressed() { activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT; }
 
 private:
-    /** True when the active match carries a shootout-derived match id. */
+    /** True when the bracket rather than a cable primed the active match. */
     bool currentMatchIsShootout() const;
 
     Player* player;
 
     std::function<unsigned long()> boostProvider;
-    std::function<bool()> canAcceptDuel;
+    std::function<bool(SerialIdentifier)> acceptDuel;
     RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
     ShootoutManager* shootoutManager_ = nullptr;
 
+    // A rejection clears the match but must not restart the invitation on every tick.
+    SimpleTimer invitationTimer;
     ActiveMatchState activeMatchState;
     LastMatchDisplay lastMatchDisplay;
 
@@ -235,15 +250,9 @@ private:
     // (MATCH_ID_ACK, MATCH_ROLE_MISMATCH, DRAW_RESULT, NEVER_PRESSED) must
     // pass this gate before mutating match state — otherwise any neighbor
     // in ESP-NOW range could forge a result for a match they're not in.
-    // SEND_MATCH_ID is intentionally exempt: it's the packet that
-    // establishes the peering in the first place.
+    // Invitations establish the peering and are checked against the cable instead.
     bool isFromActiveMatchOpponent(const MatchCommand& command) const;
+    bool isOpponent(const uint8_t* peer) const;
 
-    // Emplace match with given id/opponent/draw slot. Common path for both the
-    // cable-handshake init and the Shootout MATCH_START init.
     void primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter);
 };
-
-
-
-

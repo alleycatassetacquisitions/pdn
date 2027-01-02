@@ -1,14 +1,12 @@
 #include "game/quickdraw-states.hpp"
 #include "game/quickdraw-resources.hpp"
 #include "device/animation/lose-animation.hpp"
-#include "game/posse-manager.hpp"
 #include "game/match-manager.hpp"
 #include "device/device.hpp"
 
 Lose::Lose(const GameContext& ctx)
     : TypedState<PDN>(LOSE)
     , player(ctx.player)
-    , posseManager(ctx.posseManager)
     , matchManager(ctx.matchManager) {}
 
 Lose::~Lose() {
@@ -17,8 +15,6 @@ Lose::~Lose() {
 }
 
 void Lose::onStateMounted(PDN* pdn) {
-    posseManager->sendGameEventToSupporters(ChainGameEventType::LOSS);
-
     pdn->getDisplay()->invalidateScreen()
         ->drawImage(getImageForAllegiance(player->getAllegiance(), ImageType::LOSE));
 

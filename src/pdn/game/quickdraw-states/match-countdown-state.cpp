@@ -7,20 +7,14 @@
 #include "device/drivers/logger.hpp"
 
 MatchCountdown::MatchCountdown(const GameContext& ctx)
-    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, MATCH_COUNTDOWN)
+    : MatchConnection(ctx, MATCH_COUNTDOWN)
     , player(ctx.player)
-    , matchManager(ctx.matchManager)
     , posseManager(ctx.posseManager) {}
 
-MatchCountdown::~MatchCountdown() {
-    player = nullptr;
-    matchManager = nullptr;
-}
+MatchCountdown::~MatchCountdown() { player = nullptr; }
 
 void MatchCountdown::onStateMounted(PDN* pdn) {
-    // If this device is a champion, tell its supporter chain that the
-    // match is starting so they can arm their confirmation window.
-    posseManager->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
+    sendPosseEvent(*matchManager, posseManager, ChainGameEventType::COUNTDOWN);
 
     pdn->getDisplay()
     ->invalidateScreen()
@@ -84,13 +78,8 @@ ImageType MatchCountdown::getImageIdForStep(CountdownStep step) {
 }
 
 void MatchCountdown::onStateDismounted(PDN* pdn) {
-    // Supporters armed on COUNTDOWN sit on "PRESS" until a DRAW clears them, and
-    // this state cannot tell whether the match it hands to will start. Sent on
-    // every exit: MatchState::onStateMounted sends the same frame and the supporter
-    // handler is idempotent, so the continuing path just gets it twice.
-    if (posseManager != nullptr) {
-        posseManager->sendGameEventToSupporters(ChainGameEventType::DRAW);
-    }
+    // Disarm supporters even on an aborted countdown; duplicate DRAW events are harmless.
+    sendPosseEvent(*matchManager, posseManager, ChainGameEventType::DRAW);
 
     doBattle = false;
     currentStepIndex = 0;
@@ -100,7 +89,3 @@ void MatchCountdown::onStateDismounted(PDN* pdn) {
 }
 
 bool MatchCountdown::shallWeBattle() const { return doBattle; }
-
-bool MatchCountdown::isPrimaryRequired() { return player->isHunter(); }
-
-bool MatchCountdown::isAuxRequired() { return !player->isHunter(); }

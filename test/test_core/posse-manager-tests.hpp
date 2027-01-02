@@ -152,8 +152,6 @@ inline void runLoopFor(PosseManagerTests* suite, PosseManager& posse, unsigned l
     }
 }
 
-// Role derivation: champion topology produces correct is* / canInitiate / peers results.
-// Without peers everything returns false/empty; with a full champion setup everything flips.
 inline void posseRoleDerivationWithChampionTopology(PosseManagerTests* suite) {
     suite->player.setIsHunter(true);
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
@@ -161,7 +159,7 @@ inline void posseRoleDerivationWithChampionTopology(PosseManagerTests* suite) {
     // No peers: default-champion (isSupporter is false, no opponent peer).
     EXPECT_TRUE(posse.isChampion());
     EXPECT_FALSE(posse.isSupporter());
-    EXPECT_FALSE(posse.canInitiateMatch());
+    EXPECT_EQ(posse.getDuelOpponentJack(), std::nullopt);
     EXPECT_TRUE(posse.getSupporterChainPeers().empty());
 
     suite->setupHunterChampion();
@@ -169,15 +167,12 @@ inline void posseRoleDerivationWithChampionTopology(PosseManagerTests* suite) {
 
     EXPECT_TRUE(posse2.isChampion());
     EXPECT_FALSE(posse2.isSupporter());
-    EXPECT_TRUE(posse2.canInitiateMatch());
+    EXPECT_NE(posse2.getDuelOpponentJack(), std::nullopt);
     EXPECT_FALSE(posse2.getSupporterChainPeers().empty());
 }
 
-// Half-open gate (#162): a jack that only reached CONNECTING knows its peer MAC
-// from one serial frame but has no proven return path, and a match pushed across
-// it strands the initiator waiting for an ack that never comes. Only a CONNECTED
-// opponent jack opens the gate.
-inline void posseCanInitiateMatchRequiresConnectedOpponentJack(PosseManagerTests* suite) {
+// A serial HELLO reveals the peer MAC but does not prove a return path.
+inline void posseDuelOpponentRequiresConnectedJack(PosseManagerTests* suite) {
     suite->player.setIsHunter(true);
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
 
@@ -186,7 +181,7 @@ inline void posseCanInitiateMatchRequiresConnectedOpponentJack(PosseManagerTests
     suite->beginConnectJackTo(suite->outJack, suite->opponentMac);
 
     ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTING);
-    EXPECT_FALSE(posse.canInitiateMatch());
+    EXPECT_EQ(posse.getDuelOpponentJack(), std::nullopt);
 
     // The peer's context lands, proving a path back.
     suite->deliverPdnContext(suite->opponentMac, /*isHunter=*/false);
@@ -194,14 +189,13 @@ inline void posseCanInitiateMatchRequiresConnectedOpponentJack(PosseManagerTests
 
     ASSERT_EQ(suite->rdc.getJackStatus(SerialIdentifier::OUTPUT_JACK), JackStatus::CONNECTED);
     ASSERT_EQ(suite->rdc.getPeerDeviceType(SerialIdentifier::OUTPUT_JACK), DeviceType::PDN);
-    EXPECT_TRUE(posse.canInitiateMatch());
+    EXPECT_NE(posse.getDuelOpponentJack(), std::nullopt);
 }
 
-// Bounties never initiate matches regardless of topology
-inline void posseCanInitiateMatchFalseForBounty(PosseManagerTests* suite) {
+inline void posseUncabledBountyHasNoOpponent(PosseManagerTests* suite) {
     suite->player.setIsHunter(false);
     PosseManager posse(&suite->player, suite->device.wirelessManager, &suite->rdc);
-    EXPECT_FALSE(posse.canInitiateMatch());
+    EXPECT_EQ(posse.getDuelOpponentJack(), std::nullopt);
 }
 
 // Confirm lifecycle: starts at 0, increments per unique MAC, dedup blocks repeats, clear resets
@@ -511,6 +505,12 @@ inline void posseSupporterRoleLossVoidsStandingConfirm(PosseManagerTests* suite)
     uint8_t champion[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     posse.onRoleAnnounceReceived(suite->opponentMac, champion);
     ASSERT_TRUE(posse.isSupporter());
+    ASSERT_EQ(joinsSent, 0);
+    bool armed = false;
+    posse.setSupporterHandler(
+    [&armed](ChainGameEventType event) { armed = event == ChainGameEventType::COUNTDOWN; });
+    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN));
+    ASSERT_TRUE(armed);
     posse.sendConfirm();
     ASSERT_EQ(joinsSent, 1);
     ASSERT_EQ(confirmsSent, 1);

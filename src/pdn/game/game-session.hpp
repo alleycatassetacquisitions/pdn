@@ -17,8 +17,7 @@
  *
  * getContext() hands those managers out by value, so an app built from one — and
  * any state of that app which keeps a manager — holds a pointer the session frees.
- * Destroy the apps before the session. No state destructor dereferences one today,
- * so that is ordering hygiene rather than a live use-after-free.
+ * Destroy the apps before the session so mounted listeners can unsubscribe.
  *
  * sync() must run on each platform tick, not from a state: only the mounted app
  * receives an onStateLoop, so a retry machine driven from inside a state stalls
@@ -44,13 +43,6 @@ public:
     GameContext getContext();
 
 private:
-    /**
-     * The mounted SupporterReady, or null when another state holds the device.
-     * Read from the mounted app rather than published into the session: which
-     * state is running is the app's fact, and a second copy of it can drift.
-     */
-    SupporterReady* getMountedSupporterReady();
-
     void onChainGameEventPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen);
     void onChainGameEventAckPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen);
     void onShootoutCommandPacket(const uint8_t* fromMac, const uint8_t* data, size_t dataLen);

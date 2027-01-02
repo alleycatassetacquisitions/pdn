@@ -10,12 +10,12 @@
 #define TAG "SupporterReady"
 
 SupporterReady::SupporterReady(const GameContext& ctx)
-    : ConnectState<PDN>(ctx.remoteDeviceCoordinator, SUPPORTER_READY)
+    : TypedState<PDN>(SUPPORTER_READY)
     , player(ctx.player)
     , posseManager(ctx.posseManager) {}
 
 SupporterReady::~SupporterReady() {
-    player = nullptr;
+    if (cachedPDN && posseManager) posseManager->setSupporterHandler(nullptr);
 }
 
 void SupporterReady::startLEDs(PDN* pdn, bool armed, bool confirmed) {
@@ -74,6 +74,10 @@ void SupporterReady::onStateMounted(PDN* pdn) {
     pdn->getPrimaryButton()->setButtonPress(onSupporterPress, this, ButtonInteraction::PRESS);
     pdn->getSecondaryButton()->setButtonPress(onSupporterPress, this, ButtonInteraction::PRESS);
     cachedPDN = pdn;
+    if (posseManager) {
+        posseManager->setSupporterHandler(
+        [this](ChainGameEventType event) { onChainGameEventReceived(event); });
+    }
 }
 
 void SupporterReady::onStateLoop(PDN* pdn) {
@@ -135,6 +139,7 @@ void SupporterReady::onStateLoop(PDN* pdn) {
 
 void SupporterReady::onStateDismounted(PDN* pdn) {
     LOG_W(TAG, "SupporterReady dismounted");
+    if (posseManager) posseManager->setSupporterHandler(nullptr);
     transitionToIdleFlag = false;
     buttonArmed = false;
     hasConfirmed = false;
@@ -145,13 +150,8 @@ void SupporterReady::onStateDismounted(PDN* pdn) {
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
 }
 
-// Runs on the ESP-NOW WiFi task on hardware. Touch only atomic fields here;
-// onStateLoop (main task) observes lastResult transitions and manages the
-// non-atomic resultClearTimer.
-void SupporterReady::onChainGameEventReceived(uint8_t event_type, const uint8_t* senderMac) {
-    (void)senderMac;
-    ChainGameEventType et = static_cast<ChainGameEventType>(event_type);
-    switch (et) {
+void SupporterReady::onChainGameEventReceived(ChainGameEventType event) {
+    switch (event) {
         case ChainGameEventType::COUNTDOWN:
             buttonArmed = true;
             hasConfirmed = false;
@@ -182,6 +182,3 @@ void SupporterReady::onChainGameEventReceived(uint8_t event_type, const uint8_t*
 bool SupporterReady::transitionToIdle() {
     return transitionToIdleFlag;
 }
-
-bool SupporterReady::isPrimaryRequired() { return false; }
-bool SupporterReady::isAuxRequired() { return true; }

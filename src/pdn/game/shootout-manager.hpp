@@ -13,9 +13,6 @@
 
 class MatchManager;
 
-// Prefix for shootout-generated match IDs; flags ephemeral (non-persisted) matches.
-inline constexpr char kShootoutMatchIdPrefix[] = "SHT-";
-
 class ShootoutManager {
 public:
     enum class Phase : uint8_t {

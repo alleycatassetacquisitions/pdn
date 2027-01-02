@@ -41,7 +41,7 @@ public:
         bountyWirelessManager = new QuickdrawRadioTap();
         bountyWirelessManager->attach(bountyDevice.mockPeerComms);
         bountyMatchManager = new MatchManager(bountyDevice.wirelessManager);
-        bountyMatchManager->setDuelInvitationHandler([]() { return true; });
+        bountyMatchManager->setDuelInvitationHandler([](SerialIdentifier) { return true; });
         bountyMatchManager->initialize(bounty, &bountyStorage);
         bountyMatchManager->setRemoteDeviceCoordinator(&bountyFakeRdc);
     }

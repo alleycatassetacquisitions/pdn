@@ -19,7 +19,7 @@ constexpr size_t RESULT_BYTES = 3 + 2 * sizeof(int32_t);
 void deriveShootoutMatchId(int matchIndex, char* out, size_t outSize) {
     // Deterministic ID so both players prime MatchManager with the same
     // value without a SEND_MATCH_ID handshake.
-    snprintf(out, outSize, "%s%032d", kShootoutMatchIdPrefix, matchIndex);
+    snprintf(out, outSize, "SHT-%032d", matchIndex);
 }
 }
 

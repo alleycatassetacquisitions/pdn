@@ -1,6 +1,7 @@
 #include "game/posse-manager.hpp"
 #include "device/drivers/logger.hpp"
 #include "wireless/mac-functions.hpp"
+#include <utility>
 
 #define TAG "POSSE"
 
@@ -66,12 +67,10 @@ PosseManager::~PosseManager() {
     rdc->setOnChainRoleChange(nullptr);
 }
 
-SerialIdentifier PosseManager::opponentJack() const {
-    return player->isHunter() ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
-}
+SerialIdentifier PosseManager::opponentJack() const { return getOpponentJack(player->isHunter()); }
 
 SerialIdentifier PosseManager::supporterJack() const {
-    return player->isHunter() ? SerialIdentifier::INPUT_JACK : SerialIdentifier::OUTPUT_JACK;
+    return getOpponentJack(!player->isHunter());
 }
 
 std::optional<bool> PosseManager::peerIsHunter(SerialIdentifier jack) const {
@@ -103,10 +102,7 @@ void PosseManager::recordMac(MacSlots& slots, std::atomic<size_t>& count, size_t
 }
 
 bool PosseManager::isSupporter() const {
-    const std::optional<bool> opponentRole = peerIsHunter(opponentJack());
-    if (!opponentRole.has_value()) return false;
-    if (*opponentRole != player->isHunter()) return false;
-    return !rdc->isInRing();
+    return !rdc->isInRing() && peerIsHunter(opponentJack()) == player->isHunter();
 }
 
 bool PosseManager::isChampion() const {
@@ -116,16 +112,14 @@ bool PosseManager::isChampion() const {
     return !isSupporter() && !rdc->isInRing();
 }
 
-bool PosseManager::canInitiateMatch() const {
-    if (!player->isHunter()) return false;
-    // A closed ring is the shootout's topology; no 1v1 pairing forms inside one.
-    if (rdc->isInRing()) return false;
-    // Half-open gate. Connected means the peer's context landed over the radio,
-    // so a path back exists. A jack that only reached Connecting has a peer MAC
-    // off one inbound serial frame and nothing proving the peer can answer, and
-    // a match pushed across it strands the initiator waiting for an ack.
-    if (rdc->getJackStatus(opponentJack()) != JackStatus::CONNECTED) return false;
-    return peerIsHunter(opponentJack()) == false;
+std::optional<SerialIdentifier> PosseManager::getDuelOpponentJack() const {
+    const std::optional<SerialIdentifier> jack = getConnectedDuelJack(*rdc, player->isHunter());
+    if (!jack || !rdc->getPeerMac(*jack) || !canDuelWithPeer(*jack)) return std::nullopt;
+    return jack;
+}
+
+bool PosseManager::canDuelWithPeer(SerialIdentifier jack) const {
+    return !rdc->isInRing() && peerIsHunter(jack) == !player->isHunter();
 }
 
 std::vector<std::array<uint8_t, 6>> PosseManager::getSupporterChainPeers() const {
@@ -146,9 +140,10 @@ std::vector<std::array<uint8_t, 6>> PosseManager::getSupporterChainPeers() const
     return peers;
 }
 
-bool PosseManager::isEventFromOwnChampion(const uint8_t* eventChampionMac) const {
+bool PosseManager::isEventFromOwnChampion(const uint8_t* fromMac,
+                                          const uint8_t* eventChampionMac) const {
     const uint8_t* own = getChampionMac();
-    return own != nullptr && memcmp(own, eventChampionMac, 6) == 0;
+    return own && memcmp(own, fromMac, 6) == 0 && memcmp(own, eventChampionMac, 6) == 0;
 }
 
 void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
@@ -248,9 +243,12 @@ void PosseManager::resendConfirm() {
 }
 
 void PosseManager::onChainGameEventReceived(uint8_t eventType) {
-    if (static_cast<ChainGameEventType>(eventType) != ChainGameEventType::COUNTDOWN) return;
-    confirmSent = false;
-    resender.cancelAll(PktType::kChainConfirm);
+    ChainGameEventType event = static_cast<ChainGameEventType>(eventType);
+    if (event == ChainGameEventType::COUNTDOWN) {
+        confirmSent = false;
+        resender.cancelAll(PktType::kChainConfirm);
+    }
+    if (supporterHandler) supporterHandler(event);
 }
 
 void PosseManager::onConfirmReceived(const uint8_t* originatorMac) {
@@ -274,7 +272,23 @@ void PosseManager::onChainJoinReceived(const uint8_t* supporterMac,
     recordMac(supporterRoster, supporterRosterCount, supporterRosterWrite, supporterMac);
 }
 
+void PosseManager::setSupporterHandler(std::function<void(ChainGameEventType)> handler) {
+    supporterHandler = std::move(handler);
+    if (!supporterHandler) {
+        cancelParticipation();
+    } else if (isSupporter()) {
+        announceToChampion();
+    }
+}
+
+void PosseManager::cancelParticipation() {
+    confirmSent = false;
+    resender.cancelAll(PktType::kChainConfirm);
+    resender.cancelAll(PktType::kChainJoin);
+}
+
 void PosseManager::announceToChampion() {
+    if (!supporterHandler) return;
     const uint8_t* champion = getChampionMac();
     if (champion == nullptr) return;
     const uint8_t* selfMac = wirelessManager->getMacAddress();
@@ -312,7 +326,7 @@ void PosseManager::onChainStateChanged() {
             memcpy(selfArr.data(), selfMac, 6);
             championMac = selfArr;
         }
-    } else if (isSupporter()) {
+    } else if (!wasInRing) {
         const uint8_t* selfMac = wirelessManager->getMacAddress();
         if (championMac.has_value() && selfMac != nullptr &&
             memcmp(championMac->data(), selfMac, 6) == 0) {
@@ -325,13 +339,9 @@ void PosseManager::onChainStateChanged() {
     broadcastRoleAndChampion();
 
     if (isSupporter()) {
-        // Re-send on every topology event: join has no backstop once its retry span expires.
         announceToChampion();
     } else {
-        // Clear confirmSent so patching into another chain mid-round cannot forward a prior press.
-        confirmSent = false;
-        resender.cancelAll(PktType::kChainConfirm);
-        resender.cancelAll(PktType::kChainJoin);
+        cancelParticipation();
     }
 }
 
@@ -398,8 +408,7 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
         supporterAnnounce.reset();
         broadcastRoleAndChampion();
     }
-    // Upstream link or champion changes leave our own jacks untouched; re-enroll and re-confirm
-    // on every cascade.
+    // A champion change can leave both local jacks untouched.
     announceToChampion();
     resendConfirm();
 }
@@ -428,12 +437,7 @@ void PosseManager::broadcastRoleAndChampion() {
     memcpy(content.champion.data(), champion, 6);
     if (supporterAnnounce.has_value() && supporterAnnounce->told(content)) return;
 
-    // Half-open gate, same reasoning as canInitiateMatch. A jack at Connecting has
-    // a peer MAC off one inbound serial frame; the supporter has not necessarily
-    // parsed ours yet, and it drops announces from a MAC it does not yet hold as a
-    // direct peer. The radio would still report the frame delivered, so the retry
-    // clears and the announce is simply lost. Connected means its context came back
-    // over the radio, which it could only send having already recorded us.
+    // Until context returns, the peer may discard our announcement despite radio delivery.
     if (rdc->getJackStatus(supporterJack()) != JackStatus::CONNECTED) return;
 
     RoleAnnouncePayload payload{};

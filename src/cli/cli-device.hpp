@@ -261,9 +261,7 @@ public:
         // Remove player config from mock HTTP server
         MockHttpServer::getInstance().removePlayer(device.deviceId);
 
-        // Apps before the session, which owns the managers their GameContext
-        // copies point at. No state destructor dereferences one today, so this is
-        // ordering hygiene rather than a fix for a live use-after-free.
+        // Mounted listeners unsubscribe from session-owned managers on destruction.
         delete device.playerFetchApp;
         delete device.hubApp;
         delete device.matchApp;

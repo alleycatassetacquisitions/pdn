@@ -9,7 +9,8 @@ MatchResult::MatchResult(const GameContext& ctx)
     : TypedState<PDN>(QuickdrawStateId::MATCH_RESULT)
     , player(ctx.player)
     , matchManager(ctx.matchManager)
-    , shootoutManager(ctx.shootoutManager) {}
+    , shootoutManager(ctx.shootoutManager)
+    , posseManager(ctx.posseManager) {}
 
 MatchResult::~MatchResult() {
     LOG_I(MATCH_RESULT_TAG, "Match result state destroyed");
@@ -38,6 +39,9 @@ void MatchResult::onStateMounted(PDN* pdn) {
         player->incrementLosses();
     }
 
+    // Finalization clears the negotiated cable before Win or Lose mounts.
+    sendPosseEvent(*matchManager, posseManager,
+                   wonBattle ? ChainGameEventType::WIN : ChainGameEventType::LOSS);
     matchManager->finalizeMatch();
 
     pdn->getDisplay()->invalidateScreen()->render();

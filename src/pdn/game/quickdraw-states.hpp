@@ -101,7 +101,7 @@ private:
     Player* player = nullptr;
 };
 
-class Idle : public ConnectState<PDN> {
+class Idle : public TypedState<PDN> {
 public:
     /** Creates the state that displays player stats and waits for a game connection. */
     explicit Idle(const GameContext& ctx);
@@ -117,29 +117,18 @@ public:
     bool transitionToSymbol();
 
 private:
-    Player *player;
+    RemoteDeviceCoordinator* remoteDeviceCoordinator;
+    Player* player;
     MatchManager* matchManager;
     PosseManager* posseManager;
-    bool matchInitialized = false;
     bool displayIsDirty = false;
     int statsIndex = 0;
     int statsCount = 7;
-    size_t lastPosseCount = 0;
-
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
 
     DebouncedCondition openChain;
-    SimpleTimer matchInitializationTimer;
-    // Two retransmit spans (the hunter's SEND_MATCH_ID, then the bounty's ack) plus
-    // 250 ms margin: a bounty whose ack lands after the hunter gave up counts down alone.
-    static constexpr int MATCH_INITIALIZATION_TIMEOUT =
-    2 * static_cast<int>(Resender::RETRANSMIT_SPAN_MS) + 250;
-
-    // void serialEventCallbacks(const std::string& message);
 };
 
-class SupporterReady : public ConnectState<PDN> {
+class SupporterReady : public TypedState<PDN> {
 public:
     /** Creates the state where a supporter follows the champion's draw. */
     explicit SupporterReady(const GameContext& ctx);
@@ -150,10 +139,6 @@ public:
     void onStateDismounted(PDN* pdn) override;
     bool transitionToIdle();
 
-    // Called by GameSession's chain-game-event packet handler.
-    void onChainGameEventReceived(uint8_t event_type, const uint8_t* senderMac);
-
-public:
     // Button callback in onStateMounted uses these via `this` capture.
     Player *player;
     std::atomic<bool> buttonArmed{false};
@@ -170,10 +155,14 @@ private:
     PosseManager* posseManager;
     bool transitionToIdleFlag = false;
     int lastProcessedResult_ = 0;  // main-task-only; mirrors lastResult
-
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
+    void onChainGameEventReceived(ChainGameEventType event);
 };
+
+/** A reversed Duel suppresses supporter events even if the cables change. */
+inline void sendPosseEvent(const MatchManager& matchManager, PosseManager* posseManager,
+                           ChainGameEventType event) {
+    if (posseManager && !matchManager.isSoloDuel()) posseManager->sendGameEventToSupporters(event);
+}
 
 /**
  * A match state returns to Idle on a persistent disconnect, but never while a
@@ -213,7 +202,22 @@ inline void renderLastMatchStats(Display* display, const LastMatchDisplay& stats
     display->drawText(line, 2, (hasBoost && hasPenalty) ? 48 : 44);
 }
 
-class MatchCountdown : public ConnectState<PDN> {
+class MatchConnection : public ConnectState<PDN> {
+protected:
+    MatchConnection(const GameContext& ctx, int stateId)
+        : ConnectState<PDN>(ctx.remoteDeviceCoordinator, stateId)
+        , matchManager(ctx.matchManager) {}
+
+    MatchManager* matchManager;
+
+private:
+    bool isPrimaryRequired() final {
+        return matchManager->isOpponentOn(SerialIdentifier::OUTPUT_JACK);
+    }
+    bool isAuxRequired() final { return matchManager->isOpponentOn(SerialIdentifier::INPUT_JACK); }
+};
+
+class MatchCountdown : public MatchConnection {
 public:
     /** Constructs the pre-match 3-2-1 countdown state. */
     explicit MatchCountdown(const GameContext& ctx);
@@ -226,16 +230,8 @@ public:
     /** True once the countdown has reached BATTLE. */
     bool shallWeBattle() const;
 
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
-
 private:
-    enum class CountdownStep {
-        THREE = 3,
-        TWO = 2,
-        ONE = 1,
-        BATTLE = 0
-    };
+    enum class CountdownStep { THREE = 3, TWO = 2, ONE = 1, BATTLE = 0 };
 
     struct CountdownStage {
         CountdownStage(CountdownStep step, unsigned long countdownTimer) {
@@ -274,13 +270,12 @@ private:
     const CountdownStage BATTLE = CountdownStage(CountdownStep::BATTLE, 0);
     const CountdownStage countdownQueue[4] = {THREE, TWO, ONE, BATTLE};
     int currentStepIndex = 0;
-    MatchManager* matchManager;
     PosseManager* posseManager;
 };
 
 class ShootoutManager;
 
-class MatchState : public ConnectState<PDN> {
+class MatchState : public MatchConnection {
 public:
     /** Constructs the active match draw-window state. */
     explicit MatchState(const GameContext& ctx);
@@ -299,12 +294,8 @@ public:
     /** Wait for the coordinator after a shootout timeout. */
     bool transitionToShootoutSpectator() const;
 
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
-
 private:
     Player* player;
-    MatchManager* matchManager;
     PosseManager* posseManager;
     ShootoutManager* shootoutManager;
     bool transitionToMatchPushedState = false;
@@ -315,12 +306,10 @@ private:
     static constexpr int MATCH_TIMEOUT = 4000;
 };
 
-class MatchPushed : public ConnectState<PDN> {
+class MatchPushed : public MatchConnection {
 public:
     /** Constructs the post-press grace-period state. */
     explicit MatchPushed(const GameContext& ctx);
-    /** Destroys the post-press grace-period state. */
-    ~MatchPushed() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -328,23 +317,16 @@ public:
     /** True once both results are present or the post-press grace period expires. */
     bool transitionToMatchResult();
 
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
-
 private:
-    Player* player;
-    MatchManager* matchManager;
     SimpleTimer gracePeriodTimer;
     // Opponent's 750ms BUTTON_PUSH_GRACE_PERIOD + 1500ms NEVER_PRESSED retry span + 250ms margin.
     static constexpr int MATCH_RESULT_GRACE_PERIOD = 2500;
 };
 
-class MatchReceivedResult : public ConnectState<PDN> {
+class MatchReceivedResult : public MatchConnection {
 public:
     /** Constructs the state waiting for a local counter-press after receiving peer result. */
     explicit MatchReceivedResult(const GameContext& ctx);
-    /** Destroys the received-result grace-period state. */
-    ~MatchReceivedResult() override;
 
     void onStateMounted(PDN* pdn) override;
     void onStateLoop(PDN* pdn) override;
@@ -352,15 +334,10 @@ public:
     /** True once the counter-press arrives or the grace period expires. */
     bool transitionToMatchResult();
 
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
-
 private:
     SimpleTimer buttonPushGraceTimer;
     bool transitionToMatchResultState = false;
     const int BUTTON_PUSH_GRACE_PERIOD = 750;
-    Player* player;
-    MatchManager* matchManager;
 };
 
 class MatchResult : public TypedState<PDN> {
@@ -381,6 +358,7 @@ private:
     Player* player;
     MatchManager* matchManager;
     ShootoutManager* shootoutManager;
+    PosseManager* posseManager;
     bool wonBattle = false;
     bool captured = false;
 };
@@ -400,7 +378,6 @@ public:
 private:
     SimpleTimer winTimer = SimpleTimer();
     Player *player;
-    PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
 };
@@ -420,7 +397,6 @@ public:
 private:
     SimpleTimer loseTimer = SimpleTimer();
     Player *player;
-    PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
 };

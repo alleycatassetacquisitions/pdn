@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <optional>
 #include <vector>
 #include <cstdint>
@@ -13,6 +14,30 @@
 #include "device/drivers/serial-wrapper.hpp"
 #include "wireless/resender.hpp"
 #include "wireless/reliable-channel.hpp"
+
+/** Standing opponent side for a posse; the other side takes supporters. */
+inline SerialIdentifier getOpponentJack(bool hunter) {
+    return hunter ? SerialIdentifier::OUTPUT_JACK : SerialIdentifier::INPUT_JACK;
+}
+
+/** Both the invitation and local posse isolation follow the selected cable. */
+inline bool isSoloDuelJack(SerialIdentifier jack, bool hunter) {
+    return jack != getOpponentJack(hunter);
+}
+
+/** A half-open standing jack blocks reversal. Only a Connected PDN can exchange invitations. */
+inline std::optional<SerialIdentifier> getConnectedDuelJack(RemoteDeviceCoordinator& coordinator,
+                                                            bool hunter) {
+    SerialIdentifier jack = getOpponentJack(hunter);
+    JackStatus status = coordinator.getJackStatus(jack);
+    if (status == JackStatus::DISCONNECTED) {
+        jack = getOpponentJack(!hunter);
+        status = coordinator.getJackStatus(jack);
+    }
+    if (status != JackStatus::CONNECTED || coordinator.getPeerDeviceType(jack) != DeviceType::PDN)
+        return std::nullopt;
+    return jack;
+}
 
 enum class ChainGameEventType : uint8_t {
     COUNTDOWN = 0,
@@ -44,19 +69,20 @@ public:
 
     /** True when this device is the Champion at the head of its Posse chain. */
     bool isChampion() const;
-    /** True when the opponent jack leads to a same-role peer outside a ring. */
+    /** True for a same-role opponent-jack peer outside rings. */
     bool isSupporter() const;
-    /** True when this hunter has a connected bounty on its opponent jack outside a ring. */
-    bool canInitiateMatch() const;
-    /**
-     * This champion's supporter chain at any depth: the direct supporter-jack
-     * peer, which a cable proves, plus every device that named this one as its
-     * champion in a kChainJoin. Empty inside a ring, which has no champion.
-     */
+    /** The connected opposite-role PDN's eligible jack, if any. */
+    std::optional<SerialIdentifier> getDuelOpponentJack() const;
+    /** Checks role and ring eligibility for an already connected Duel peer. */
+    bool canDuelWithPeer(SerialIdentifier jack) const;
+    /** Direct teammate and joined peers; empty in rings or without that teammate. */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
     /** Broadcasts a champion event to the chain; only win and loss events are retried. */
     void sendGameEventToSupporters(ChainGameEventType eventType);
+
+    /** Subscribe to the current and future champions until Supporter Ready dismounts. */
+    void setSupporterHandler(std::function<void(ChainGameEventType)> handler);
     /** Records the local supporter press and sends it if the champion is known. */
     void sendConfirm();
 
@@ -81,12 +107,8 @@ public:
     /** Stops retries for the supporter that acknowledged this game event. */
     void onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
-    /**
-     * True when a broadcast game event names the champion this device follows.
-     * The frame reaches every device in radio range, so this is the only thing
-     * separating our champion's round from a neighbouring chain's.
-     */
-    bool isEventFromOwnChampion(const uint8_t* eventChampionMac) const;
+    /** Both the sender and the broadcast payload must identify the followed champion. */
+    bool isEventFromOwnChampion(const uint8_t* fromMac, const uint8_t* eventChampionMac) const;
 
     /**
      * Champion-side: records `supporterMac` as part of this device's chain, so
@@ -111,7 +133,7 @@ public:
     /** Updates the cached champion from an opponent-jack role announce. */
     void onRoleAnnounceReceived(const uint8_t* fromMac, const uint8_t* championMac);
 
-    /** Sends the cached Champion MAC to the connected supporter-jack peer. */
+    /** Announces the effective champion to the connected supporter-jack peer. */
     void broadcastRoleAndChampion();
 
     /** Processes ring changes, pending retries and periodic role announcements. */
@@ -151,9 +173,9 @@ private:
     SerialIdentifier opponentJack() const;
     SerialIdentifier supporterJack() const;
 
-    // Tells the champion this device follows that it exists. The champion cannot
-    // discover a supporter it shares no cable with any other way.
+    std::function<void(ChainGameEventType)> supporterHandler;
     void announceToChampion();
+    void cancelParticipation();
 
     std::optional<bool> peerIsHunter(SerialIdentifier jack) const;
 

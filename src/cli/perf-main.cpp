@@ -217,11 +217,11 @@ int main(int argc, char** argv) {
         const unsigned long matchStart = clock.time_ms;
 
         // Hunter initiates the match via the production path.
-        hunter.matchMgr->initializeMatch(const_cast<uint8_t*>(kBountyMac));
+        hunter.matchMgr->initializeMatch(kBountyMac);
 
         // Bypass listenForMatchEvents(SEND_MATCH_ID), which requires a non-null RDC.
         const char* matchId = hunter.matchMgr->getCurrentMatch()->getMatchId();
-        bounty.matchMgr->receiveMatch(matchId, "hunt", true, const_cast<uint8_t*>(kHunterMac));
+        bounty.matchMgr->receiveMatch(matchId, "hunt", true, kHunterMac);
 
         MatchCommand ackCmd(kBountyMac, MatchCmd::MATCH_ID_ACK, matchId, "boun", 0, false);
         hunter.matchMgr->listenForMatchEvents(ackCmd);
