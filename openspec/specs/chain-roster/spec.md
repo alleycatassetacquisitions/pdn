@@ -2,7 +2,7 @@
 
 ## Purpose
 
-When PDN and FDN devices are cabled together through their directional serial jacks, the cabled topology layer discovers direct neighbors, verifies two-way wireless reachability, exchanges peer profiles, tracks multi-hop chains and closed rings, maintains the head's chain roster, arbitrates which cabled game mode applies (Shootout, 1v1 Quickdraw match, Posse, or FDN Symbol match), and coordinates same-role Posse supporter chains during a match.
+When PDN and FDN devices are cabled together through their directional serial jacks, the cabled topology layer discovers direct neighbors, verifies two-way wireless reachability, exchanges peer profiles, tracks multi-hop chains and closed rings, maintains the head's chain roster, arbitrates which cabled game mode applies (Shootout, Duel, Posse, or FDN Symbol match), and coordinates same-role Posse supporter chains during a match.
 
 This specification states the required outcomes, invariants, and environmental constraints of all cabled mechanics, independent of internal classes, data structures, or wire encodings.
 
@@ -16,9 +16,9 @@ Terms used throughout:
 - **Ring**: a closed ring of serial-cabled devices in which the tail's downstream jack is connected to the head's upstream jack.
 - **Head**: the root device of an open chain (downstream jack connected, upstream jack disconnected) or the device that closed a ring (its own identity returned around the ring to its upstream jack).
 - **Roster**: the directed tree of downstream members held by a head, mapping each known member to its immediate upstream neighbor (`member -> upstream`).
-- **Posse**: a same-role chain of PDNs rooted at a **challenger** and extending through one or more **supporters** along their supporter jacks.
-- **Challenger**: the root PDN of a posse that faces the opponent and fights the match.
-- **Supporter**: a PDN cabled to a same-role PDN on its opponent jack that backs its posse's challenger during a match to grant a draw-time boost.
+- **Posse**: a same-role chain of PDNs rooted at a **champion** and extending through one or more **supporters** along their supporter jacks.
+- **Champion**: the root PDN of a posse that faces the opponent and fights the match.
+- **Supporter**: a PDN cabled to a same-role PDN on its opponent jack that backs its posse's champion during a match to grant a draw-time boost.
 
 ## Requirements
 
@@ -161,7 +161,7 @@ The capability SHALL guarantee that stale or concurrent disconnect reports never
 
 ### Requirement: Superseding and idempotent delivery
 
-For each device and each state-carrying unicast update category (context exchange, link announcement, posse challenger announcement, posse join, or posse confirmation), a newer outbound update to the same recipient SHALL supersede any earlier unacknowledged outbound update of that category to that recipient. Disconnect reports SHALL use distinct retry slots so an intermediate node can forward multiple downstream disconnect reports to the same head concurrently while relying on `Edge authority and stale-event immunity` to make stale or replayed disconnect reports inert.
+For each device and each state-carrying unicast update category (context exchange, link announcement, posse champion announcement, posse join, or posse confirmation), a newer outbound update to the same recipient SHALL supersede any earlier unacknowledged outbound update of that category to that recipient. Disconnect reports SHALL use distinct retry slots so an intermediate node can forward multiple downstream disconnect reports to the same head concurrently while relying on `Edge authority and stale-event immunity` to make stale or replayed disconnect reports inert.
 
 A recipient SHALL deduplicate retransmissions of an already-applied update from a given sender so that lost acknowledgements never cause an older update to be re-applied after a newer state change.
 
@@ -177,22 +177,22 @@ When physical cabling changes cease, all in-flight wireless updates have been de
 - **WHEN** chain $H_1 \to A$ and chain $H_2 \to B \to C$ are cabled together via $A \to H_2$ and all messages settle
 - **THEN** $H_1$'s roster is `{A -> H_1, H_2 -> A, B -> H_2, C -> B}`
 
-### Requirement: Cabled game mode arbitration and 1v1 match initiation
+### Requirement: Cabled game mode arbitration and Duel initiation
 
 When a PDN is in its idle state, physical jack connections SHALL select between cabled game modes according to the following rules and priority:
 
-1. **Shootout takes priority on a closed ring**: While a device is on a closed ring or holds a shootout proposal condition, it SHALL NOT initiate a 1v1 Quickdraw match and SHALL NOT act as a posse challenger or supporter.
-2. **1v1 Quickdraw match initiation**: A Hunter PDN that is not on a ring, is a posse challenger (not a supporter), and whose **downstream jack** (opponent jack) is **Connected** to a Bounty PDN SHALL initiate a 1v1 Quickdraw match with that Bounty peer by sending a match-initiation command carrying a newly generated match ID. A Bounty PDN never initiates a 1v1 match; it accepts an incoming match-initiation command when idle, records the match, acknowledges it, and both players enter the match countdown. If the Hunter's match initiation is not acknowledged before the initialization timeout expires, the Hunter clears the pending match and may retry while still Connected.
+1. **Shootout takes priority on a closed ring**: While a device is on a closed ring or holds a shootout proposal condition, it SHALL NOT initiate a Duel and SHALL NOT act as a posse champion or supporter.
+2. **Duel initiation**: A Hunter PDN that is not on a ring, is a posse champion (not a supporter), and whose **downstream jack** (opponent jack) is **Connected** to a Bounty PDN SHALL initiate a Duel with that Bounty peer by sending a match-initiation command carrying a newly generated match ID. A Bounty PDN never initiates a Duel; it accepts an incoming match-initiation command when idle, records the match, acknowledges it, and both players enter the match countdown. If the Hunter's match initiation is not acknowledged before the initialization timeout expires, the Hunter clears the pending match and may retry while still Connected.
 3. **Posse supporter mode**: A PDN that is not on a ring and whose **opponent jack** is Connected to a PDN of the **same** standing role (Hunter-to-Hunter on the downstream jack, or Bounty-to-Bounty on the upstream jack) SHALL enter the Supporter Ready state.
 4. **FDN Symbol match**: A PDN that is not on a ring and whose **downstream jack** is Connected to an `FDN` SHALL enter Symbol Match with that `FDN` (detailed in `openspec/specs/symbol-match/spec.md`).
 
-If the required jack for an active 1v1 match (downstream jack for Hunter, upstream jack for Bounty) disconnects during match countdown or before the match resolves in a non-shootout match, the device SHALL abandon the match and return to idle.
+If the required jack for an active Duel (downstream jack for Hunter, upstream jack for Bounty) disconnects during match countdown or before the match resolves in a non-shootout match, the device SHALL abandon the match and return to idle.
 
-#### Scenario: Closed ring suppresses 1v1 match between adjacent Hunter and Bounty
+#### Scenario: Closed ring suppresses Duel between adjacent Hunter and Bounty
 - **WHEN** a Hunter and a Bounty are cabled into a closed ring with the Hunter's downstream jack connected to the Bounty's upstream jack
-- **THEN** the Hunter does not initiate a 1v1 match and both devices enter Shootout proposal instead
+- **THEN** the Hunter does not initiate a Duel and both devices enter Shootout proposal instead
 
-#### Scenario: Hunter initiates 1v1 match only after Bounty jack reaches Connected
+#### Scenario: Hunter initiates Duel only after Bounty jack reaches Connected
 - **WHEN** a standalone Hunter's downstream jack is cabled to a standalone Bounty's upstream jack
 - **THEN** the Hunter waits until the jack reaches **Connected** (context received confirming a Bounty PDN) and then sends match initiation to the Bounty
 
@@ -200,40 +200,40 @@ If the required jack for an active 1v1 match (downstream jack for Hunter, upstre
 - **WHEN** Hunter $H_2$'s downstream jack (opponent jack) connects to Hunter $H_1$'s upstream jack (supporter jack) in an open chain
 - **THEN** $H_2$ sees a same-role PDN on its opponent jack, becomes a supporter (entering Supporter Ready), and does not initiate a match
 
-### Requirement: Posse roles, challenger cascade, and supporter boost
+### Requirement: Posse roles, champion cascade, and supporter boost
 
 Outside of a closed ring, PDNs cabled together with the same standing role (Hunter or Bounty) form a **posse**:
 
 - **Jack orientation by role**:
-  - For a **Hunter**, the **opponent jack** is the **downstream jack** and the **supporter jack** is the **upstream jack** (Hunter supporters chain upstream behind their challenger).
-  - For a **Bounty**, the **opponent jack** is the **upstream jack** and the **supporter jack** is the **downstream jack** (Bounty supporters chain downstream behind their challenger).
-- **Challenger vs supporter role**:
+  - For a **Hunter**, the **opponent jack** is the **downstream jack** and the **supporter jack** is the **upstream jack** (Hunter supporters chain upstream behind their champion).
+  - For a **Bounty**, the **opponent jack** is the **upstream jack** and the **supporter jack** is the **downstream jack** (Bounty supporters chain downstream behind their champion).
+- **Champion vs supporter role**:
   - A PDN is a **supporter** if and only if it is not on a ring and the Connected peer on its **opponent jack** is a PDN with the same standing role as this device.
-  - A PDN is a **challenger** if and only if it is not on a ring and it is not a supporter.
-  - When a device is on a ring, it is neither a challenger nor a supporter.
-- **Challenger identity cascade and posse enrollment**:
-  - A challenger adopts its own MAC as its challenger identity and reliably announces that challenger MAC to the Connected same-role peer on its **supporter jack** (re-sending periodically as a backstop).
-  - A supporter that receives a non-zero challenger announcement from the same-role peer on its **opponent jack** adopts that challenger MAC, forwards that challenger MAC to the Connected peer on its own **supporter jack**, and sends a reliable posse-join message directly to the challenger.
-  - A challenger's posse member list consists of its direct same-role `PDN` neighbor on its **supporter jack** (established by the physical cable alone, provided the neighbor's device type is `PDN`; an `FDN` cabled on the supporter jack SHALL never be counted as a posse supporter or grant a boost) plus any indirect `PDN` supporters that have sent a posse-join naming this challenger (up to 20 supporters; when all 20 indirect supporter slots are occupied, additional posse-join requests from new MAC addresses SHALL be ignored rather than evicting existing supporters).
-  - While a challenger's **supporter jack** has no Connected same-role `PDN` neighbor, the challenger SHALL ignore wireless posse-join and posse-confirmation frames. When a challenger's **supporter jack** loses its same-role `PDN` neighbor, the challenger SHALL immediately clear both its posse member list and all recorded supporter confirmations.
+  - A PDN is a **champion** if and only if it is not on a ring and it is not a supporter.
+  - When a device is on a ring, it is neither a champion nor a supporter.
+- **Champion identity cascade and posse enrollment**:
+  - A champion adopts its own MAC as its champion identity and reliably announces that champion MAC to the Connected same-role peer on its **supporter jack** (re-sending periodically as a backstop).
+  - A supporter that receives a non-zero champion announcement from the same-role peer on its **opponent jack** adopts that champion MAC, forwards that champion MAC to the Connected peer on its own **supporter jack**, and sends a reliable posse-join message directly to the champion.
+  - A champion's posse member list consists of its direct same-role `PDN` neighbor on its **supporter jack** (established by the physical cable alone, provided the neighbor's device type is `PDN`; an `FDN` cabled on the supporter jack SHALL never be counted as a posse supporter or grant a boost) plus any indirect `PDN` supporters that have sent a posse-join naming this champion (up to 20 supporters; when all 20 indirect supporter slots are occupied, additional posse-join requests from new MAC addresses SHALL be ignored rather than evicting existing supporters).
+  - While a champion's **supporter jack** has no Connected same-role `PDN` neighbor, the champion SHALL ignore wireless posse-join and posse-confirmation frames. When a champion's **supporter jack** loses its same-role `PDN` neighbor, the champion SHALL immediately clear both its posse member list and all recorded supporter confirmations.
 - **Posse round lifecycle and draw-time boost**:
-  - **Countdown**: When a challenger starts a match countdown, it broadcasts an unacknowledged countdown posse event naming itself as challenger and clears all supporter confirmations from any previous round. A supporter receiving a countdown event from its own challenger clears any prior confirmation and arms its button for posse confirmation.
-  - **Supporter confirmation and $+15\text{ ms}$ boost**: When an armed supporter presses a button before the draw window opens, it locks in its confirmation and sends a reliable confirmation message to its challenger (re-sending if its challenger identity updates while the confirmation is standing; leaving the supporter role clears the standing confirmation). Each confirmed supporter currently in the challenger's posse member list grants the challenger a **15 ms draw-time boost** (reducing the challenger's effective draw time in the match).
-  - **Draw window open**: When the challenger enters the active draw phase of the match, it broadcasts an unacknowledged draw posse event naming itself; supporters of that challenger disarm their buttons so presses after the draw window opens are ignored.
-  - **Match result**: When the challenger finishes the match, it reliably broadcasts a posse win or loss event (superseding any earlier terminal posse event) to its posse member list. Supporters of that challenger acknowledge the event, display the posse win/loss outcome (distinguishing whether the supporter confirmed or missed the countdown) for 8 seconds, and then reset to the posse-ready state.
+  - **Countdown**: When a champion starts a match countdown, it broadcasts an unacknowledged countdown posse event naming itself as champion and clears all supporter confirmations from any previous round. A supporter receiving a countdown event from its own champion clears any prior confirmation and arms its button for posse confirmation.
+  - **Supporter confirmation and $+15\text{ ms}$ boost**: When an armed supporter presses a button before the draw window opens, it locks in its confirmation and sends a reliable confirmation message to its champion (re-sending if its champion identity updates while the confirmation is standing; leaving the supporter role clears the standing confirmation). Each confirmed supporter currently in the champion's posse member list grants the champion a **15 ms draw-time boost** (reducing the champion's effective draw time in the match).
+  - **Draw window open**: When the champion enters the active draw phase of the match, it broadcasts an unacknowledged draw posse event naming itself; supporters of that champion disarm their buttons so presses after the draw window opens are ignored.
+  - **Match result**: When the champion finishes the match, it reliably broadcasts a posse win or loss event (superseding any earlier terminal posse event) to its posse member list. Supporters of that champion acknowledge the event, display the posse win/loss outcome (distinguishing whether the supporter confirmed or missed the countdown) for 8 seconds, and then reset to the posse-ready state.
 
 #### Scenario: Multi-hop Hunter posse enrollment and boost calculation
-- **WHEN** Hunters $S_2 \to S_1 \to C_H$ are cabled (`S2.downstream -> S1.upstream`, `S1.downstream -> CH.upstream`) and $C_H$'s downstream jack connects to Bounty challenger $C_B$
-- **THEN** $C_H$ is the Hunter challenger, $S_1$ and $S_2$ become supporters following $C_H$, and when both $S_1$ and $S_2$ press during the countdown, $C_H$ receives a $30\text{ ms}$ ($2 \times 15\text{ ms}$) draw-time boost
+- **WHEN** Hunters $S_2 \to S_1 \to C_H$ are cabled (`S2.downstream -> S1.upstream`, `S1.downstream -> CH.upstream`) and $C_H$'s downstream jack connects to Bounty champion $C_B$
+- **THEN** $C_H$ is the Hunter champion, $S_1$ and $S_2$ become supporters following $C_H$, and when both $S_1$ and $S_2$ press during the countdown, $C_H$ receives a $30\text{ ms}$ ($2 \times 15\text{ ms}$) draw-time boost
 
 #### Scenario: Multi-hop Bounty posse enrollment in reverse cable direction
-- **WHEN** Hunter challenger $C_H$'s downstream jack connects to Bounty $C_B$'s upstream jack, and Bounties $C_B \to B_1 \to B_2$ are cabled downstream (`CB.downstream -> B1.upstream`, `B1.downstream -> B2.upstream`)
-- **THEN** $C_B$ is the Bounty challenger and $B_1$ and $B_2$ become supporters following $C_B$
+- **WHEN** Hunter champion $C_H$'s downstream jack connects to Bounty $C_B$'s upstream jack, and Bounties $C_B \to B_1 \to B_2$ are cabled downstream (`CB.downstream -> B1.upstream`, `B1.downstream -> B2.upstream`)
+- **THEN** $C_B$ is the Bounty champion and $B_1$ and $B_2$ become supporters following $C_B$
 
-#### Scenario: Unplugging the challenger's supporter jack clears posse and boost
-- **WHEN** supporter $S_1$ unplugs from challenger $C_H$'s supporter jack after $S_1$ and $S_2$ had confirmed
+#### Scenario: Unplugging the champion's supporter jack clears posse and boost
+- **WHEN** supporter $S_1$ unplugs from champion $C_H$'s supporter jack after $S_1$ and $S_2$ had confirmed
 - **THEN** $C_H$ clears its posse roster and confirmations, and its draw-time boost drops to $0\text{ ms}$
 
 #### Scenario: New countdown voids confirmations from a prior round
-- **WHEN** a supporter confirmed in round 1 and its challenger broadcasts a countdown posse event for round 2
-- **THEN** both the challenger and the supporter clear the round 1 confirmation and the supporter must press again during round 2's countdown to grant a boost
+- **WHEN** a supporter confirmed in round 1 and its champion broadcasts a countdown posse event for round 2
+- **THEN** both the champion and the supporter clear the round 1 confirmation and the supporter must press again during round 2's countdown to grant a boost

@@ -110,9 +110,9 @@ bool PosseManager::isSupporter() const {
 }
 
 bool PosseManager::isChallenger() const {
-    // Default-challenger: head of own-role chain. Demoted to supporter only
+    // Default-champion: head of own-role chain. Demoted to supporter only
     // when a same-role peer sits on our opponent jack. Rings resolved by the
-    // ring check: no challenger inside a ring.
+    // ring check: no champion inside a ring.
     return !isSupporter() && !rdc->isInRing();
 }
 
@@ -193,7 +193,7 @@ void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
         // broadcast frame either way — addressing a supporter three cables away
         // by unicast costs a peer-table slot per device in the chain and the
         // table holds 20. Supporters keep only the events whose challengerMac
-        // matches the challenger they follow.
+        // matches the champion they follow.
         wirelessManager->sendEspNowData(
         wirelessManager->getBroadcastAddress(), PktType::kChainGameEvent,
         reinterpret_cast<const uint8_t*>(&payload), sizeof(payload));
@@ -226,8 +226,8 @@ void PosseManager::onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t s
 }
 
 void PosseManager::sendConfirm() {
-    // Latched before the challenger check, not after: a press that lands before
-    // the role cascade has named a challenger still has to reach whoever the
+    // Latched before the champion check, not after: a press that lands before
+    // the role cascade has named a champion still has to reach whoever the
     // cascade names, and that is what resendConfirm is for.
     confirmSent = true;
 
@@ -255,7 +255,7 @@ void PosseManager::onChainGameEventReceived(uint8_t eventType) {
 
 void PosseManager::onConfirmReceived(const uint8_t* originatorMac) {
     // Recorded unconditionally. Whether this originator is a chain member, and
-    // whether we are the challenger who gets to count it, are both read live in
+    // whether we are the champion who gets to count it, are both read live in
     // getConfirmedSupporterCount — neither is knowable for certain at the moment
     // a press arrives.
     recordMac(receivedConfirms, receivedConfirmCount, receivedConfirmWrite, originatorMac);
@@ -268,7 +268,7 @@ void PosseManager::onChainJoinReceived(const uint8_t* supporterMac,
         LOG_E(TAG, "chain join dropped: no local MAC");
         return;
     }
-    // A join that names another challenger reached us by radio accident; enrolling
+    // A join that names another champion reached us by radio accident; enrolling
     // its sender would hand this device a supporter from someone else's chain.
     if (memcmp(joinChallengerMac, selfMac, 6) != 0) return;
     recordMac(supporterRoster, supporterRosterCount, supporterRosterWrite, supporterMac);
@@ -279,7 +279,7 @@ void PosseManager::announceToChallenger() {
     if (challenger == nullptr) return;
     const uint8_t* selfMac = wirelessManager->getMacAddress();
     if (selfMac == nullptr) return;
-    // A challenger is its own chain's root, not a member of it.
+    // A champion is its own chain's root, not a member of it.
     if (memcmp(challenger, selfMac, 6) == 0) return;
 
     ChainJoinPayload payload{};
@@ -371,10 +371,10 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
     if (opponentPeer == nullptr || memcmp(opponentPeer, fromMac, 6) != 0) return;
     if (rdc->isInRing() || peerIsHunter(opponentJack()) == !player->isHunter()) return;
 
-    // Wire input: the field is always present, so a sender with no challenger sends
-    // it zeroed, and a two-bounty ring does exactly that: both clear their challenger,
+    // Wire input: the field is always present, so a sender with no champion sends
+    // it zeroed, and a two-bounty ring does exactly that: both clear their champion,
     // then each announces to the other's opponent jack with a matching role. Caching
-    // the zero would cascade it onward as this device's challenger.
+    // the zero would cascade it onward as this device's champion.
     if (MacToUInt64(announcedChallengerMac) == 0) {
         challengerMac.reset();
         resender.cancelAll(PktType::kChainConfirm);
@@ -398,7 +398,7 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
         supporterAnnounce.reset();
         broadcastRoleAndChallenger();
     }
-    // Upstream link or challenger changes leave our own jacks untouched; re-enroll and re-confirm
+    // Upstream link or champion changes leave our own jacks untouched; re-enroll and re-confirm
     // on every cascade.
     announceToChallenger();
     resendConfirm();

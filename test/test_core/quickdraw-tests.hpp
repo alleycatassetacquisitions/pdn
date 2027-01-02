@@ -1896,13 +1896,13 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
     ChainGameEventPayload countdown{};
     countdown.eventType = static_cast<uint8_t>(ChainGameEventType::COUNTDOWN);
     countdown.seqId = 0;
-    // The frame is broadcast and the challenger it names is what admits it, so an
+    // The frame is broadcast and the champion it names is what admits it, so an
     // unset challengerMac here would be dropped before the reset under test runs.
     memcpy(countdown.challengerMac, challenger, 6);
     suite->chainGameEventHandler(challenger, reinterpret_cast<const uint8_t*>(&countdown),
                                  sizeof(countdown), suite->chainGameEventCtx);
 
-    // The press is spent, so the challenger change must not resurrect it.
+    // The press is spent, so the champion change must not resurrect it.
     uint8_t secondChallenger[6] = {0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
     posseManager->onRoleAnnounceReceived(challenger, secondChallenger);
     EXPECT_EQ(confirmsSent, 1);
@@ -1912,7 +1912,7 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
 
 // The event's other consumer: the mounted SupporterReady, which the session finds
 // through the device instead of being handed a pointer at mount. A lookup that
-// misses arms no supporter, so the challenger plays without their boost.
+// misses arms no supporter, so the champion plays without their boost.
 inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t challenger[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};

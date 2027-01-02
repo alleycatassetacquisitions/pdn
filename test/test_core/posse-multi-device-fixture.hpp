@@ -10,10 +10,10 @@
 // bytes into the other's RX, and the real exec() drain feeds the RDC parser.
 //
 // Topology convention:
-//   Challenger status requires NO same-role peer on the opponent jack, so in an
-//   H-H-H line the challenger is the device whose OUTPUT is unconnected. This
+//   Champion status requires NO same-role peer on the opponent jack, so in an
+//   H-H-H line the champion is the device whose OUTPUT is unconnected. This
 //   fixture therefore wires device i's OUTPUT into device (i-1)'s INPUT, which
-//   puts the challenger at device 0.
+//   puts the champion at device 0.
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
@@ -158,7 +158,7 @@ public:
             n.player.setIsHunter(true);
     }
 
-    /** Connects each output to the preceding input so device zero is the hunter challenger. */
+    /** Connects each output to the preceding input so device zero is the hunter champion. */
     void connectLinearHunterChain() {
         for (size_t i = 1; i < nodes.size(); ++i) {
             connectOutputToPrev(i);
@@ -516,7 +516,7 @@ protected:
         // GameSession fans this one to two consumers; only the manager half has a
         // counterpart here, since the fixture stands up no states. Dropping it
         // would leave a supporter's spent press standing into the next round.
-        // The challenger gate has to be mirrored too: without it a foreign chain's
+        // The champion gate has to be mirrored too: without it a foreign chain's
         // broadcast clears confirmSent here where hardware discards the frame.
         n.device.wirelessManager->setEspNowPacketHandler(
         PktType::kChainGameEvent,
@@ -605,7 +605,7 @@ protected:
 // Tests exercising the multi-device fixture.
 // ============================================================================
 
-// H-H-H linear chain: device 0 is challenger (OUTPUT tail), devices 1 and 2 are
+// H-H-H linear chain: device 0 is champion (OUTPUT tail), devices 1 and 2 are
 // supporters whose challengerMac caches device 0's MAC after the role-announce
 // cascade propagates.
 inline void posseMultiDeviceChainFormsAndElectsChallenger(PosseMultiDeviceFixture* suite) {
@@ -649,9 +649,9 @@ inline void posseMultiDeviceChainFormsAndElectsChallenger(PosseMultiDeviceFixtur
     EXPECT_EQ(memcmp(d2.posse->getChallengerMac(), d0.mac, 6), 0);
 }
 
-// H-H-H linear chain: the challenger counts the supporter two cables away as
+// H-H-H linear chain: the champion counts the supporter two cables away as
 // readily as the one on its own cable. The far one is placed by the join it
-// sent when the role cascade named its challenger, nothing else can see it.
+// sent when the role cascade named its champion, nothing else can see it.
 inline void posseMultiDeviceConfirmDeliveredToChallenger(PosseMultiDeviceFixture* suite) {
     suite->spawnDevices(3);
     suite->setAllHunters();
@@ -678,14 +678,14 @@ inline void posseMultiDeviceConfirmDeliveredToChallenger(PosseMultiDeviceFixture
     ASSERT_EQ(memcmp(d2.posse->getChallengerMac(), d0.mac, 6), 0);
     ASSERT_EQ(d0.posse->getBoostMs(), 0u);
 
-    // D2 is two cables from the challenger and shares none of them with it.
+    // D2 is two cables from the champion and shares none of them with it.
     d2.posse->sendConfirm();
     suite->deliverAllPackets();
 
     EXPECT_EQ(d0.posse->getConfirmedSupporterCount(), 1u);
     EXPECT_EQ(d0.posse->getBoostMs(), PosseManager::BOOST_PER_SUPPORTER_MS);
 
-    // D1 is on the challenger's own cable, so its confirm counts too.
+    // D1 is on the champion's own cable, so its confirm counts too.
     d1.posse->sendConfirm();
     suite->deliverAllPackets();
 
@@ -706,7 +706,7 @@ inline void posseMultiDeviceBoostScalesWithChainDepth(PosseMultiDeviceFixture* s
     suite->deliverAllPackets();
 
     // Two passes: the cascade advances one cable per pass, so the tail needs the
-    // second to learn the challenger and announce itself back.
+    // second to learn the champion and announce itself back.
     for (int pass = 0; pass < 3; ++pass) {
         for (size_t i = 0; i < suite->nodeCount(); ++i) {
             suite->node(i).posse->onChainStateChanged();
@@ -719,7 +719,7 @@ inline void posseMultiDeviceBoostScalesWithChainDepth(PosseMultiDeviceFixture* s
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
         ASSERT_NE(suite->node(i).posse->getChallengerMac(), nullptr) << "node " << i;
         ASSERT_EQ(memcmp(suite->node(i).posse->getChallengerMac(), challenger.mac, 6), 0)
-        << "node " << i << " follows the wrong challenger";
+        << "node " << i << " follows the wrong champion";
     }
     // Every supporter is on the roster before a single press, which is what lets
     // a COUNTDOWN reach a device that has not confirmed yet.
@@ -734,7 +734,7 @@ inline void posseMultiDeviceBoostScalesWithChainDepth(PosseMultiDeviceFixture* s
     EXPECT_EQ(challenger.posse->getBoostMs(), 3 * PosseManager::BOOST_PER_SUPPORTER_MS);
 }
 
-// The challenger's COUNTDOWN/WIN/LOSS have to land on every supporter, not just
+// The champion's COUNTDOWN/WIN/LOSS have to land on every supporter, not just
 // the one it shares a cable with — a supporter three cables away never sees a
 // round start otherwise, and never leaves its stale screen.
 inline void posseMultiDeviceGameEventReachesDistantSupporter(PosseMultiDeviceFixture* suite) {
@@ -771,15 +771,15 @@ inline void posseMultiDeviceGameEventReachesDistantSupporter(PosseMultiDeviceFix
     challenger.posse->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
     suite->deliverAllPackets();
 
-    EXPECT_EQ(accepted[0], 0) << "challenger should not receive its own broadcast";
+    EXPECT_EQ(accepted[0], 0) << "champion should not receive its own broadcast";
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
         EXPECT_EQ(accepted[i], 1) << "node " << i << " missed the COUNTDOWN";
     }
 
-    // Every supporter, at every depth, filters on the challenger the event names.
+    // Every supporter, at every depth, filters on the champion the event names.
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
         EXPECT_TRUE(suite->node(i).posse->isEventFromOwnChallenger(challenger.mac))
-        << "node " << i << " would reject its own challenger's event";
+        << "node " << i << " would reject its own champion's event";
     }
     uint8_t strangerChallenger[6] = {0x77, 0x77, 0x77, 0x77, 0x77, 0x77};
     EXPECT_FALSE(suite->node(3).posse->isEventFromOwnChallenger(strangerChallenger));

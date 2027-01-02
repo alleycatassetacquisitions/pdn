@@ -43,10 +43,10 @@ These phases describe responsibilities, not required screens or states. Skip, co
 
 Before adding a manager, a flag, or a `getCurrentState()` check, ask which existing state owns the action. The state machine selects the active state and handles transitions. Let that state decide how to respond while it is mounted.
 
-For example, a duel invitation can reach the radio while a player is viewing results. Keep the radio listener running, but let `Idle` register for invitations in `onStateMounted` and unregister in `onStateDismounted`. With no subscriber, do not accept the duel. The protocol can still reject an invalid invitation.
+For example, a Duel invitation can reach the radio while a player is viewing results. Keep the radio listener running, but let `Idle` register for invitations in `onStateMounted` and unregister in `onStateDismounted`. With no subscriber, do not accept the Duel. The protocol can still reject an invalid invitation.
 
 - **States** own gameplay actions and request transitions through the state map. Do not mirror the active state in a manager.
-- **Domain managers** own shared facts and rules, such as whether the player is a posse challenger. Keep peer and packet validation separate from the decision to participate.
+- **Domain managers** own shared facts and rules, such as whether the player is a posse champion. Keep peer and packet validation separate from the decision to participate.
 - **Device and transport** provide hardware access and message delivery. `RemoteDeviceCoordinator` owns jack detection and topology. Use its peer information rather than replacing its serial byte callbacks.
 - **`GameSession`** wires shared managers together and keeps them alive across app transitions. If work must outlive a state, explain which transitions it spans and which component stops it.
 
