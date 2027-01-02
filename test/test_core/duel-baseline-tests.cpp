@@ -7,6 +7,7 @@
 #include "device-mock.hpp"
 #include "utility-tests.hpp"
 #include "device/drivers/native/native-prefs-driver.hpp"
+#include "game/draw.hpp"
 #include "game/quickdraw-apps.hpp"
 #include "game/quickdraw-states.hpp"
 #include "state/state-lifecycle.hpp"
@@ -542,6 +543,49 @@ TEST_F(DuelLifecycleTests, bountyIdleAcceptsInvitationOnlyWhileMounted) {
         EXPECT_TRUE(idle.transitionToMatchCountdown());
         lifecycle.dismount(&device);
         manager.clearCurrentMatch();
+    }
+}
+
+TEST_F(DuelBaselineTests, comparesReportedDrawsInEitherOrder) {
+    for (JsonObjectConst example : cases) {
+        SCOPED_TRACE(example["id"].as<const char*>());
+        const JsonObjectConst slots = example["slots"];
+        const JsonArrayConst views = example["views"];
+        for (size_t index = 0; index < views.size(); ++index) {
+            const JsonObjectConst view = views[index];
+            const bool missing = view["peerReport"] == "missing";
+            const auto input = [&](const char* role, bool peer) -> DrawInput {
+                if (slots.size() == 0 || (missing && peer)) return {DrawStatus::MISSING, 0, 0};
+                const JsonObjectConst slot = slots[role];
+                const DrawStatus status =
+                slot["status"] == "timeout" ? DrawStatus::TIMEOUT : DrawStatus::VALID;
+                return {status, slot["penalizedMs"].as<unsigned long>(),
+                        slot["boostMs"].as<unsigned long>()};
+            };
+            const DrawInput hunter = input("hunter", index == 1);
+            const DrawInput bounty = input("bounty", index == 0);
+            const auto expectBothOrders = [&](DrawComparison forward, DrawComparison reverse) {
+                EXPECT_EQ(compareDraws(hunter, bounty), forward);
+                EXPECT_EQ(compareDraws(bounty, hunter), reverse);
+            };
+            const std::string_view label = view["comparison"].as<std::string_view>();
+            if (label == "missing")
+                expectBothOrders(DrawComparison::INCOMPLETE, DrawComparison::INCOMPLETE);
+            else if (label == "bothTimeout")
+                expectBothOrders(DrawComparison::BOTH_TIMED_OUT, DrawComparison::BOTH_TIMED_OUT);
+            else if (label == "tie")
+                expectBothOrders(DrawComparison::TIE, DrawComparison::TIE);
+            else if (hunter.status == DrawStatus::TIMEOUT)
+                expectBothOrders(DrawComparison::FIRST_TIMED_OUT, DrawComparison::SECOND_TIMED_OUT);
+            else if (bounty.status == DrawStatus::TIMEOUT)
+                expectBothOrders(DrawComparison::SECOND_TIMED_OUT, DrawComparison::FIRST_TIMED_OUT);
+            else if (label == "hunter")
+                expectBothOrders(DrawComparison::FIRST_FASTER, DrawComparison::SECOND_FASTER);
+            else {
+                ASSERT_EQ(label, "bounty");
+                expectBothOrders(DrawComparison::SECOND_FASTER, DrawComparison::FIRST_FASTER);
+            }
+        }
     }
 }
 

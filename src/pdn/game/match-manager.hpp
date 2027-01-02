@@ -15,6 +15,7 @@
 #include <string>
 #include "device/drivers/button.hpp"
 #include "device/remote-device-coordinator.hpp"
+#include "game/draw.hpp"
 #include "game/match.hpp"
 #include "game/player.hpp"
 #include "wireless/mac-functions.hpp"
@@ -42,10 +43,9 @@ struct ActiveMatchState {
     // The draw slot for THIS match, which a shootout assigns from MAC
     // ordering rather than from the player's standing role.
     bool localIsHunter = false;
-    bool hasReceivedDrawResult = false;
+    DrawStatus opponentDrawStatus = DrawStatus::MISSING;
     bool hasPressedButton = false;
     bool gracePeriodExpiredNoResult = false;
-    bool opponentNeverPressed = false;
     // Bounty: seqId of the MATCH_ID_ACK whose delivery report is awaited (0 = none).
     uint8_t pendingAckSeqId = 0;
     // Earned at the local button press; taken off the raw time and shown.
@@ -54,14 +54,9 @@ struct ActiveMatchState {
     // The opponent frame's boost, held to PosseManager::getMaxBoostMs().
     unsigned long opponentBoostMs = 0;
     unsigned long matchLocalStartTime = 0;
-    unsigned long BUTTON_MASHER_PENALTY_MS = 75;
     int buttonMasherCount = 0;
     std::optional<Match> match;
     std::array<uint8_t, 6> opponentMac = {};
-
-    unsigned long calculateButtonMasherPenalty() {
-        return BUTTON_MASHER_PENALTY_MS * buttonMasherCount;
-    };
 };
 
 class MatchManager {
@@ -179,12 +174,17 @@ public:
 
     void sendNeverPressed(unsigned long pityTime);
 
-    // For testing purposes only DO NOT USE IN PRODUCTION
-    void setReceivedDrawResult();
+    /** Mark the local press before evaluating result readiness. */
     void setReceivedButtonPush();
+    /** Mark local expiry without a draw. */
     void setNeverPressed();
-    /** Test-only helper that marks the opponent as never having pressed. */
-    void setOpponentNeverPressed() { activeMatchState.opponentNeverPressed = true; }
+
+    /** A later draw report cannot undo a confirmed timeout. */
+    void setReceivedDrawResult() {
+        if (!getHasReceivedDrawResult()) activeMatchState.opponentDrawStatus = DrawStatus::VALID;
+    }
+    /** Mark the opponent's explicit timeout as a received result. */
+    void setOpponentNeverPressed() { activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT; }
 
 private:
     /** True when the active match carries a shootout-derived match id. */
@@ -209,11 +209,8 @@ private:
     /** @return the seqId the frame went out under. */
     uint8_t sendCommand(const uint8_t* mac, int command, const char* matchId, long drawTime,
                         unsigned long boostMs, bool isHunter);
-    // The slot's raw draw time minus its player's boost. Needs an active match.
-    long getEffectiveDrawTime(bool hunterSlot) const;
-    // The recorded winner: a side that never pressed or (for the opponent)
-    // never reported loses, else the lower effective time; a tie to the Bounty.
-    bool isHunterWinner() const;
+    DrawInput getLocalDraw() const;
+    DrawInput getOpponentDraw() const;
     /**
      * Appends a match to storage
      * @param match Match to save

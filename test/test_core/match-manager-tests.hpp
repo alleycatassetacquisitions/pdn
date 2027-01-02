@@ -329,8 +329,6 @@ inline void matchManagerShootoutDrawSlotDecidesTheWinner(MatchManager* mm, Playe
 // match's established opponent (right MAC + right matchId). A neighbor
 // device forging results for someone else's match must be ignored.
 
-// NEVER_PRESSED forged by a non-opponent MAC must not set opponentNeverPressed
-// (which would otherwise force didWin() to true).
 inline void matchManagerRejectsNeverPressedFromStranger(MatchManager* mm, Player* player) {
     player->setIsHunter(true);
     uint8_t opponentMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
@@ -472,23 +470,31 @@ inline void matchManagerGracePeriodPath(MatchManager* mm, Player* player) {
     EXPECT_TRUE(mm->matchResultsAreIn());
 }
 
-// Regression guard for the both-timed-out deadlock: if our grace expired and
-// the opponent's NEVER_PRESSED packet dropped, we previously stayed stuck
-// because no clause in matchResultsAreIn fired. The deadlock-escape clause
-// `|| gracePeriodExpiredNoResult` must let us finalize from our own state.
+TEST_F(MatchManagerTestSuite, confirmedTimeoutIsNotAMissingOrZeroTime) {
+    setupMatchAsBounty();
+    matchManager->setReceivedButtonPush();
+    matchManager->setBountyDrawTime(120);
+    EXPECT_EQ(matchManager->shootoutTimes()[1], INT32_MIN);
+    EXPECT_FALSE(matchManager->didWin());
+
+    const MatchCommand timeout(INPUT_MAC, MatchCmd::NEVER_PRESSED, "test-match-id", "hunt", 900,
+                               true);
+    matchManager->listenForMatchEvents(timeout);
+    EXPECT_EQ(matchManager->shootoutTimes()[1], INT32_MAX);
+    EXPECT_TRUE(matchManager->didWin());
+
+    const MatchCommand lateDraw(INPUT_MAC, MatchCmd::DRAW_RESULT, "test-match-id", "hunt", 0, true);
+    matchManager->listenForMatchEvents(lateDraw);
+    EXPECT_EQ(matchManager->shootoutTimes()[1], INT32_MAX);
+    EXPECT_TRUE(matchManager->didWin());
+}
+
 inline void matchManagerGraceExpiredAloneFinalizes(MatchManager* mm, Player* player) {
     player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
     mm->initializeMatch(dummyMac);
 
-    // Simulate: grace expired on our side (setNeverPressed sets the flag),
-    // but the opponent's NEVER_PRESSED never arrived (so neither
-    // hasReceivedDrawResult nor opponentNeverPressed is set), and we never
-    // pressed (hasPressedButton stays false).
     mm->setNeverPressed();
-
-    // Pre-fix: all three clauses in matchResultsAreIn returned false → stuck.
-    // Post-fix: the 4th escape clause (gracePeriodExpiredNoResult alone) fires.
     EXPECT_TRUE(mm->matchResultsAreIn());
 }
 
