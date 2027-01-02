@@ -141,7 +141,7 @@ private:
 
 class SupporterReady : public ConnectState<PDN> {
 public:
-    /** Creates the state where a supporter follows the challenger's draw. */
+    /** Creates the state where a supporter follows the champion's draw. */
     explicit SupporterReady(const GameContext& ctx);
     ~SupporterReady();
 

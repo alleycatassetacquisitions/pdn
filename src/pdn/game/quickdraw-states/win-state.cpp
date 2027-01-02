@@ -18,7 +18,7 @@ Win::~Win() {
 }
 
 void Win::onStateMounted(PDN* pdn) {
-    // Propagate the outcome to the supporter chain (no-op for non-challenger).
+    // Propagate the outcome to the supporter chain (no-op for non-champion).
     posseManager->sendGameEventToSupporters(ChainGameEventType::WIN);
 
     pdn->getHaptics()->setIntensity(VIBRATION_OFF);

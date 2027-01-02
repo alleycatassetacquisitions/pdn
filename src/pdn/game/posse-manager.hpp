@@ -26,13 +26,13 @@ enum class ChainGameEventType : uint8_t {
 // WIN and LOSS use a nonzero seqId and are retransmitted until ACKed or
 // the frame's span runs out.
 //
-// challengerMac names the challenger the event came from. Game events go out as one
+// championMac names the champion the event came from. Game events go out as one
 // broadcast frame, so the sender's MAC says nothing about which chain the event
 // belongs to; this field is what each supporter filters on.
 struct ChainGameEventPayload {
     uint8_t eventType;
     uint8_t seqId;
-    uint8_t challengerMac[6];
+    uint8_t championMac[6];
 } __attribute__((packed));
 
 class PosseManager {
@@ -42,26 +42,26 @@ public:
     /** Drops the coordinator subscriptions the constructor took, which hold `this`. */
     virtual ~PosseManager();
 
-    /** True when this device is the Challenger at the head of its Posse chain. */
-    bool isChallenger() const;
+    /** True when this device is the Champion at the head of its Posse chain. */
+    bool isChampion() const;
     /** True when the opponent jack leads to a same-role peer outside a ring. */
     bool isSupporter() const;
     /** True when this hunter has a connected bounty on its opponent jack outside a ring. */
     bool canInitiateMatch() const;
     /**
-     * This challenger's supporter chain at any depth: the direct supporter-jack
+     * This champion's supporter chain at any depth: the direct supporter-jack
      * peer, which a cable proves, plus every device that named this one as its
-     * challenger in a kChainJoin. Empty inside a ring, which has no challenger.
+     * champion in a kChainJoin. Empty inside a ring, which has no champion.
      */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
-    /** Broadcasts a challenger event to the chain; only win and loss events are retried. */
+    /** Broadcasts a champion event to the chain; only win and loss events are retried. */
     void sendGameEventToSupporters(ChainGameEventType eventType);
-    /** Records the local supporter press and sends it if the challenger is known. */
+    /** Records the local supporter press and sends it if the champion is known. */
     void sendConfirm();
 
     /**
-     * Re-sends the confirm this device is standing on to whichever challenger it
+     * Re-sends the confirm this device is standing on to whichever champion it
      * now holds. No-op until a press has produced one, so a topology event can
      * never register a supporter who never pressed.
      */
@@ -69,50 +69,50 @@ public:
 
     /**
      * Supporter-side view of an inbound chain game event. A COUNTDOWN voids the
-     * standing confirm: the challenger wipes its roll call at that same moment, so
+     * standing confirm: the champion wipes its roll call at that same moment, so
      * re-sending the old press would register a supporter for a round it has not
      * yet answered.
      */
     void onChainGameEventReceived(uint8_t eventType);
 
-    /** Acknowledges a numbered win or loss event to its challenger. */
+    /** Acknowledges a numbered win or loss event to its champion. */
     void sendGameEventAck(const uint8_t* toMac, uint8_t seqId);
 
     /** Stops retries for the supporter that acknowledged this game event. */
     void onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
     /**
-     * True when a broadcast game event names the challenger this device follows.
+     * True when a broadcast game event names the champion this device follows.
      * The frame reaches every device in radio range, so this is the only thing
-     * separating our challenger's round from a neighbouring chain's.
+     * separating our champion's round from a neighbouring chain's.
      */
-    bool isEventFromOwnChallenger(const uint8_t* eventChallengerMac) const;
+    bool isEventFromOwnChampion(const uint8_t* eventChampionMac) const;
 
     /**
-     * Challenger-side: records `supporterMac` as part of this device's chain, so
+     * Champion-side: records `supporterMac` as part of this device's chain, so
      * a press from a device it shares no cable with can be counted. Ignores a
-     * join naming any challenger but this device.
+     * join naming any champion but this device.
      */
-    void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChallengerMac);
+    void onChainJoinReceived(const uint8_t* supporterMac, const uint8_t* joinChampionMac);
     /** Records a supporter press from originatorMac; chain membership is filtered when read. */
     void onConfirmReceived(const uint8_t* originatorMac);
-    /** Updates challenger identity and supporter membership after a topology change. */
+    /** Updates champion identity and supporter membership after a topology change. */
     void onChainStateChanged();
 
     /** Returns the draw-time bonus in milliseconds earned by confirmed supporters. */
     unsigned long getBoostMs() const;
-    /** Counts distinct presses from supporters in this challenger's current chain. */
+    /** Counts distinct presses from supporters in this champion's current chain. */
     size_t getConfirmedSupporterCount() const;
-    /** Clears the challenger's roll call without changing chain membership. */
+    /** Clears the champion's roll call without changing chain membership. */
     void clearSupporterConfirms();
 
-    /** Returns the MAC of the Challenger this device follows, or nullptr if none. */
-    const uint8_t* getChallengerMac() const;
-    /** Updates the cached challenger from an opponent-jack role announce. */
-    void onRoleAnnounceReceived(const uint8_t* fromMac, const uint8_t* challengerMac);
+    /** Returns the MAC of the Champion this device follows, or nullptr if none. */
+    const uint8_t* getChampionMac() const;
+    /** Updates the cached champion from an opponent-jack role announce. */
+    void onRoleAnnounceReceived(const uint8_t* fromMac, const uint8_t* championMac);
 
-    /** Sends the cached Challenger MAC to the connected supporter-jack peer. */
-    void broadcastRoleAndChallenger();
+    /** Sends the cached Champion MAC to the connected supporter-jack peer. */
+    void broadcastRoleAndChampion();
 
     /** Processes ring changes, pending retries and periodic role announcements. */
     void sync();
@@ -151,9 +151,9 @@ private:
     SerialIdentifier opponentJack() const;
     SerialIdentifier supporterJack() const;
 
-    // Tells the challenger this device follows that it exists. The challenger cannot
+    // Tells the champion this device follows that it exists. The champion cannot
     // discover a supporter it shares no cable with any other way.
-    void announceToChallenger();
+    void announceToChampion();
 
     std::optional<bool> peerIsHunter(SerialIdentifier jack) const;
 
@@ -191,26 +191,26 @@ private:
     std::atomic<size_t> receivedConfirmCount{0};
     size_t receivedConfirmWrite = 0;
 
-    // Supporters that named this device as their challenger. Everything past the
+    // Supporters that named this device as their champion. Everything past the
     // direct supporter-jack peer lives here and nowhere else: the role cascade
-    // only travels downstream, so a challenger has no way to see the far end of
+    // only travels downstream, so a champion has no way to see the far end of
     // its own chain until that end says so.
     MacSlots supporterRoster{};
     std::atomic<size_t> supporterRosterCount{0};
     size_t supporterRosterWrite = 0;
 
-    std::optional<std::array<uint8_t, 6>> challengerMac;
+    std::optional<std::array<uint8_t, 6>> championMac;
 
-    // Tracks whether the current (peer, challenger) pair was MAC-acked (SEND_SUCCESS).
+    // Tracks whether the current (peer, champion) pair was MAC-acked (SEND_SUCCESS).
     struct RoleAnnounceState {
         std::array<uint8_t, 6> peer{};
-        std::array<uint8_t, 6> challenger{};
+        std::array<uint8_t, 6> champion{};
         uint8_t seqId = 0;
         bool delivered = false;
 
         /** True when this records a delivered announce of exactly `content`. */
         bool told(const RoleAnnounceState& content) const {
-            return delivered && peer == content.peer && challenger == content.challenger;
+            return delivered && peer == content.peer && champion == content.champion;
         }
     };
     std::optional<RoleAnnounceState> supporterAnnounce;

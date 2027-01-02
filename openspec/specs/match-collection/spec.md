@@ -2,30 +2,30 @@
 
 ## Purpose
 
-PDNs do not connect to Wi-Fi and cannot upload completed 1v1 Quickdraw matches directly to the central server. Instead, each PDN persists its completed standalone matches in a bounded non-volatile ring buffer with a persistent collection watermark, transfers uncollected match records over the peer-to-peer radio when Connected to an FDN on a serial jack, and relies on the FDN to batch-upload collected matches to the server via the protobuf match endpoint (`POST /quickdraw-matches`). The `match-collection` capability defines the match record schema, bounded PDN ring buffer and watermark, PDN-to-FDN match transfer, bounded FDN spool, FDN protobuf batch upload, and per-entry rejection handling.
+PDNs do not connect to Wi-Fi and cannot upload completed Duels directly to the central server. Instead, each PDN persists its completed Duels in a bounded non-volatile ring buffer with a persistent collection watermark, transfers uncollected match records over the peer-to-peer radio when Connected to an FDN on a serial jack, and relies on the FDN to batch-upload collected matches to the server via the protobuf match endpoint (`POST /quickdraw-matches`). The `match-collection` capability defines the match record schema, bounded PDN ring buffer and watermark, PDN-to-FDN match transfer, bounded FDN spool, FDN protobuf batch upload, and per-entry rejection handling.
 
 This specification states the required outcomes, invariants, and environmental constraints of match storage, collection, and server upload.
 
 Terms used throughout:
 
-- **Match record**: the durable record of a completed standalone 1v1 match, containing the 16-byte match UUID, both players' 16-byte UUIDs, both players' 16-byte team UUIDs (or nil UUID when unassigned), both players' 6-byte MAC addresses, the 16-byte winner player UUID (determined from the players' posse-boosted effective draw times), both players' raw reaction times in milliseconds, and the UTC occurrence timestamp in epoch milliseconds.
-- **Match sequence number**: a monotonically increasing 1-based unsigned integer assigned to each standalone match persisted on a PDN.
+- **Match record**: the durable record of a completed Duel, containing the 16-byte match UUID, both players' 16-byte UUIDs, both players' 16-byte team UUIDs (or nil UUID when unassigned), both players' 6-byte MAC addresses, the 16-byte winner player UUID (determined from the players' posse-boosted effective draw times), both players' raw reaction times in milliseconds, and the UTC occurrence timestamp in epoch milliseconds.
+- **Match sequence number**: a monotonically increasing 1-based unsigned integer assigned to each Duel persisted on a PDN.
 - **Collected high-water mark**: the highest match sequence number confirmed ingested by an FDN from a PDN.
 
 ## Requirements
 
 ### Requirement: Bounded persistent match ring buffer and collection watermark on PDN
 
-Every completed standalone 1v1 match on a PDN SHALL be persisted in a bounded non-volatile ring buffer in binary form alongside a monotonic sequence counter and collection watermark:
+Every completed Duel on a PDN SHALL be persisted in a bounded non-volatile ring buffer in binary form alongside a monotonic sequence counter and collection watermark:
 
-- Each persisted standalone match SHALL increment the PDN's persisted `match_sequence_number` by `1` (starting at `1`) and write the binary match record into a `32`-slot circular buffer indexed by `(match_sequence_number - 1) mod 32`.
+- Each persisted Duel SHALL increment the PDN's persisted `match_sequence_number` by `1` (starting at `1`) and write the binary match record into a `32`-slot circular buffer indexed by `(match_sequence_number - 1) mod 32`.
 - Binary match records containing raw 16-byte UUIDs (which may include `0x00` bytes) SHALL round-trip through non-volatile storage without null-byte truncation.
 - If more than `32` matches occur before an FDN collects them, newer matches SHALL overwrite the oldest slots in the `32`-slot ring buffer without failing or blocking gameplay.
 - The PDN SHALL persist a separate `collected_high_water_mark` (`0` initially). If `collected_high_water_mark > match_sequence_number` (such as after storage corruption), the PDN SHALL clamp `collected_high_water_mark` to `match_sequence_number`. A retained match with sequence number `N` is pending FDN collection whenever `N > collected_high_water_mark` and `N > match_sequence_number - 32`.
 - Advancing `collected_high_water_mark` to `M` marks all matches `<= M` as collected while leaving any newer matches `> M` pending.
 
 #### Scenario: 33rd match overwrites oldest slot without losing newer uncollected matches
-- **WHEN** a PDN has 32 uncollected matches (`1..32`) and records a 33rd standalone match before encountering an FDN
+- **WHEN** a PDN has 32 uncollected matches (`1..32`) and records a 33rd Duel before encountering an FDN
 - **THEN** match `33` overwrites slot `0`, `match_sequence_number` becomes `33`, and matches `2..33` remain available in ascending order for FDN collection
 
 #### Scenario: Binary UUIDs containing zero bytes round-trip intact through storage

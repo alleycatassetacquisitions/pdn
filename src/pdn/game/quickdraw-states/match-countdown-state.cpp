@@ -18,7 +18,7 @@ MatchCountdown::~MatchCountdown() {
 }
 
 void MatchCountdown::onStateMounted(PDN* pdn) {
-    // If this device is a challenger, tell its supporter chain that the
+    // If this device is a champion, tell its supporter chain that the
     // match is starting so they can arm their confirmation window.
     posseManager->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
 

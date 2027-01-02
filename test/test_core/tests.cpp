@@ -1806,8 +1806,8 @@ TEST(RDCHelloStandalone, fdnNeverAdoptsItsPdnsChainHead) { rdcFdnNeverAdoptsItsP
 // POSSE MANAGER TESTS
 // ============================================
 
-TEST_F(PosseManagerTests, roleDerivationWithChallengerTopology) {
-    posseRoleDerivationWithChallengerTopology(this);
+TEST_F(PosseManagerTests, roleDerivationWithChampionTopology) {
+    posseRoleDerivationWithChampionTopology(this);
 }
 
 TEST_F(PosseManagerTests, canInitiateMatchRequiresConnectedOpponentJack) {
@@ -1828,20 +1828,20 @@ TEST_F(PosseManagerTests, confirmFromUnknownOriginatorRejected) {
     posseConfirmFromUnknownOriginatorRejected(this);
 }
 
-TEST_F(PosseManagerTests, isChallengerFalseWithSameRoleOpponent) {
-    posseIsChallengerFalseWithSameRoleOpponent(this);
+TEST_F(PosseManagerTests, isChampionFalseWithSameRoleOpponent) {
+    posseIsChampionFalseWithSameRoleOpponent(this);
 }
 
-TEST_F(PosseManagerTests, isChallengerFalseInRing) { posseIsChallengerFalseInRing(this); }
+TEST_F(PosseManagerTests, isChampionFalseInRing) { posseIsChampionFalseInRing(this); }
 
-TEST_F(PosseManagerTests, sendConfirmTargetsChallengerMac) {
-    posseSendConfirmTargetsChallengerMac(this);
+TEST_F(PosseManagerTests, sendConfirmTargetsChampionMac) {
+    posseSendConfirmTargetsChampionMac(this);
 }
 
 TEST_F(PosseManagerTests, sendConfirmIncrementsSeqId) { posseSendConfirmIncrementsSeqId(this); }
 
-TEST_F(PosseManagerTests, sendConfirmNoopWhenChallengerMacInvalid) {
-    posseSendConfirmNoopWhenChallengerMacInvalid(this);
+TEST_F(PosseManagerTests, sendConfirmNoopWhenChampionMacInvalid) {
+    posseSendConfirmNoopWhenChampionMacInvalid(this);
 }
 
 TEST_F(PosseManagerTests, confirmBufferedUntilOriginatorJoinsChain) {
@@ -1852,12 +1852,12 @@ TEST_F(PosseManagerTests, strangerConfirmsCannotSilenceRealSupporter) {
     posseStrangerConfirmsCannotSilenceRealSupporter(this);
 }
 
-TEST_F(PosseManagerTests, chainJoinForAnotherChallengerIsIgnored) {
-    posseChainJoinForAnotherChallengerIsIgnored(this);
+TEST_F(PosseManagerTests, chainJoinForAnotherChampionIsIgnored) {
+    posseChainJoinForAnotherChampionIsIgnored(this);
 }
 
-TEST_F(PosseManagerTests, confirmResentWhenChallengerChanges) {
-    posseConfirmResentWhenChallengerChanges(this);
+TEST_F(PosseManagerTests, confirmResentWhenChampionChanges) {
+    posseConfirmResentWhenChampionChanges(this);
 }
 
 TEST_F(PosseManagerTests, countdownVoidsStandingConfirm) {
@@ -1872,27 +1872,25 @@ TEST_F(PosseManagerTests, supporterRoleLossVoidsStandingConfirm) {
     posseSupporterRoleLossVoidsStandingConfirm(this);
 }
 
-TEST_F(PosseManagerTests, challengerChangeWithoutPressSendsNoConfirm) {
-    posseChallengerChangeWithoutPressSendsNoConfirm(this);
+TEST_F(PosseManagerTests, championChangeWithoutPressSendsNoConfirm) {
+    posseChampionChangeWithoutPressSendsNoConfirm(this);
 }
 
-TEST_F(PosseManagerTests, ringClosureClearsTheChallenger) {
-    posseRingClosureClearsTheChallenger(this);
-}
-TEST_F(PosseManagerTests, roleAnnounceWithNoChallengerIsRefused) {
-    posseRoleAnnounceWithNoChallengerIsRefused(this);
+TEST_F(PosseManagerTests, ringClosureClearsTheChampion) { posseRingClosureClearsTheChampion(this); }
+TEST_F(PosseManagerTests, roleAnnounceWithNoChampionIsRefused) {
+    posseRoleAnnounceWithNoChampionIsRefused(this);
 }
 
-TEST_F(PosseManagerTests, roleAnnounceUpdatesChallengerMac) {
-    posseRoleAnnounceUpdatesChallengerMac(this);
+TEST_F(PosseManagerTests, roleAnnounceUpdatesChampionMac) {
+    posseRoleAnnounceUpdatesChampionMac(this);
 }
 
-TEST_F(PosseManagerTests, roleAnnounceNoCascadeIfChallengerUnchanged) {
-    posseRoleAnnounceNoCascadeIfChallengerUnchanged(this);
+TEST_F(PosseManagerTests, roleAnnounceNoCascadeIfChampionUnchanged) {
+    posseRoleAnnounceNoCascadeIfChampionUnchanged(this);
 }
 
-TEST_F(PosseManagerTests, broadcastRoleAndChallengerSends) {
-    posseBroadcastRoleAndChallengerSends(this);
+TEST_F(PosseManagerTests, broadcastRoleAndChampionSends) {
+    posseBroadcastRoleAndChampionSends(this);
 }
 
 TEST_F(PosseManagerTests, newTerminalEventSupersedesThePrevious) {
@@ -1903,8 +1901,8 @@ TEST_F(PosseManagerTests, reannouncesAfterSameMacReconnect) {
     posseReannouncesAfterSameMacReconnect(this);
 }
 
-TEST_F(PosseManagerTests, challengerChangeReachesAToldSupporter) {
-    posseChallengerChangeReachesAToldSupporter(this);
+TEST_F(PosseManagerTests, championChangeReachesAToldSupporter) {
+    posseChampionChangeReachesAToldSupporter(this);
 }
 
 TEST_F(PosseManagerTests, undeliveredSupporterAnnounceIsRetriedByBackstop) {
@@ -1925,12 +1923,12 @@ TEST_F(PosseManagerTests, retransmitAbandonsWhenSpanRunsOut) {
     posseRetransmitAbandonsWhenSpanRunsOut(this);
 }
 
-TEST_F(PosseManagerTests, onChainStateBecomesChallengerSetsSelfMac) {
-    posseOnChainStateBecomesChallengerSetsSelfMac(this);
+TEST_F(PosseManagerTests, onChainStateBecomesChampionSetsSelfMac) {
+    posseOnChainStateBecomesChampionSetsSelfMac(this);
 }
 
-TEST_F(PosseManagerTests, supporterKeepsUpstreamChallengerMacAfterTransition) {
-    posseSupporterKeepsUpstreamChallengerMacAfterTransition(this);
+TEST_F(PosseManagerTests, supporterKeepsUpstreamChampionMacAfterTransition) {
+    posseSupporterKeepsUpstreamChampionMacAfterTransition(this);
 }
 
 TEST_F(PosseManagerTests, onChainStateNewSupporterTriggersBroadcast) {
@@ -1941,16 +1939,16 @@ TEST_F(PosseManagerTests, posseThreeDeviceConfirm) { posseThreeDeviceConfirm(thi
 
 TEST_F(PosseManagerTests, posseReconfigRecovers) { posseReconfigRecovers(this); }
 
-TEST_F(PosseManagerTests, roleAnnounceFromSupporterJackIgnoresChallengerMac) {
-    posseRoleAnnounceFromSupporterJackIgnoresChallengerMac(this);
+TEST_F(PosseManagerTests, roleAnnounceFromSupporterJackIgnoresChampionMac) {
+    posseRoleAnnounceFromSupporterJackIgnoresChampionMac(this);
 }
 
-TEST_F(PosseManagerTests, challengerToSupporterClearsStaleSelfMac) {
-    posseChallengerToSupporterClearsStaleSelfMac(this);
+TEST_F(PosseManagerTests, championToSupporterClearsStaleSelfMac) {
+    posseChampionToSupporterClearsStaleSelfMac(this);
 }
 
-TEST_F(PosseManagerTests, roleAnnounceFromOppositeRoleOpponentIgnoresChallengerMac) {
-    posseRoleAnnounceFromOppositeRoleOpponentIgnoresChallengerMac(this);
+TEST_F(PosseManagerTests, roleAnnounceFromOppositeRoleOpponentIgnoresChampionMac) {
+    posseRoleAnnounceFromOppositeRoleOpponentIgnoresChampionMac(this);
 }
 
 TEST_F(PosseManagerTests, gameEventCountdownIsFireAndForget) {
@@ -1971,12 +1969,12 @@ TEST_F(PosseManagerTests, gameEventAbandonsWhenSpanRunsOut) {
 // POSSE MULTI-DEVICE FIXTURE TESTS
 // ============================================
 
-TEST_F(PosseMultiDeviceFixture, chainFormsAndElectsChallenger) {
-    posseMultiDeviceChainFormsAndElectsChallenger(this);
+TEST_F(PosseMultiDeviceFixture, chainFormsAndElectsChampion) {
+    posseMultiDeviceChainFormsAndElectsChampion(this);
 }
 
-TEST_F(PosseMultiDeviceFixture, confirmDeliveredToChallenger) {
-    posseMultiDeviceConfirmDeliveredToChallenger(this);
+TEST_F(PosseMultiDeviceFixture, confirmDeliveredToChampion) {
+    posseMultiDeviceConfirmDeliveredToChampion(this);
 }
 
 TEST_F(PosseMultiDeviceFixture, boostScalesWithChainDepth) {

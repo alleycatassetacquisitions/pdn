@@ -2,18 +2,18 @@
 
 ## Purpose
 
-When two PDNs are paired for a 1v1 contest — either by cabling a Hunter challenger and a Bounty challenger directly across their opponent jacks, or by being paired in a Shootout round — they run a synchronized reaction-time match: establishing a shared match identity, counting down, measuring each player's draw time (with any early-press penalties and posse supporter boosts applied), exchanging results over the wireless channel, and determining the winner and loser.
+When two PDNs are paired for a 1v1 contest — either by cabling a Hunter champion and a Bounty champion directly across their opponent jacks, or by being paired in a Shootout round — they run a synchronized reaction-time match: establishing a shared match identity, counting down, measuring each player's draw time (with any early-press penalties and posse supporter boosts applied), exchanging results over the wireless channel, and determining the winner and loser.
 
 This specification states the required outcomes, invariants, and environmental constraints of a Quickdraw match, independent of internal classes or data structures.
 
 Terms used throughout:
 
 - **Match**: a single 1v1 reaction-time contest between two paired players.
-- **Standalone match**: a match initiated over a physical cable between a Hunter challenger and a Bounty challenger outside of a closed ring.
-- **Showdown**: a same-role 1v1 match (Hunter vs Hunter or Bounty vs Bounty), which standalone match initiation rejects with a role-mismatch reply.
+- **Duel**: a match initiated over a physical cable between a Hunter champion and a Bounty champion outside of a closed ring.
+- **Showdown**: a Hunter vs Hunter activity, distinct from a Duel. The Duel handshake rejects any same-role pairing, including two Bounties.
 - **Shootout match**: a match primed by a Shootout tournament coordinator between two paired players on a closed ring.
 - **Standing role**: a player's persistent Hunter or Bounty role from registration.
-- **Match draw slot**: the Hunter slot or Bounty slot assigned to a player for the duration of a single match. In a standalone match, each player's match draw slot equals their standing role; in a shootout match, the paired player with the lower MAC address takes the Hunter draw slot and the higher MAC takes the Bounty draw slot without altering either player's standing role.
+- **Match draw slot**: the Hunter slot or Bounty slot assigned to a player for the duration of a single match. In a Duel, each player's match draw slot equals their standing role; in a shootout match, the paired player with the lower MAC address takes the Hunter draw slot and the higher MAC takes the Bounty draw slot without altering either player's standing role.
 - **Raw reaction time**: the elapsed monotonic milliseconds from the start of the local draw window to the player's button down-edge press (`PRESS`), plus any early-press countdown penalties.
 - **Effective draw time**: the player's raw reaction time minus any posse boost earned from confirmed supporters. It is signed: a boost larger than the raw reaction time gives a negative effective draw time, which orders below $0\text{ ms}$.
 
@@ -39,23 +39,23 @@ The match protocol SHALL remain correct under the following conditions, and no r
 
 ### Requirement: Match initiation and identity
 
-At most one match SHALL be active on a device at any time. Every match SHALL have a match ID shared by both paired players (a 16-byte UUID for standalone matches, or the deterministic tournament match identity for shootout matches) and a local match draw slot (Hunter slot or Bounty slot) fixed when the match is primed:
+At most one match SHALL be active on a device at any time. Every match SHALL have a match ID shared by both paired players (a 16-byte UUID for Duels, or the deterministic tournament match identity for shootout matches) and a local match draw slot (Hunter slot or Bounty slot) fixed when the match is primed:
 
-- **Standalone match initiation**:
-  - Only a provisioned Hunter challenger (with a non-nil player UUID) that is idle, not on a ring, and has a Connected Bounty PDN on its downstream (opponent) jack SHALL initiate a standalone match, minting a fresh 16-byte UUID match ID and sending a match-initiation frame (carrying the match UUID, the Hunter's 16-byte player UUID, 16-byte team UUID, 6-byte MAC address, and the Hunter role) to that Bounty peer.
+- **Duel initiation**:
+  - Only a provisioned Hunter champion (with a non-nil player UUID) that is idle, not on a ring, and has a Connected Bounty PDN on its downstream (opponent) jack SHALL initiate a Duel, minting a fresh 16-byte UUID match ID and sending a match-initiation frame (carrying the match UUID, the Hunter's 16-byte player UUID, 16-byte team UUID, 6-byte MAC address, and the Hunter role) to that Bounty peer.
   - A device receiving a match-initiation frame SHALL ignore it unless no match is already active, the receiver is provisioned with a non-nil player UUID distinct from the sender's player UUID, the sender's player UUID is non-nil, and the sender is a currently Connected PDN on the receiver's opponent jack.
-  - If the receiver is not in a shootout and has the same standing role as the sender (an attempted same-role showdown), the receiver SHALL reject the initiation by replying with a role-mismatch frame carrying that match UUID; the initiator receiving a role-mismatch reply for its active match SHALL clear the pending match.
-  - Otherwise, if the receiver is an idle Bounty challenger (not on a ring and not a posse supporter), the receiver SHALL prime its active match with the received match UUID, record the opponent's player UUID, team UUID, and MAC address in the opponent's draw slot, and send a reliable match-acknowledgement frame carrying the match UUID and its own 16-byte player UUID, 16-byte team UUID, and 6-byte MAC address.
+  - If the receiver is not in a shootout and has the same standing role as the sender, the receiver SHALL reject the initiation by replying with a role-mismatch frame carrying that match UUID; the initiator receiving a role-mismatch reply for its active match SHALL clear the pending match.
+  - Otherwise, if the receiver is an idle Bounty champion (not on a ring and not a posse supporter), the receiver SHALL prime its active match with the received match UUID, record the opponent's player UUID, team UUID, and MAC address in the opponent's draw slot, and send a reliable match-acknowledgement frame carrying the match UUID and its own 16-byte player UUID, 16-byte team UUID, and 6-byte MAC address.
   - To synchronize countdown entry within a single wireless frame propagation delay (~1–2 ms) even when retransmissions occur, the responding Bounty SHALL transition into the match countdown upon confirmed link-layer delivery of its match-acknowledgement frame (and SHALL clear the primed match if delivery of the match acknowledgement is abandoned), while the initiating Hunter SHALL record the Bounty's player UUID, team UUID, and MAC address, stop retransmitting the match initiation, and transition into the match countdown immediately upon receiving the matching match acknowledgement.
   - If the initiator does not receive the match acknowledgement before the `3250 ms` match initialization timeout expires, it SHALL clear the pending match so a fresh initiation can occur if the cable remains connected.
 - **Shootout match priming**:
-  - When a shootout match-start command pairs two players, each paired player primes its active match locally using the deterministic match ID derived from the tournament match identity (`shootout`) and assigns the Hunter draw slot to the lower MAC address and the Bounty draw slot to the higher MAC address, without exchanging a standalone match handshake and without mutating either player's standing role.
+  - When a shootout match-start command pairs two players, each paired player primes its active match locally using the deterministic match ID derived from the tournament match identity (`shootout`) and assigns the Hunter draw slot to the lower MAC address and the Bounty draw slot to the higher MAC address, without exchanging a Duel handshake and without mutating either player's standing role.
 
-#### Scenario: Standalone handshake exchanges full identity and synchronizes countdown start
+#### Scenario: Duel handshake exchanges full identity and synchronizes countdown start
 - **WHEN** Hunter $H$ sends a match initiation with match UUID $M$ to Connected Bounty $B$ on its opponent jack and $B$'s match acknowledgement for UUID $M$ is delivered to $H$
 - **THEN** both $H$ and $B$ record match $M$ with each other's 16-byte player UUIDs, 16-byte team UUIDs, and 6-byte MAC addresses, and enter the match countdown simultaneously upon delivery of the match acknowledgement
 
-#### Scenario: Same-role showdown initiation is rejected with role mismatch
+#### Scenario: Same-role Duel initiation is rejected with role mismatch
 - **WHEN** a device receives a match initiation from a direct neighbor whose role equals the receiver's own standing role outside of a shootout
 - **THEN** the receiver does not prime a match and replies with a role-mismatch rejection, causing the initiator to clear its pending match
 
@@ -67,9 +67,9 @@ At most one match SHALL be active on a device at any time. Every match SHALL hav
 
 On entering the match countdown, the device SHALL reset the local player's early-press counter to `0` and run a 3-step visual and haptic countdown (3, 2, 1, at 2 seconds per step, 6 seconds total) before opening the draw window:
 
-- On countdown entry, a posse challenger SHALL broadcast a countdown posse event to its posse supporters to arm their confirmation window and clear confirmations from any prior round.
+- On countdown entry, a posse champion SHALL broadcast a countdown posse event to its posse supporters to arm their confirmation window and clear confirmations from any prior round.
 - Every button down-edge press (`PRESS` on either the primary or secondary button) by a paired player during the countdown (before the draw window opens) SHALL increment that player's early-press counter, adding a **75 ms penalty per early press** to that player's subsequent reaction time in the draw window.
-- On exiting the countdown (whether advancing into the draw window or aborting), the device SHALL detach the countdown early-press callbacks from both buttons (so subsequent draw-window presses never accrue countdown penalties), and a posse challenger SHALL broadcast a draw posse event so supporters do not remain stuck on the armed prompt.
+- On exiting the countdown (whether advancing into the draw window or aborting), the device SHALL detach the countdown early-press callbacks from both buttons (so subsequent draw-window presses never accrue countdown penalties), and a posse champion SHALL broadcast a draw posse event so supporters do not remain stuck on the armed prompt.
 
 #### Scenario: Pressing twice during countdown adds 150 ms penalty
 - **WHEN** a player presses the button twice during the countdown and then presses 200 ms after the draw window opens with no posse boost
@@ -94,12 +94,12 @@ When the countdown completes, the device SHALL open the active draw window for u
   - If the 750 ms grace window expires without a local press, the device records a pity draw time (elapsed time since draw window start), marks itself as never having pressed, reliably sends a never-pressed report to the opponent, and resolves the match as a loss.
 
 #### Scenario: Posse boost reduces effective draw time for winner determination while preserving raw reaction times on the match record
-- **WHEN** a Hunter challenger with 2 confirmed supporters ($30\text{ ms}$ boost) presses 210 ms after the draw window opens with 0 early presses, and the Bounty opponent presses at 195 ms with 0 boost
+- **WHEN** a Hunter champion with 2 confirmed supporters ($30\text{ ms}$ boost) presses 210 ms after the draw window opens with 0 early presses, and the Bounty opponent presses at 195 ms with 0 boost
 - **THEN** the Hunter records a personal and match-record raw reaction time of 210 ms, sends its 210 ms raw reaction time and 30 ms boost in its draw result, and wins the match ($210 - 30 = 180 < 195$) while the finalized match record stores raw reaction times of 210 ms for the Hunter and 195 ms for the Bounty
 
 #### Scenario: Posse boost exceeding raw reaction time gives a negative effective draw time
-- **WHEN** a challenger with 4 confirmed supporters ($60\text{ ms}$ boost) presses 45 ms after the draw window opens with 0 early presses, and the opponent presses at 10 ms with 0 boost
-- **THEN** the challenger sends its raw reaction time of $45\text{ ms}$ and its boost of $60\text{ ms}$, both devices compute its effective draw time as $45 - 60 = -15\text{ ms}$, it wins the match ($-15 < 10$), and both result screens show $-15\text{ ms}$ for the challenger while the match record stores $45\text{ ms}$
+- **WHEN** a champion with 4 confirmed supporters ($60\text{ ms}$ boost) presses 45 ms after the draw window opens with 0 early presses, and the opponent presses at 10 ms with 0 boost
+- **THEN** the champion sends its raw reaction time of $45\text{ ms}$ and its boost of $60\text{ ms}$, both devices compute its effective draw time as $45 - 60 = -15\text{ ms}$, it wins the match ($-15 < 10$), and both result screens show $-15\text{ ms}$ for the champion while the match record stores $45\text{ ms}$
 
 #### Scenario: Opponent presses first and local player fails to press within 750 ms grace
 - **WHEN** player $A$ receives a draw result of 220 ms from player $B$ and does not press within the 750 ms grace window
@@ -107,19 +107,19 @@ When the countdown completes, the device SHALL open the active draw window for u
 
 ### Requirement: Winner determination and timeout divergence
 
-The following local rules determine standalone outcomes. In a shootout, devices submit adjusted times to the coordinator as specified in shootout. An exact tie or missing time follows the shootout replay rules.
+The following local rules determine Duel outcomes. In a shootout, devices submit adjusted times to the coordinator as specified in shootout. An exact tie or missing time follows the shootout replay rules.
 
 1. **Opponent never pressed**: If the local player pressed and received a never-pressed report from the opponent, the local player **wins**.
 2. **Local player never pressed**: If the local player's 750 ms post-receive grace period expired without a local press, the local player **loses**.
 3. **Both players pressed**: The local player **wins** if and only if both draw times are recorded and the local player's effective draw time is strictly less than the opponent's effective draw time; otherwise (including on an exact millisecond tie or if the opponent's result never arrived before the 2500 ms post-push grace period expired) the local player **loses**.
 4. **Full 4000 ms draw-window timeout (neither player pressed and no result received)**:
-   - **Standalone match**: Both devices abandon the match without recording a win, loss, or match played, and return to idle.
+   - **Duel**: Both devices abandon the match without recording a win, loss, or match played, and return to idle.
    - **Shootout match**: Both participants report no press. The coordinator advances the Bounty draw slot and eliminates the Hunter draw slot.
 
 If a button press occurs in the same tick that a grace period expires, the button press SHALL take precedence over the timeout.
 
-#### Scenario: Standalone 4-second timeout returns both players to idle without stats
-- **WHEN** the 4000 ms draw window expires in a standalone match with neither player pressing
+#### Scenario: Duel 4-second timeout returns both players to idle without stats
+- **WHEN** the 4000 ms draw window expires in a Duel with neither player pressing
 - **THEN** both devices clear the match and return to idle without incrementing matches played, wins, or losses
 
 #### Scenario: Shootout 4-second timeout eliminates the match's Hunter slot
@@ -128,12 +128,12 @@ If a button press occurs in the same tick that a grace period expires, the butto
 
 ### Requirement: Cable disconnect and match abandonment
 
-In a standalone match (when no shootout tournament is active), if the player's required opponent jack (downstream jack for a standing Hunter, upstream jack for a standing Bounty) remains disconnected past the disconnect debounce during the countdown, the draw window, the post-push wait, or the post-receive wait, the device SHALL abandon the match, clear the active match state, and return to idle.
+In a Duel, if the player's required opponent jack (downstream jack for a standing Hunter, upstream jack for a standing Bounty) remains disconnected past the disconnect debounce during the countdown, the draw window, the post-push wait, or the post-receive wait, the device SHALL abandon the match, clear the active match state, and return to idle.
 
 While a shootout tournament is active, single-jack disconnect debounce on the match states SHALL NOT return the device to idle; tournament-wide ring-break handling owns aborting the shootout.
 
-#### Scenario: Unplugging cable during standalone countdown cancels the match
-- **WHEN** the cable between a Hunter and a Bounty is unplugged during the standalone match countdown and stays disconnected past the debounce window
+#### Scenario: Unplugging cable during Duel countdown cancels the match
+- **WHEN** the cable between a Hunter and a Bounty is unplugged during the Duel countdown and stays disconnected past the debounce window
 - **THEN** both devices clear the match and return to idle
 
 ### Requirement: Post-match statistics, persistence, and result display
@@ -141,19 +141,19 @@ While a shootout tournament is active, single-jack disconnect debounce on the ma
 When a match resolves with a win or loss outcome:
 
 - The device SHALL increment the player's total matches played, and either increment wins and win streak (on a win) or increment losses and reset win streak to 0 (on a loss).
-- **Standalone match**:
+- **Duel**:
   - The finalized match record (storing the winner player UUID decided by effective draw time alongside both players' raw reaction times) SHALL be appended to the 32-slot non-volatile match ring buffer for subsequent FDN collection (`match-collection`).
   - The device SHALL display the win or loss result screen for **8000 ms**, showing the player's effective draw time, the opponent's effective draw time, the number of posse supporter boosts applied, and any early-press countdown penalty incurred by the player, while broadcasting a posse win or loss event to its posse supporters.
   - After 8000 ms on the win or loss screen, the device SHALL pass through the dormant sleep and awaken screens before returning to idle.
 - **Shootout match**:
   - Participants wait as spectators until the coordinator updates the bracket or announces the winner. Only a decided match updates session win, loss and streak counters. A replay does not award a result. Shootout matches SHALL NOT be written to non-volatile match storage or trigger sleep.
 
-#### Scenario: Standalone win saves match for FDN collection, notifies posse, and sleeps
-- **WHEN** a challenger wins a standalone match
+#### Scenario: Duel win saves match for FDN collection, notifies posse, and sleeps
+- **WHEN** a champion wins a Duel
 - **THEN** the finalized match record is saved to the 32-slot non-volatile match ring buffer for FDN collection, a posse win event is broadcast to its posse supporters, the win screen displays for 8 seconds, and the device proceeds through sleep and awaken before returning to idle
 
 #### Scenario: Result screen surfaces early-press countdown penalties alongside posse boosts
-- **WHEN** a player incurs 2 early-press penalties ($150\text{ ms}$) during the countdown and finishes a standalone match
+- **WHEN** a player incurs 2 early-press penalties ($150\text{ ms}$) during the countdown and finishes a Duel
 - **THEN** the 8-second win or loss result screen displays the early-press penalty alongside the player's effective draw time, opponent's effective draw time, and posse supporter boosts
 
 #### Scenario: Shootout match skips storage and sleep

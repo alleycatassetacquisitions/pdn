@@ -5,9 +5,10 @@ context: |
   - PDN / Portable Data Node and FDN / Fixed Data Node (never badge, handheld, or terminal for the device type)
   - jack (not port)
   - ring (not loop, when referring to a closed device topology)
-  - match (not bout or duel; reserve quickdraw for the overall game system and showdown for a same-role 1v1 match)
-  - posse (not chainduel / chain-duel / chain duel)
-  - challenger and supporter (the two posse positions: challenger for the head fighting the match, never champion; supporter for same-role players chained downline)
+  - Quickdraw is the game system. A match is a single contest, including a Shootout pairing. A Duel is a Hunter against a Bounty outside a Shootout.
+  - Showdown means Hunter against Hunter. Organized Crime is the two-Bounty hack. Neither is a Duel or a generic same-role pairing.
+  - Posse for the team, chain for physical topology.
+  - champion for the player fighting for a Posse, supporter for a same-role teammate.
   - role (Hunter or Bounty; never target, and never allegiance, which is reserved for NeoCorp / faction lore affiliation such as Helix, Endline, Reboot/Resistance, or Freelancer/Alleycat)
   - app (not module, for top-level swappable state machines suffixed *App)
   - codec (not decoder or encoder)
@@ -16,10 +17,10 @@ context: |
 rules:
   specs:
     - State only required outcomes, invariants, and environmental/fault-model constraints; keep internal C++ classes, data structures, and implementation mechanisms in design.md and tasks.md.
-    - Use canonical domain terminology (PDN, FDN, jack, ring, match, showdown, posse, challenger, supporter, role, allegiance/faction, app, codec, enable/disable).
+    - Use the canonical domain terminology defined in context.
   proposal:
-    - Use canonical domain terminology (PDN, FDN, jack, ring, match, showdown, posse, challenger, supporter, role, allegiance/faction, app, codec, enable/disable).
+    - Use the canonical domain terminology defined in context.
   design:
-    - Use canonical domain terminology (PDN, FDN, jack, ring, match, showdown, posse, challenger, supporter, role, allegiance/faction, app, codec, enable/disable).
+    - Use the canonical domain terminology defined in context.
   tasks:
-    - Use canonical domain terminology (PDN, FDN, jack, ring, match, showdown, posse, challenger, supporter, role, allegiance/faction, app, codec, enable/disable).
+    - Use the canonical domain terminology defined in context.
