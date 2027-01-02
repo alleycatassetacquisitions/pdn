@@ -329,7 +329,6 @@ inline void matchManagerShootoutDrawSlotDecidesTheWinner(MatchManager* mm, Playe
 // match's established opponent (right MAC + right matchId). A neighbor
 // device forging results for someone else's match must be ignored.
 
-// A timeout from a stranger must not award the local player a win.
 inline void matchManagerRejectsNeverPressedFromStranger(MatchManager* mm, Player* player) {
     player->setIsHunter(true);
     uint8_t opponentMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
@@ -490,7 +489,6 @@ TEST_F(MatchManagerTestSuite, confirmedTimeoutIsNotAMissingOrZeroTime) {
     EXPECT_TRUE(matchManager->didWin());
 }
 
-// Local grace expiry still ends the wait when the peer's timeout report is lost.
 inline void matchManagerGraceExpiredAloneFinalizes(MatchManager* mm, Player* player) {
     player->setIsHunter(true);
     uint8_t dummyMac[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};

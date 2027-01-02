@@ -179,9 +179,11 @@ public:
     /** Mark local expiry without a draw. */
     void setNeverPressed();
 
-    /** Simulate a received draw report in native tests. */
-    void setReceivedDrawResult() { activeMatchState.opponentDrawStatus = DrawStatus::VALID; }
-    /** Simulate a received timeout report in native tests. */
+    /** A later draw report cannot undo a confirmed timeout. */
+    void setReceivedDrawResult() {
+        if (!getHasReceivedDrawResult()) activeMatchState.opponentDrawStatus = DrawStatus::VALID;
+    }
+    /** Mark the opponent's explicit timeout as a received result. */
     void setOpponentNeverPressed() { activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT; }
 
 private:

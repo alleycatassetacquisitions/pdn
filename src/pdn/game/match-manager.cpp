@@ -527,7 +527,7 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
             LOG_W(MATCH_MANAGER_TAG, "Rejecting draw result: names the local draw slot");
             return;
         }
-        // A negative raw time would beat every honest draw.
+        // Only the boost may make a draw time negative.
         if (command.playerDrawTime < 0) {
             LOG_W(MATCH_MANAGER_TAG, "Rejecting draw result: negative draw time");
             return;
@@ -542,11 +542,11 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
 
         command.isHunter ? setHunterDrawTime(opponentTime) : setBountyDrawTime(opponentTime);
 
-        // A later report must not undo a confirmed timeout.
-        if (command.command == MatchCmd::NEVER_PRESSED)
-            activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT;
-        else if (!getHasReceivedDrawResult())
-            activeMatchState.opponentDrawStatus = DrawStatus::VALID;
+        if (command.command == MatchCmd::NEVER_PRESSED) {
+            setOpponentNeverPressed();
+        } else {
+            setReceivedDrawResult();
+        }
     } else {
         LOG_W(MATCH_MANAGER_TAG, "Received unexpected command in Match Manager: %d", command.command);
     }
