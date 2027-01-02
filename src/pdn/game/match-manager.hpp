@@ -43,10 +43,9 @@ struct ActiveMatchState {
     // The draw slot for THIS match, which a shootout assigns from MAC
     // ordering rather than from the player's standing role.
     bool localIsHunter = false;
-    bool hasReceivedDrawResult = false;
+    DrawStatus opponentDrawStatus = DrawStatus::MISSING;
     bool hasPressedButton = false;
     bool gracePeriodExpiredNoResult = false;
-    bool opponentNeverPressed = false;
     // Bounty: seqId of the MATCH_ID_ACK whose delivery report is awaited (0 = none).
     uint8_t pendingAckSeqId = 0;
     // Earned at the local button press; taken off the raw time and shown.
@@ -175,12 +174,15 @@ public:
 
     void sendNeverPressed(unsigned long pityTime);
 
-    // For testing purposes only DO NOT USE IN PRODUCTION
-    void setReceivedDrawResult();
+    /** Mark the local press before evaluating result readiness. */
     void setReceivedButtonPush();
+    /** Mark local expiry without a draw. */
     void setNeverPressed();
-    /** Test-only helper that marks the opponent as never having pressed. */
-    void setOpponentNeverPressed() { activeMatchState.opponentNeverPressed = true; }
+
+    /** Simulate a received draw report in native tests. */
+    void setReceivedDrawResult() { activeMatchState.opponentDrawStatus = DrawStatus::VALID; }
+    /** Simulate a received timeout report in native tests. */
+    void setOpponentNeverPressed() { activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT; }
 
 private:
     /** True when the active match carries a shootout-derived match id. */

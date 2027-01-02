@@ -177,13 +177,9 @@ bool MatchManager::matchResultsAreIn() {
         return false;
     }
 
-    // Final clause is the deadlock escape for both-timed-out matches where the
-    // opponent's NEVER_PRESSED packet drops. Gated on !hasPressedButton so a
-    // button-press in the same tick as grace expiry still takes the press
-    // path (clauses 1/2) — otherwise didWin() would spuriously return false.
-    return (activeMatchState.hasReceivedDrawResult && activeMatchState.hasPressedButton) ||
-           (activeMatchState.opponentNeverPressed && activeMatchState.hasPressedButton) ||
-           (activeMatchState.gracePeriodExpiredNoResult && !activeMatchState.hasPressedButton);
+    // A press takes precedence over grace expiry on the same tick.
+    if (getHasPressedButton()) return getHasReceivedDrawResult();
+    return activeMatchState.gracePeriodExpiredNoResult;
 }
 
 void MatchManager::setNeverPressed() { activeMatchState.gracePeriodExpiredNoResult = true; }
@@ -197,24 +193,22 @@ DrawInput MatchManager::getLocalDraw() const {
 
 DrawInput MatchManager::getOpponentDraw() const {
     const Match& match = *activeMatchState.match;
-    DrawStatus status = getHasReceivedDrawResult() ? DrawStatus::VALID : DrawStatus::MISSING;
-    if (activeMatchState.opponentNeverPressed) status = DrawStatus::TIMEOUT;
-    return {status, isLocalHunter() ? match.getBountyDrawTime() : match.getHunterDrawTime(),
+    return {activeMatchState.opponentDrawStatus,
+            isLocalHunter() ? match.getBountyDrawTime() : match.getHunterDrawTime(),
             activeMatchState.opponentBoostMs};
 }
 
 std::array<int32_t, 2> MatchManager::shootoutTimes() const {
     const int32_t local = getHasPressedButton() ? getLocalDraw().effectiveTimeMs : INT32_MAX;
-    if (!getHasReceivedDrawResult()) return {local, INT32_MIN};
-    const DrawInput opponent = getOpponentDraw();
-    const int32_t time =
-    opponent.status == DrawStatus::TIMEOUT ? INT32_MAX : opponent.effectiveTimeMs;
-    return {local, time};
+    if (activeMatchState.opponentDrawStatus == DrawStatus::MISSING) return {local, INT32_MIN};
+    if (activeMatchState.opponentDrawStatus == DrawStatus::TIMEOUT) return {local, INT32_MAX};
+    return {local, static_cast<int32_t>(getOpponentDraw().effectiveTimeMs)};
 }
 
 static bool localWinsDuel(DrawComparison result) {
     // The current Duel awards an explicit peer timeout to the observer, even if both timed out.
-    return result == DrawComparison::FIRST || result == DrawComparison::BOTH_TIMED_OUT;
+    return result == DrawComparison::FIRST_FASTER || result == DrawComparison::SECOND_TIMED_OUT ||
+           result == DrawComparison::BOTH_TIMED_OUT;
 }
 
 bool MatchManager::didWin() {
@@ -261,12 +255,10 @@ bool MatchManager::finalizeMatch() {
 }
 
 bool MatchManager::getHasReceivedDrawResult() const {
-    return activeMatchState.hasReceivedDrawResult;
+    return activeMatchState.opponentDrawStatus != DrawStatus::MISSING;
 }
 
 bool MatchManager::getHasPressedButton() const { return activeMatchState.hasPressedButton; }
-
-void MatchManager::setReceivedDrawResult() { activeMatchState.hasReceivedDrawResult = true; }
 
 parameterizedCallbackFunction MatchManager::getMatchButtonPush() { return matchButtonPush; }
 
@@ -432,8 +424,8 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         }
 
         const unsigned long measuredTimeMs = now - matchManager->getMatchLocalStartTime();
-        const unsigned long penaltyMs = earlyPressPenaltyMs(activeMatchState->buttonMasherCount);
-        const unsigned long penalizedTimeMs = measuredTimeMs + penaltyMs;
+        const DrawTiming timing =
+        calculateDrawTiming(measuredTimeMs, activeMatchState->buttonMasherCount);
 
         // Same bound the opponent applies to the frame's boost.
         const unsigned long boost =
@@ -443,7 +435,8 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         // Snapshot boost at press time so the result screen can display it
         // even if supporters unplug before the match finalizes.
         activeMatchState->boostMs = boost;
-        activeMatchState->penaltyMs = penaltyMs;
+        activeMatchState->penaltyMs = timing.penaltyMs;
+        const unsigned long penalizedTimeMs = timing.penalizedTimeMs;
 
         LOG_I(MATCH_MANAGER_TAG, "Button pressed! Reaction time: %lu ms (boost %lu) for %s",
               penalizedTimeMs, boost, activeMatchState->localIsHunter ? "Hunter" : "Bounty");
@@ -451,7 +444,7 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         activeMatchState->localIsHunter ? matchManager->setHunterDrawTime(penalizedTimeMs)
                                         : matchManager->setBountyDrawTime(penalizedTimeMs);
 
-        // The penalty counts toward reaction stats, but the posse boost only affects comparison.
+        // Reaction stats include early-press penalties but exclude posse boosts.
         player->addReactionTime(penalizedTimeMs);
 
         LOG_I(MATCH_MANAGER_TAG, "Stored reaction time in MatchManager");
@@ -549,11 +542,11 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
 
         command.isHunter ? setHunterDrawTime(opponentTime) : setBountyDrawTime(opponentTime);
 
-        if (command.command == MatchCmd::NEVER_PRESSED) {
-            activeMatchState.opponentNeverPressed = true;
-        }
-
-        setReceivedDrawResult();
+        // A later report must not undo a confirmed timeout.
+        if (command.command == MatchCmd::NEVER_PRESSED)
+            activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT;
+        else if (!getHasReceivedDrawResult())
+            activeMatchState.opponentDrawStatus = DrawStatus::VALID;
     } else {
         LOG_W(MATCH_MANAGER_TAG, "Received unexpected command in Match Manager: %d", command.command);
     }

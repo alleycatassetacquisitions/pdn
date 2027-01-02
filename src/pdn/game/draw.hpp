@@ -1,8 +1,16 @@
 #pragma once
 
-constexpr unsigned long earlyPressPenaltyMs(int presses) { return 75UL * presses; }
+struct DrawTiming {
+    unsigned long penaltyMs;
+    unsigned long penalizedTimeMs;
+};
 
-enum class DrawStatus { VALID, TIMEOUT, MISSING };
+constexpr DrawTiming calculateDrawTiming(unsigned long measuredTimeMs, int earlyPresses) {
+    const unsigned long penaltyMs = 75UL * earlyPresses;
+    return {penaltyMs, measuredTimeMs + penaltyMs};
+}
+
+enum class DrawStatus : unsigned char { VALID, TIMEOUT, MISSING };
 
 struct DrawInput {
     DrawStatus status;
@@ -14,16 +22,24 @@ struct DrawInput {
         , effectiveTimeMs(static_cast<long>(penalizedTimeMs) - static_cast<long>(boostMs)) {}
 };
 
-enum class DrawComparison { FIRST, SECOND, TIE, BOTH_TIMED_OUT, INCOMPLETE };
+enum class DrawComparison {
+    FIRST_FASTER,
+    SECOND_FASTER,
+    TIE,
+    FIRST_TIMED_OUT,
+    SECOND_TIMED_OUT,
+    BOTH_TIMED_OUT,
+    INCOMPLETE
+};
 
 constexpr DrawComparison compareDraws(DrawInput first, DrawInput second) {
     if (first.status == DrawStatus::MISSING || second.status == DrawStatus::MISSING)
         return DrawComparison::INCOMPLETE;
     if (first.status == DrawStatus::TIMEOUT)
         return second.status == DrawStatus::TIMEOUT ? DrawComparison::BOTH_TIMED_OUT
-                                                    : DrawComparison::SECOND;
-    if (second.status == DrawStatus::TIMEOUT) return DrawComparison::FIRST;
+                                                    : DrawComparison::FIRST_TIMED_OUT;
+    if (second.status == DrawStatus::TIMEOUT) return DrawComparison::SECOND_TIMED_OUT;
     if (first.effectiveTimeMs == second.effectiveTimeMs) return DrawComparison::TIE;
-    return first.effectiveTimeMs < second.effectiveTimeMs ? DrawComparison::FIRST
-                                                          : DrawComparison::SECOND;
+    return first.effectiveTimeMs < second.effectiveTimeMs ? DrawComparison::FIRST_FASTER
+                                                          : DrawComparison::SECOND_FASTER;
 }
