@@ -64,6 +64,12 @@ Give each decision one owner. Pass its result to other components rather than ha
 
 Separate creating a record from delivering it. A retry sends the original record, even if the active player or screen has changed.
 
+#### Prefer events over polling
+
+When a component knows something changed, have it notify consumers rather than making them check a getter every tick. On mount, read or replay current facts, such as which jacks are connected. Do not replay past actions, such as a button press meant for the previous state.
+
+Schedule time-dependent work explicitly. For example, a disconnect can start a deadline that a reconnect cancels. If a source cannot notify consumers, document why sampling is necessary and how you chose the interval.
+
 ### Contribution Workflow
 
 1. **Scope the change**: Start from the existing issue when possible. Use a fresh branch from updated `main` for each independent fix or feature. Keep unrelated changes, personal rig tools, credentials and raw captures out of the PR. A separate Git worktree keeps local experiments out of the build.

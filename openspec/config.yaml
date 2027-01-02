@@ -27,6 +27,7 @@ rules:
   design:
     - Use the canonical domain terminology defined in context.
     - Explain who owns each decision and why any work must outlive its state.
+    - Identify what triggers the work. Prefer events and scheduled deadlines. Justify any polling and its interval.
   tasks:
     - Use the canonical domain terminology defined in context.
     - Include focused regression cases and identify what requires hardware evidence.
