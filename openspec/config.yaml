@@ -1,6 +1,9 @@
 schema: spec-driven
 
 context: |
+  Follow CONTRIBUTING.md, especially "Architecture in Practice", for decision sources and ownership boundaries.
+  Distinguish existing behavior, agreed requirements and pending proposals.
+
   Canonical domain terminology (always use the left term, never the right):
   - PDN / Portable Data Node and FDN / Fixed Data Node (never badge, handheld, or terminal for the device type)
   - jack (not port)
@@ -20,7 +23,11 @@ rules:
     - Use the canonical domain terminology defined in context.
   proposal:
     - Use the canonical domain terminology defined in context.
+    - Link the issue and relevant source revision. Identify any conflicting requirement or dependency on another team.
   design:
     - Use the canonical domain terminology defined in context.
+    - Explain who owns each decision and why any work must outlive its state.
+    - Identify what triggers the work. Prefer events and scheduled deadlines. Justify any polling and its interval.
   tasks:
     - Use the canonical domain terminology defined in context.
+    - Include focused regression cases and identify what requires hardware evidence.

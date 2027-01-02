@@ -23,6 +23,12 @@ Before contributing, please ensure that you follow these steps:
 
 ### Architecture in Practice
 
+#### Where decisions live
+
+Link the authoritative design revision from the issue. Record why the device needs to change, which decisions are agreed and who can resolve any open questions. A regression test shows what the firmware does today; it does not decide what the firmware should do next.
+
+[OpenSpec](openspec/specs) describes the firmware contract. If the agreed design differs from that contract, explain the difference in the change proposal. Put observable behavior in the spec and implementation tradeoffs in the design.
+
 #### Common activity lifecycle
 
 Use this sequence as a guide when designing a PDN activity:
@@ -52,13 +58,25 @@ For example, a Duel invitation can reach the radio while a player is viewing res
 
 For each state-specific action, test the same valid event before mount, while mounted, after dismount, and after remount. Expect no action outside the state and exactly one action per event while mounted, including after remount. Check the observable effect, not just whether a callback was registered.
 
+#### Shared decisions and delivery
+
+Give each decision one owner. Pass its result to other components rather than having them reconstruct it independently. For example, a display can show a score without keeping a second scoring ledger.
+
+Separate creating a record from delivering it. A retry sends the original record, even if the active player or screen has changed.
+
+#### Prefer events over polling
+
+When a component knows something changed, have it notify consumers rather than making them check a getter every tick. On mount, read or replay current facts, such as which jacks are connected. Do not replay past actions, such as a button press meant for the previous state.
+
+Schedule time-dependent work explicitly. For example, a disconnect can start a deadline that a reconnect cancels. If a source cannot notify consumers, document why sampling is necessary and how you chose the interval.
+
 ### Contribution Workflow
 
-1. **Propose Your Contribution**: Submit a brief outline of your contribution idea or feature request via GitHub issues.
+1. **Scope the change**: Start from the existing issue when possible. Use a fresh branch from updated `main` for each independent fix or feature. Keep unrelated changes, personal rig tools, credentials and raw captures out of the PR. A separate Git worktree keeps local experiments out of the build.
 
 2. **Develop Locally**: Set up your development environment using PlatformIO (see the `README.md` for details) and develop your feature or bug fix locally. Enable the style hook with `git config core.hooksPath hooks`. It runs `scripts/check_style.py` against the staged diff of each commit and prints what it finds without blocking the commit. For the full set of checks install clang-format and clang-tidy (version 18, which is what the `style` CI job pins — a different major reflows differently and will disagree with it) and generate a compile database with `pio run -e native_cli -t compiledb` (which needs the `wifi_credentials.ini` copy from the README first); without them the script skips the checks those feed and reports the rest. Pass `--strict` (or set `CHECK_STYLE_STRICT`) to exit non-zero on a finding or when a required tool or `compile_commands.json` is missing; that is how the `style` CI job runs it, with `--base` so it checks the pull request's diff rather than the index. On native Windows, install LLVM clang tools for `clang-format` / `clang-tidy`; the script adds MinGW system include paths when the compile database uses MSYS g++ (typical for `native_cli`).
 
-3. **Test Your Changes**: Test your changes thoroughly by flashing the firmware to a compatible microcontroller (ESP32-s3) and ensuring it works as intended in the game environment. Make use of the test files in the `test/` folder.
+3. **Test your changes**: Reproduce bugs before fixing them. Run the affected native tests, including callers, and build the affected targets. For stateful tests, repeat in shuffled order and report the seed. Verify timing, radio, power and display behavior on representative hardware when relevant. Report the firmware revision, setup and observed results. Justify new limits with protocol constraints or measurements. If a change affects deployed devices, explain how they can upgrade and how you verified that path.
 
 4. **Submit a Pull Request**: Once your contribution is ready, commit your changes and push them to your fork. Open a pull request (PR) on the main repository for review. Provide a clear description of the changes made and link to any related issues. **Note**: Do not commit `wifi_credentials.ini` - the CI/CD pipeline automatically creates this file with dummy values for automated builds.
 
