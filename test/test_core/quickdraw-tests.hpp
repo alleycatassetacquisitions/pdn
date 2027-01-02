@@ -1600,7 +1600,6 @@ inline void connectDuelOpponent(StateCleanupTests* suite) {
     suite->matchManager->initializeMatch(opponent);
 }
 
-// Returning to Idle mid-shootout strands spectators waiting for a result.
 inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
     connectDuelOpponent(suite);
     MatchCountdown countdown(suite->ctx);
@@ -1623,7 +1622,6 @@ inline void countdownDebouncesTransientDisconnect(StateCleanupTests* suite) {
     EXPECT_TRUE(matchReturnsToIdle(countdown, suite->ctx.shootoutManager));
 }
 
-// A transient disconnect must not cut short the draw-result grace period.
 inline void matchPushedDebouncesTransientDisconnect(StateCleanupTests* suite) {
     connectDuelOpponent(suite);
     MatchPushed pushed(suite->ctx);
@@ -1904,9 +1902,6 @@ inline void gameSessionCountdownVoidsStandingConfirm(GameSessionLifecycleTests* 
     delete session;
 }
 
-// The event's other consumer: the mounted SupporterReady, which the session finds
-// through the device instead of being handed a pointer at mount. A lookup that
-// misses arms no supporter, so the champion plays without their boost.
 inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* suite) {
     suite->player->setIsHunter(true);
     uint8_t champion[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
@@ -1934,12 +1929,20 @@ inline void gameSessionCountdownArmsMountedSupporter(GameSessionLifecycleTests* 
     countdown.seqId = 0;
     memcpy(countdown.championMac, champion, 6);
     ASSERT_NE(suite->chainGameEventHandler, nullptr);
-    suite->chainGameEventHandler(champion, reinterpret_cast<const uint8_t*>(&countdown),
-                                 sizeof(countdown), suite->chainGameEventCtx);
-
     SupporterReady* supporterReady =
     static_cast<SupporterReady*>(suite->device.getActiveApp()->getCurrentState());
+    suite->chainGameEventHandler(suite->mac, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    EXPECT_FALSE(supporterReady->buttonArmed);
+    suite->chainGameEventHandler(champion, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
     EXPECT_TRUE(supporterReady->buttonArmed);
+
+    suite->device.setActiveApp(StateId(HUB_APP_ID), StateId(IDLE));
+    ASSERT_FALSE(supporterReady->buttonArmed);
+    suite->chainGameEventHandler(champion, reinterpret_cast<const uint8_t*>(&countdown),
+                                 sizeof(countdown), suite->chainGameEventCtx);
+    EXPECT_FALSE(supporterReady->buttonArmed);
 
     delete hub;
     delete session;

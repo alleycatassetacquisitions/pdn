@@ -48,6 +48,7 @@ struct MultiDeviceNode {
     RemoteDeviceCoordinator rdc;
     Player player;
     PosseManager* posse = nullptr;
+    int countdownsReceived = 0;
     ShootoutManager* shootout = nullptr;
     MockStorage storage;
     MatchManager* timing = nullptr;
@@ -161,6 +162,9 @@ public:
     /** Connects each output to the preceding input so device zero is the hunter champion. */
     void connectLinearHunterChain() {
         for (size_t i = 1; i < nodes.size(); ++i) {
+            nodes[i].posse->setSupporterHandler([this, i](ChainGameEventType event) {
+                if (event == ChainGameEventType::COUNTDOWN) ++nodes[i].countdownsReceived;
+            });
             connectOutputToPrev(i);
         }
     }
@@ -511,23 +515,17 @@ protected:
     // length check, the decode and the duplicate suppression — leaving the
     // production receive path untested by every chain and tournament case here.
     void wireChainEventHandlers(MultiDeviceNode& n) {
-        PosseManager* posse = n.posse;
-
-        // GameSession fans this one to two consumers; only the manager half has a
-        // counterpart here, since the fixture stands up no states. Dropping it
-        // would leave a supporter's spent press standing into the next round.
-        // The champion gate has to be mirrored too: without it a foreign chain's
-        // broadcast clears confirmSent here where hardware discards the frame.
         n.device.wirelessManager->setEspNowPacketHandler(
         PktType::kChainGameEvent,
-        [](const uint8_t*, const uint8_t* data, const size_t dataLen, void* ctx) {
+        [](const uint8_t* fromMac, const uint8_t* data, const size_t dataLen, void* ctx) {
             if (dataLen != sizeof(ChainGameEventPayload)) return;
             const ChainGameEventPayload* p = reinterpret_cast<const ChainGameEventPayload*>(data);
-            PosseManager* manager = static_cast<PosseManager*>(ctx);
-            if (!manager->isEventFromOwnChampion(p->championMac)) return;
-            manager->onChainGameEventReceived(p->eventType);
+            MultiDeviceNode* node = static_cast<MultiDeviceNode*>(ctx);
+            EXPECT_NE(memcmp(node->mac, fromMac, 6), 0) << "champion received its own broadcast";
+            if (!node->posse->isEventFromOwnChampion(fromMac, p->championMac)) return;
+            node->posse->onChainGameEventReceived(p->eventType);
         },
-        posse);
+        &n);
     }
 
     // Register Shootout command + ack handlers. Mirrors the dispatcher in
@@ -755,34 +753,20 @@ inline void posseMultiDeviceGameEventReachesDistantSupporter(PosseMultiDeviceFix
     MultiDeviceNode& champion = suite->node(0);
     ASSERT_TRUE(champion.posse->isChampion());
 
-    std::vector<int> accepted(suite->nodeCount(), 0);
-    for (size_t i = 0; i < suite->nodeCount(); ++i) {
-        MultiDeviceNode& n = suite->node(i);
-        int* counter = &accepted[i];
-        n.device.wirelessManager->setEspNowPacketHandler(
-        PktType::kChainGameEvent,
-        [](const uint8_t*, const uint8_t* data, const size_t dataLen, void* ctx) {
-            if (dataLen != sizeof(ChainGameEventPayload)) return;
-            static_cast<int*>(ctx)[0]++;
-        },
-        counter);
-    }
-
     champion.posse->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
     suite->deliverAllPackets();
 
-    EXPECT_EQ(accepted[0], 0) << "champion should not receive its own broadcast";
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
-        EXPECT_EQ(accepted[i], 1) << "node " << i << " missed the COUNTDOWN";
+        EXPECT_EQ(suite->node(i).countdownsReceived, 1) << "node " << i << " missed the COUNTDOWN";
     }
 
     // Every supporter, at every depth, filters on the champion the event names.
     for (size_t i = 1; i < suite->nodeCount(); ++i) {
-        EXPECT_TRUE(suite->node(i).posse->isEventFromOwnChampion(champion.mac))
+        EXPECT_TRUE(suite->node(i).posse->isEventFromOwnChampion(champion.mac, champion.mac))
         << "node " << i << " would reject its own champion's event";
     }
     uint8_t strangerChampion[6] = {0x77, 0x77, 0x77, 0x77, 0x77, 0x77};
-    EXPECT_FALSE(suite->node(3).posse->isEventFromOwnChampion(strangerChampion));
+    EXPECT_FALSE(suite->node(3).posse->isEventFromOwnChampion(champion.mac, strangerChampion));
 }
 
 // End-to-end Shootout consensus: 4 devices form a ring, each confirms,

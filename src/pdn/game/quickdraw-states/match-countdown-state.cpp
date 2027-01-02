@@ -14,7 +14,7 @@ MatchCountdown::MatchCountdown(const GameContext& ctx)
 MatchCountdown::~MatchCountdown() { player = nullptr; }
 
 void MatchCountdown::onStateMounted(PDN* pdn) {
-    posseManager->sendGameEventToSupporters(ChainGameEventType::COUNTDOWN);
+    sendPosseEvent(*matchManager, posseManager, ChainGameEventType::COUNTDOWN);
 
     pdn->getDisplay()
     ->invalidateScreen()
@@ -78,13 +78,8 @@ ImageType MatchCountdown::getImageIdForStep(CountdownStep step) {
 }
 
 void MatchCountdown::onStateDismounted(PDN* pdn) {
-    // Supporters armed on COUNTDOWN sit on "PRESS" until a DRAW clears them, and
-    // this state cannot tell whether the match it hands to will start. Sent on
-    // every exit: MatchState::onStateMounted sends the same frame and the supporter
-    // handler is idempotent, so the continuing path just gets it twice.
-    if (posseManager != nullptr) {
-        posseManager->sendGameEventToSupporters(ChainGameEventType::DRAW);
-    }
+    // Disarm supporters even on an aborted countdown; duplicate DRAW events are harmless.
+    sendPosseEvent(*matchManager, posseManager, ChainGameEventType::DRAW);
 
     doBattle = false;
     currentStepIndex = 0;

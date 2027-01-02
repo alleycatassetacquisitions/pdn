@@ -74,7 +74,6 @@ void MatchApp::onStateDismounted(Device* device) {
     StateMachine::onStateDismounted(device);
     device->getHaptics()->off();
     context.matchManager->clearCurrentMatch();
-    context.posseManager->setSoloDuel(false);
 }
 
 void MatchApp::populateStateMap() {

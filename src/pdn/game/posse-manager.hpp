@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <optional>
 #include <vector>
 #include <cstdint>
@@ -68,19 +69,20 @@ public:
 
     /** True when this device is the Champion at the head of its Posse chain. */
     bool isChampion() const;
-    /** True for a same-role opponent-jack peer outside rings and solo Duels. */
+    /** True for a same-role opponent-jack peer outside rings. */
     bool isSupporter() const;
     /** The connected opposite-role PDN's eligible jack, if any. */
     std::optional<SerialIdentifier> getDuelOpponentJack() const;
     /** Checks role and ring eligibility for an already connected Duel peer. */
     bool canDuelWithPeer(SerialIdentifier jack) const;
-    /** Keep a reversed Duel independent of same-side cables until the match app exits. */
-    void setSoloDuel(bool active);
-    /** Direct teammate and joined peers; empty in rings, solo Duels or without that teammate. */
+    /** Direct teammate and joined peers; empty in rings or without that teammate. */
     std::vector<std::array<uint8_t, 6>> getSupporterChainPeers() const;
 
     /** Broadcasts a champion event to the chain; only win and loss events are retried. */
     void sendGameEventToSupporters(ChainGameEventType eventType);
+
+    /** Subscribe to the current and future champions until Supporter Ready dismounts. */
+    void setSupporterHandler(std::function<void(ChainGameEventType)> handler);
     /** Records the local supporter press and sends it if the champion is known. */
     void sendConfirm();
 
@@ -105,12 +107,8 @@ public:
     /** Stops retries for the supporter that acknowledged this game event. */
     void onChainGameEventAckReceived(const uint8_t* fromMac, uint8_t seqId);
 
-    /**
-     * True when a broadcast game event names the champion this device follows.
-     * The frame reaches every device in radio range, so this is the only thing
-     * separating our champion's round from a neighbouring chain's.
-     */
-    bool isEventFromOwnChampion(const uint8_t* eventChampionMac) const;
+    /** Both the sender and the broadcast payload must identify the followed champion. */
+    bool isEventFromOwnChampion(const uint8_t* fromMac, const uint8_t* eventChampionMac) const;
 
     /**
      * Champion-side: records `supporterMac` as part of this device's chain, so
@@ -171,14 +169,13 @@ private:
     Player* player;
     WirelessManager* wirelessManager;
     RemoteDeviceCoordinator* rdc;
-    bool soloDuelActive = false;
 
     SerialIdentifier opponentJack() const;
     SerialIdentifier supporterJack() const;
 
-    // Tells the champion this device follows that it exists. The champion cannot
-    // discover a supporter it shares no cable with any other way.
+    std::function<void(ChainGameEventType)> supporterHandler;
     void announceToChampion();
+    void cancelParticipation();
 
     std::optional<bool> peerIsHunter(SerialIdentifier jack) const;
 

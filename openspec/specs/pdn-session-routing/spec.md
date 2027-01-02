@@ -62,7 +62,7 @@ On every main-loop pass while in the hub idle state, the PDN SHALL evaluate outg
 
 1. **Shootout proposal**: If the shootout subsystem reports that this PDN should enter a shootout proposal (a closed multi-PDN ring has formed with mixed roles), the PDN SHALL transition to the shootout app's proposal state. This transition SHALL take precedence over a Duel or posse supporter transition so a closed ring is never demoted to a Duel.
 2. **Duel countdown**: Otherwise, a completed handshake on the standing opponent jack or a reversed solo cable SHALL enter countdown. The Hunter clears a stalled handshake after `3250 ms`. The Bounty waits for delivery confirmation or abandonment of its acknowledgement.
-3. **Posse supporter**: Otherwise, a chained posse supporter SHALL enter supporter-ready only when no Duel handshake is pending on either side.
+3. **Posse supporter**: Otherwise, a chained posse supporter SHALL enter supporter-ready only when no Duel handshake is pending on this PDN.
 4. **Shootout aborted**: Otherwise, if a shootout was aborted, the PDN SHALL transition to the shootout app's aborted state.
 5. **FDN symbol match**: Otherwise, if no Duel handshake is in progress and an FDN peer is Connected on the PDN's **downstream jack**, the PDN SHALL transition to the symbol app.
 

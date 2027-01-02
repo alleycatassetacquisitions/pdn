@@ -126,14 +126,9 @@ private:
     int statsCount = 7;
 
     DebouncedCondition openChain;
-    SimpleTimer matchInitializationTimer;
-    // Two retransmit spans (the Hunter's invitation, then the Bounty's ACK) plus
-    // 250 ms margin: a bounty whose ack lands after the hunter gave up counts down alone.
-    static constexpr int MATCH_INITIALIZATION_TIMEOUT =
-    2 * static_cast<int>(Resender::RETRANSMIT_SPAN_MS) + 250;
 };
 
-class SupporterReady : public ConnectState<PDN> {
+class SupporterReady : public TypedState<PDN> {
 public:
     /** Creates the state where a supporter follows the champion's draw. */
     explicit SupporterReady(const GameContext& ctx);
@@ -144,10 +139,6 @@ public:
     void onStateDismounted(PDN* pdn) override;
     bool transitionToIdle();
 
-    // Called by GameSession's chain-game-event packet handler.
-    void onChainGameEventReceived(uint8_t event_type, const uint8_t* senderMac);
-
-public:
     // Button callback in onStateMounted uses these via `this` capture.
     Player *player;
     std::atomic<bool> buttonArmed{false};
@@ -164,10 +155,14 @@ private:
     PosseManager* posseManager;
     bool transitionToIdleFlag = false;
     int lastProcessedResult_ = 0;  // main-task-only; mirrors lastResult
-
-    bool isPrimaryRequired() override;
-    bool isAuxRequired() override;
+    void onChainGameEventReceived(ChainGameEventType event);
 };
+
+/** A reversed Duel suppresses supporter events even if the cables change. */
+inline void sendPosseEvent(const MatchManager& matchManager, PosseManager* posseManager,
+                           ChainGameEventType event) {
+    if (posseManager && !matchManager.isSoloDuel()) posseManager->sendGameEventToSupporters(event);
+}
 
 /**
  * A match state returns to Idle on a persistent disconnect, but never while a
@@ -363,6 +358,7 @@ private:
     Player* player;
     MatchManager* matchManager;
     ShootoutManager* shootoutManager;
+    PosseManager* posseManager;
     bool wonBattle = false;
     bool captured = false;
 };
@@ -382,7 +378,6 @@ public:
 private:
     SimpleTimer winTimer = SimpleTimer();
     Player *player;
-    PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
 };
@@ -402,7 +397,6 @@ public:
 private:
     SimpleTimer loseTimer = SimpleTimer();
     Player *player;
-    PosseManager* posseManager;
     MatchManager* matchManager;
     bool reset = false;
 };

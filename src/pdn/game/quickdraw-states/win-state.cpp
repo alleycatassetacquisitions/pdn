@@ -2,14 +2,12 @@
 #include "game/quickdraw-resources.hpp"
 #include "device/animation/hunter-win-animation.hpp"
 #include "device/animation/bounty-win-animation.hpp"
-#include "game/posse-manager.hpp"
 #include "game/match-manager.hpp"
 #include "device/device.hpp"
 
 Win::Win(const GameContext& ctx)
     : TypedState<PDN>(WIN)
     , player(ctx.player)
-    , posseManager(ctx.posseManager)
     , matchManager(ctx.matchManager) {}
 
 Win::~Win() {
@@ -18,9 +16,6 @@ Win::~Win() {
 }
 
 void Win::onStateMounted(PDN* pdn) {
-    // Propagate the outcome to the supporter chain (no-op for non-champion).
-    posseManager->sendGameEventToSupporters(ChainGameEventType::WIN);
-
     pdn->getHaptics()->setIntensity(VIBRATION_OFF);
 
     pdn->getDisplay()->invalidateScreen()

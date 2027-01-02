@@ -213,12 +213,12 @@ Outside of a closed ring, PDNs cabled together with the same standing role (Hunt
   - For a **Hunter**, the **opponent jack** is the **downstream jack** and the **supporter jack** is the **upstream jack** (Hunter supporters chain upstream behind their champion).
   - For a **Bounty**, the **opponent jack** is the **upstream jack** and the **supporter jack** is the **downstream jack** (Bounty supporters chain downstream behind their champion).
 - **Champion vs supporter role**:
-  - Outside a ring, a same-role peer on the standing opponent jack makes a PDN a **supporter**, except that a reversed Duel keeps both duelists solo through results.
+  - Outside a ring, a same-role peer on the standing opponent jack establishes the **supporter** role. Only a player in Supporter Ready participates. A reversed Duel keeps both duelists solo through results, even if they discover a teammate.
   - A PDN is a **champion** if and only if it is not on a ring and it is not a supporter.
   - When a device is on a ring, it is neither a champion nor a supporter.
 - **Champion identity cascade and posse enrollment**:
   - A champion adopts its own MAC as its champion identity and reliably announces that champion MAC to the Connected same-role peer on its **supporter jack** (re-sending periodically as a backstop).
-  - A supporter that receives a non-zero champion announcement from the same-role peer on its **opponent jack** adopts that champion MAC, forwards that champion MAC to the Connected peer on its own **supporter jack**, and sends a reliable posse-join message directly to the champion.
+  - A supporter that receives a non-zero champion announcement from the same-role peer on its **opponent jack** adopts that champion MAC and forwards it to the Connected peer on its own **supporter jack**. In Supporter Ready it sends a reliable posse-join directly to that champion on entry, on a new announcement, or when the chain changes. Leaving Supporter Ready cancels join and confirmation retries.
   - A champion's posse member list consists of its direct same-role `PDN` neighbor on its **supporter jack** (established by the physical cable alone, provided the neighbor's device type is `PDN`; an `FDN` cabled on the supporter jack SHALL never be counted as a posse supporter or grant a boost) plus any indirect `PDN` supporters that have sent a posse-join naming this champion (up to 20 supporters; when all 20 indirect supporter slots are occupied, additional posse-join requests from new MAC addresses SHALL be ignored rather than evicting existing supporters).
   - While a champion's **supporter jack** has no Connected same-role `PDN` neighbor, the champion SHALL ignore wireless posse-join and posse-confirmation frames. When a champion's **supporter jack** loses its same-role `PDN` neighbor, the champion SHALL immediately clear both its posse member list and all recorded supporter confirmations.
 - **Posse round lifecycle and draw-time boost**:

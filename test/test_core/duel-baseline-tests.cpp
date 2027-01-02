@@ -522,6 +522,8 @@ TEST_P(ReversedHandshake, keepsSoloDuelAcrossCableChangeBeforeAck) {
     radio.attach(device.mockPeerComms);
     Player player;
     player.setIsHunter(hunter);
+    EXPECT_CALL(*device.mockPeerComms, sendData(_, _, _, _)).Times(testing::AnyNumber());
+    EXPECT_CALL(*device.mockPeerComms, sendData(_, PktType::kChainJoin, _, _)).Times(0);
     NativePrefsDriver storage("reversed-duel", {MATCHES_PREFS_NAMESPACE});
     FakeRemoteDeviceCoordinator& coordinator = device.fakeRemoteDeviceCoordinator;
     const SerialIdentifier duel =
@@ -558,7 +560,6 @@ TEST_P(ReversedHandshake, keepsSoloDuelAcrossCableChangeBeforeAck) {
         coordinator.setPeerRole(other, hunter);
         posse.onChainStateChanged();
         posse.onRoleAnnounceReceived(teammate, teammate);
-        EXPECT_FALSE(posse.isSupporter());
     }
     device.loop();
     ASSERT_EQ(hub.getCurrentState()->getStateId(), IDLE);
@@ -585,8 +586,7 @@ TEST_P(ReversedHandshake, keepsSoloDuelAcrossCableChangeBeforeAck) {
     ASSERT_EQ(device.getActiveApp(), &app);
     ASSERT_TRUE(manager.getCurrentMatch());
     EXPECT_EQ(manager.getCurrentMatch()->getMatchId(), id);
-    EXPECT_TRUE(posse.isChampion());
-    EXPECT_TRUE(posse.getSupporterChainPeers().empty());
+    EXPECT_TRUE(manager.isSoloDuel());
     StateLifecycle& match = app;
     match.dismount(&device);
     EXPECT_TRUE(posse.isSupporter());

@@ -1,6 +1,7 @@
 #include "game/posse-manager.hpp"
 #include "device/drivers/logger.hpp"
 #include "wireless/mac-functions.hpp"
+#include <utility>
 
 #define TAG "POSSE"
 
@@ -100,15 +101,8 @@ void PosseManager::recordMac(MacSlots& slots, std::atomic<size_t>& count, size_t
     writeIndex = (writeIndex + 1) % MAX_CHAIN_SUPPORTERS;
 }
 
-void PosseManager::setSoloDuel(bool active) {
-    if (soloDuelActive == active) return;
-    soloDuelActive = active;
-    onChainStateChanged();
-}
-
 bool PosseManager::isSupporter() const {
-    return !soloDuelActive && !rdc->isInRing() &&
-           peerIsHunter(opponentJack()) == player->isHunter();
+    return !rdc->isInRing() && peerIsHunter(opponentJack()) == player->isHunter();
 }
 
 bool PosseManager::isChampion() const {
@@ -129,7 +123,7 @@ bool PosseManager::canDuelWithPeer(SerialIdentifier jack) const {
 }
 
 std::vector<std::array<uint8_t, 6>> PosseManager::getSupporterChainPeers() const {
-    if (soloDuelActive || rdc->isInRing()) return {};
+    if (rdc->isInRing()) return {};
     // A cable is the strongest evidence of membership there is, so the device on
     // our own supporter jack never has to announce itself to be counted.
     const uint8_t* directPeer = rdc->getPeerMac(supporterJack());
@@ -146,9 +140,10 @@ std::vector<std::array<uint8_t, 6>> PosseManager::getSupporterChainPeers() const
     return peers;
 }
 
-bool PosseManager::isEventFromOwnChampion(const uint8_t* eventChampionMac) const {
+bool PosseManager::isEventFromOwnChampion(const uint8_t* fromMac,
+                                          const uint8_t* eventChampionMac) const {
     const uint8_t* own = getChampionMac();
-    return own != nullptr && memcmp(own, eventChampionMac, 6) == 0;
+    return own && memcmp(own, fromMac, 6) == 0 && memcmp(own, eventChampionMac, 6) == 0;
 }
 
 void PosseManager::sendGameEventToSupporters(ChainGameEventType eventType) {
@@ -248,9 +243,12 @@ void PosseManager::resendConfirm() {
 }
 
 void PosseManager::onChainGameEventReceived(uint8_t eventType) {
-    if (static_cast<ChainGameEventType>(eventType) != ChainGameEventType::COUNTDOWN) return;
-    confirmSent = false;
-    resender.cancelAll(PktType::kChainConfirm);
+    ChainGameEventType event = static_cast<ChainGameEventType>(eventType);
+    if (event == ChainGameEventType::COUNTDOWN) {
+        confirmSent = false;
+        resender.cancelAll(PktType::kChainConfirm);
+    }
+    if (supporterHandler) supporterHandler(event);
 }
 
 void PosseManager::onConfirmReceived(const uint8_t* originatorMac) {
@@ -274,7 +272,23 @@ void PosseManager::onChainJoinReceived(const uint8_t* supporterMac,
     recordMac(supporterRoster, supporterRosterCount, supporterRosterWrite, supporterMac);
 }
 
+void PosseManager::setSupporterHandler(std::function<void(ChainGameEventType)> handler) {
+    supporterHandler = std::move(handler);
+    if (!supporterHandler) {
+        cancelParticipation();
+    } else if (isSupporter()) {
+        announceToChampion();
+    }
+}
+
+void PosseManager::cancelParticipation() {
+    confirmSent = false;
+    resender.cancelAll(PktType::kChainConfirm);
+    resender.cancelAll(PktType::kChainJoin);
+}
+
 void PosseManager::announceToChampion() {
+    if (!supporterHandler) return;
     const uint8_t* champion = getChampionMac();
     if (champion == nullptr) return;
     const uint8_t* selfMac = wirelessManager->getMacAddress();
@@ -303,9 +317,7 @@ void PosseManager::onChainStateChanged() {
     }
     lastSupporterChainCount = count;
 
-    // Preserve the announcement through a solo Duel: the sender may consider it delivered.
-    const bool behindTeammate = peerIsHunter(opponentJack()) == player->isHunter();
-    if (!wasInRing && !behindTeammate) {
+    if (isChampion()) {
         const bool opponentConnecting =
         rdc->getPeerMac(opponentJack()) != nullptr && !peerIsHunter(opponentJack()).has_value();
         const uint8_t* selfMac = wirelessManager->getMacAddress();
@@ -327,13 +339,9 @@ void PosseManager::onChainStateChanged() {
     broadcastRoleAndChampion();
 
     if (isSupporter()) {
-        // Re-send on every topology event: join has no backstop once its retry span expires.
         announceToChampion();
     } else {
-        // Clear confirmSent so patching into another chain mid-round cannot forward a prior press.
-        confirmSent = false;
-        resender.cancelAll(PktType::kChainConfirm);
-        resender.cancelAll(PktType::kChainJoin);
+        cancelParticipation();
     }
 }
 
@@ -359,7 +367,6 @@ size_t PosseManager::getConfirmedSupporterCount() const {
 
 const uint8_t* PosseManager::getChampionMac() const {
     if (rdc->isInRing()) return nullptr;
-    if (soloDuelActive) return wirelessManager->getMacAddress();
     return championMac.has_value() ? championMac->data() : nullptr;
 }
 
@@ -401,8 +408,7 @@ void PosseManager::onRoleAnnounceReceived(const uint8_t* fromMac,
         supporterAnnounce.reset();
         broadcastRoleAndChampion();
     }
-    // Upstream link or champion changes leave our own jacks untouched; re-enroll and re-confirm
-    // on every cascade.
+    // A champion change can leave both local jacks untouched.
     announceToChampion();
     resendConfirm();
 }
@@ -416,7 +422,7 @@ void PosseManager::recordAnnounceDelivered(uint8_t seqId, const uint8_t* mac) {
 }
 
 void PosseManager::broadcastRoleAndChampion() {
-    const uint8_t* supporterPeer = soloDuelActive ? nullptr : rdc->getPeerMac(supporterJack());
+    const uint8_t* supporterPeer = rdc->getPeerMac(supporterJack());
     const uint8_t* champion = getChampionMac();
     if (supporterAnnounce.has_value() &&
         (supporterPeer == nullptr || champion == nullptr ||

@@ -505,6 +505,12 @@ inline void posseSupporterRoleLossVoidsStandingConfirm(PosseManagerTests* suite)
     uint8_t champion[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     posse.onRoleAnnounceReceived(suite->opponentMac, champion);
     ASSERT_TRUE(posse.isSupporter());
+    ASSERT_EQ(joinsSent, 0);
+    bool armed = false;
+    posse.setSupporterHandler(
+    [&armed](ChainGameEventType event) { armed = event == ChainGameEventType::COUNTDOWN; });
+    posse.onChainGameEventReceived(static_cast<uint8_t>(ChainGameEventType::COUNTDOWN));
+    ASSERT_TRUE(armed);
     posse.sendConfirm();
     ASSERT_EQ(joinsSent, 1);
     ASSERT_EQ(confirmsSent, 1);

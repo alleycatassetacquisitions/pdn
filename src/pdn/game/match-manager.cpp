@@ -70,6 +70,7 @@ MatchManager::~MatchManager() {
 
 void MatchManager::setDuelInvitationHandler(std::function<bool(SerialIdentifier)> handler) {
     acceptDuel = std::move(handler);
+    if (!acceptDuel) invitationTimer.invalidate();
 }
 
 void MatchManager::setBoostProvider(std::function<unsigned long()> provider) {
@@ -89,9 +90,7 @@ ShootoutManager* MatchManager::getShootoutManager() const {
 }
 
 bool MatchManager::currentMatchIsShootout() const {
-    return activeMatchState.match.has_value() &&
-           strncmp(activeMatchState.match->getMatchId(), kShootoutMatchIdPrefix,
-                   sizeof(kShootoutMatchIdPrefix) - 1) == 0;
+    return activeMatchState.match && !activeMatchState.opponentJack;
 }
 
 void MatchManager::clearShootoutMatch() {
@@ -109,7 +108,17 @@ void MatchManager::clearCurrentMatch() {
     activeMatchState = ActiveMatchState{};
 }
 
+bool MatchManager::pollDuelHandshake() {
+    if (!invitationTimer.isRunning()) return activeMatchState.match.has_value();
+    if (invitationTimer.expired()) {
+        invitationTimer.invalidate();
+        clearCurrentMatch();
+    }
+    return true;
+}
+
 void MatchManager::primeMatch(const char* matchId, const uint8_t* opponentMac, bool localIsHunter) {
+    invitationTimer.invalidate();
     activeMatchState.localIsHunter = localIsHunter;
     activeMatchState.match.emplace(matchId, player->getUserID().c_str(), localIsHunter);
     memcpy(activeMatchState.opponentMac.data(), opponentMac, 6);
@@ -125,6 +134,8 @@ void MatchManager::initializeMatch(const uint8_t* opponentMac, SerialIdentifier 
 
     primeMatch(IdGenerator::getInstance().generateId(), opponentMac, player->isHunter());
     activeMatchState.opponentJack = jack;
+    // Allow one retransmit span each for the invitation and ACK, plus scheduling margin.
+    invitationTimer.setTimer(2 * Resender::RETRANSMIT_SPAN_MS + 250);
     const int invitation = isSoloDuelJack(jack, activeMatchState.localIsHunter)
                            ? MatchCmd::SEND_SOLO_MATCH_ID
                            : MatchCmd::SEND_MATCH_ID;
@@ -433,9 +444,10 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         calculateDrawTiming(measuredTimeMs, activeMatchState->buttonMasherCount);
 
         // Same bound the opponent applies to the frame's boost.
-        const unsigned long boost =
-        std::min(matchManager->boostProvider ? matchManager->boostProvider() : 0UL,
-                 PosseManager::getMaxBoostMs());
+        unsigned long boost = 0;
+        if (!matchManager->isSoloDuel() && matchManager->boostProvider) {
+            boost = std::min(matchManager->boostProvider(), PosseManager::getMaxBoostMs());
+        }
 
         // Snapshot boost at press time so the result screen can display it
         // even if supporters unplug before the match finalizes.
@@ -471,6 +483,11 @@ void MatchManager::initialize(Player* player, StorageInterface* storage) {
         LOG_I(MATCH_MANAGER_TAG, "Button masher count: %d",
               matchManager->activeMatchState.buttonMasherCount);
     };
+}
+
+bool MatchManager::isSoloDuel() const {
+    return activeMatchState.opponentJack &&
+           isSoloDuelJack(*activeMatchState.opponentJack, activeMatchState.localIsHunter);
 }
 
 bool MatchManager::isOpponentOn(SerialIdentifier jack) const {
@@ -516,6 +533,8 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
         LOG_I(MATCH_MANAGER_TAG, "Received MATCH_ID_ACK command from opponent");
         if (!isFromActiveMatchOpponent(command)) return;
         if (activeMatchState.matchIsReady || activeMatchState.pendingAckSeqId != 0) return;
+        if (invitationTimer.expired()) return;
+        invitationTimer.invalidate();
         matchChannel.cancel(activeMatchState.opponentMac.data());
         if (activeMatchState.localIsHunter) {
             activeMatchState.match->setBountyId(command.playerId);
@@ -548,7 +567,8 @@ void MatchManager::listenForMatchEvents(const MatchCommand& command) {
 
         const long opponentTime = command.playerDrawTime;
         // No frame earns more than a full posse can give.
-        activeMatchState.opponentBoostMs = std::min(command.boostMs, PosseManager::getMaxBoostMs());
+        activeMatchState.opponentBoostMs =
+        isSoloDuel() ? 0UL : std::min(command.boostMs, PosseManager::getMaxBoostMs());
 
         LOG_I(MATCH_MANAGER_TAG, "Opponent reaction time: %ld ms (boost %lu)", opponentTime,
               activeMatchState.opponentBoostMs);

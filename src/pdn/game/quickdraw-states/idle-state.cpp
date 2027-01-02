@@ -28,9 +28,7 @@ Idle::~Idle() {
 void Idle::onStateMounted(PDN* pdn) {
     matchManager->setDuelInvitationHandler(
     [player = player, posseManager = posseManager](SerialIdentifier jack) {
-        if (player->isHunter() || !posseManager->canDuelWithPeer(jack)) return false;
-        posseManager->setSoloDuel(isSoloDuelJack(jack, player->isHunter()));
-        return true;
+        return !player->isHunter() && posseManager->canDuelWithPeer(jack);
     });
     pdn->getWirelessManager()->enablePeerCommsMode();
 
@@ -77,14 +75,7 @@ void Idle::onStateLoop(PDN* pdn) {
 
     ShootoutManager* shMgr = matchManager->getShootoutManager();
     bool shootoutActive = shMgr && shMgr->active();
-    if (matchInitializationTimer.expired() && !matchManager->isMatchReady()) {
-        matchManager->clearCurrentMatch();
-        matchInitializationTimer.invalidate();
-        posseManager->setSoloDuel(false);
-        return;
-    }
-    if (matchManager->getCurrentMatch()) return;
-    posseManager->setSoloDuel(false);
+    if (matchManager->pollDuelHandshake()) return;
 
     // A single cable cannot close a ring. With two, wait for ring evidence.
     if (shootoutActive || !player->isHunter()) {
@@ -96,17 +87,13 @@ void Idle::onStateLoop(PDN* pdn) {
         openChain.reset();
         return;
     }
-    const SerialIdentifier otherJack = *jack == SerialIdentifier::INPUT_JACK
-                                       ? SerialIdentifier::OUTPUT_JACK
-                                       : SerialIdentifier::INPUT_JACK;
-    const bool twoCables =
-    remoteDeviceCoordinator->getJackStatus(otherJack) != JackStatus::DISCONNECTED;
+    const bool twoCables = *jack == SerialIdentifier::OUTPUT_JACK &&
+                           remoteDeviceCoordinator->getJackStatus(SerialIdentifier::INPUT_JACK) !=
+                           JackStatus::DISCONNECTED;
     if (twoCables && !openChain.heldFor(true, RemoteDeviceCoordinator::RING_EVIDENCE_TIMEOUT_MS))
         return;
     openChain.reset();
-    posseManager->setSoloDuel(isSoloDuelJack(*jack, player->isHunter()));
     matchManager->initializeMatch(remoteDeviceCoordinator->getPeerMac(*jack), *jack);
-    matchInitializationTimer.setTimer(MATCH_INITIALIZATION_TIMEOUT);
 }
 
 void Idle::onStateDismounted(PDN* pdn) {
@@ -114,11 +101,9 @@ void Idle::onStateDismounted(PDN* pdn) {
     ShootoutManager* shMgr = matchManager->getShootoutManager();
     if (!matchManager->isMatchReady() || (shMgr && shMgr->shouldEnterProposal())) {
         matchManager->clearCurrentMatch();
-        posseManager->setSoloDuel(false);
     }
     statsIndex = 0;
     openChain.reset();
-    matchInitializationTimer.invalidate();
     pdn->getDisplay()->setGlyphMode(FontMode::TEXT);
     pdn->getPrimaryButton()->removeButtonCallbacks();
     pdn->getSecondaryButton()->removeButtonCallbacks();

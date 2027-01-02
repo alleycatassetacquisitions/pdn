@@ -18,6 +18,7 @@
 #include "game/draw.hpp"
 #include "game/match.hpp"
 #include "game/player.hpp"
+#include "utils/simple-timer.hpp"
 #include "wireless/mac-functions.hpp"
 #include "wireless/match-packet.hpp"
 #include "wireless/reliable-channel.hpp"
@@ -57,7 +58,8 @@ struct ActiveMatchState {
     int buttonMasherCount = 0;
     std::optional<Match> match;
     std::array<uint8_t, 6> opponentMac = {};
-    SerialIdentifier opponentJack = SerialIdentifier::OUTPUT_JACK;
+    // Shootout opponents are assigned by the bracket, not by a cable.
+    std::optional<SerialIdentifier> opponentJack;
 };
 
 class MatchManager {
@@ -86,11 +88,16 @@ public:
      */
     void initializeShootoutMatch(const char* matchId, uint8_t* opponentMac, bool localIsHunter);
 
+    /** Expire stale invitations and report whether Idle must skip initiation this tick. */
+    bool pollDuelHandshake();
+
     /** True once the match handshake has completed and countdown may begin. */
     bool isMatchReady() const;
 
     /** Only the negotiated peer on the original Duel cable can sustain the match. */
     bool isOpponentOn(SerialIdentifier jack) const;
+    /** A reversed Duel cannot earn boosts or send supporter events. */
+    bool isSoloDuel() const;
 
     /** Finalizes the active match (persisting non-shootout matches to storage) and clears active
      * match state. */
@@ -193,7 +200,7 @@ public:
     void setOpponentNeverPressed() { activeMatchState.opponentDrawStatus = DrawStatus::TIMEOUT; }
 
 private:
-    /** True when the active match carries a shootout-derived match id. */
+    /** True when the bracket rather than a cable primed the active match. */
     bool currentMatchIsShootout() const;
 
     Player* player;
@@ -203,6 +210,8 @@ private:
     RemoteDeviceCoordinator* remoteDeviceCoordinator = nullptr;
     ShootoutManager* shootoutManager_ = nullptr;
 
+    // A rejection clears the match but must not restart the invitation on every tick.
+    SimpleTimer invitationTimer;
     ActiveMatchState activeMatchState;
     LastMatchDisplay lastMatchDisplay;
 

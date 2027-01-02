@@ -7,8 +7,7 @@ protected:
     void SetUp() override {
         IdleHandshakeTests::SetUp();
         devices.push_back(cli::DeviceFactory::createDevice(3, false));
-        // Uniform broker routing makes connect(a,b) wire a.OUT to b.IN. The players
-        // still advertise their own real roles: Hunter, Bounty, Hunter, Bounty.
+        // Uniform broker routing makes connect(a,b) wire a.OUT to b.IN without changing roles.
         for (cli::DeviceInstance& device : devices) {
             cables.registerDevice(device.deviceIndex, device.serialOutDriver, device.serialInDriver,
                                   true);
@@ -77,12 +76,13 @@ protected:
 
     void expectSolo() {
         for (int i : {0, 1}) {
-            EXPECT_TRUE(posse(i)->isChampion());
-            EXPECT_TRUE(posse(i)->getSupporterChainPeers().empty());
-            EXPECT_EQ(posse(i)->getBoostMs(), 0u);
-            ASSERT_NE(posse(i)->getChampionMac(), nullptr);
-            EXPECT_EQ(
-            memcmp(posse(i)->getChampionMac(), devices[i].peerCommsDriver->getMacAddress(), 6), 0);
+            EXPECT_NE(stateOf(i), SUPPORTER_READY);
+            if (manager(i)->getCurrentMatch()) {
+                EXPECT_TRUE(manager(i)->isSoloDuel());
+            } else {
+                EXPECT_EQ(manager(i)->getStoredMatchCount(), 1u);
+                EXPECT_EQ(manager(i)->getLastMatchDisplay().boostMs, 0u);
+            }
         }
     }
 
@@ -251,6 +251,10 @@ TEST_P(SoloPair, neighboringChainStaysIndependentInEitherConnectionOrder) {
     tick(440);
     expectSolo();
     expectMember(4, 2);
+    EXPECT_EQ(posse(4)->getSupporterChainPeers().size(), 1u);
+    ASSERT_TRUE(cables.disconnect(0, 2));
+    tick(160);
+    EXPECT_EQ(posse(4)->getSupporterChainPeers().size(), 1u);
     finish();
 }
 

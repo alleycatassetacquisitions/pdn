@@ -1214,6 +1214,53 @@ TEST_F(IdleStateTests, directDuelStartsWithoutWaitingForRingEvidence) {
     EXPECT_TRUE(matchManager->getCurrentMatch().has_value());
 }
 
+TEST_F(IdleStateTests, roleMismatchWaitsForRetryWindow) {
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    idleState->onStateLoop(&device);
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    matchManager->listenForMatchEvents(MatchCommand(kTestMacBytes, MatchCmd::MATCH_ROLE_MISMATCH,
+                                                    matchManager->getCurrentMatch()->getMatchId(),
+                                                    "peer", 0, true));
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(matchManager->getCurrentMatch());
+    fakeClock->advance(3300);
+    idleState->onStateLoop(&device);
+    idleState->onStateLoop(&device);
+    EXPECT_TRUE(matchManager->getCurrentMatch());
+}
+
+TEST_F(IdleStateTests, timelyAckSurvivesDelayedIdleTick) {
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    idleState->onStateLoop(&device);
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    fakeClock->advance(3249);
+    matchManager->listenForMatchEvents(MatchCommand(kTestMacBytes, MatchCmd::MATCH_ID_ACK,
+                                                    matchManager->getCurrentMatch()->getMatchId(),
+                                                    "peer", 0, false));
+    fakeClock->advance(20);
+    idleState->onStateLoop(&device);
+    EXPECT_TRUE(idleState->transitionToMatchCountdown());
+}
+
+TEST_F(IdleStateTests, queuedAckAfterDeadlineCannotStartCountdown) {
+    FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
+    rdc.setConnectedPdn(SerialIdentifier::OUTPUT_JACK, kTestMacBytes);
+    rdc.setPeerRole(SerialIdentifier::OUTPUT_JACK, false);
+    idleState->onStateLoop(&device);
+    ASSERT_TRUE(matchManager->getCurrentMatch());
+    fakeClock->advance(3300);
+    matchManager->listenForMatchEvents(MatchCommand(kTestMacBytes, MatchCmd::MATCH_ID_ACK,
+                                                    matchManager->getCurrentMatch()->getMatchId(),
+                                                    "peer", 0, false));
+    idleState->onStateLoop(&device);
+    EXPECT_FALSE(idleState->transitionToMatchCountdown());
+    EXPECT_FALSE(matchManager->getCurrentMatch());
+}
+
 TEST_F(IdleStateTests, retryWaitsForFreshRingEvidenceAfterTimeout) {
     FakeRemoteDeviceCoordinator& rdc = device.fakeRemoteDeviceCoordinator;
     rdc.setConnectedPdn(SerialIdentifier::INPUT_JACK, kTestMacBytes);

@@ -24,7 +24,7 @@ void MatchState::onStateMounted(PDN* pdn) {
     LOG_I(MATCH_TAG, "Match state mounted");
 
     // Disarm the supporter confirmation window now that the draw phase has begun.
-    posseManager->sendGameEventToSupporters(ChainGameEventType::DRAW);
+    sendPosseEvent(*matchManager, posseManager, ChainGameEventType::DRAW);
 
     matchManager->setMatchLocalStartTime(SimpleTimer::getPlatformClock()->milliseconds());
 
